@@ -223,14 +223,84 @@ export default function SalesQuoteIIModule({
 
   const [editingQuoteId, setEditingQuoteId] = useState<string | null>(null);
 
-  // Quote Template Selector
+  // Quote Template Selector & Custom Presets per Type
   const [quoteTemplateType, setQuoteTemplateType] = useState<'preventivo_horas' | 'emergencia_motor' | 'electronico_lcd' | 'libre'>('preventivo_horas');
+  const [showCustomizeModal, setShowCustomizeModal] = useState(false);
+  const [customizeConceptInput, setCustomizeConceptInput] = useState('');
+  const [customizeDeliveryInput, setCustomizeDeliveryInput] = useState('');
+  const [customizeTermsInput, setCustomizeTermsInput] = useState('');
+  const [customizeScopeInput, setCustomizeScopeInput] = useState('');
 
-  // Items Table State
-  const [items, setItems] = useState<QuoteItem[]>([
-    { partida: 1, description: 'KIT DE FILTROS OIL/AIR', brand: 'Atlas Copco', quantity: 1, unit: 'KIT', partNumber: '1837028972', catalogPrice: 11815.58, total: 11815.58, deliveryTime: '3 semanas' },
-    { partida: 2, description: 'MANO DE OBRA CALIFICADA MANTENIMIENTO', brand: 'MVL', quantity: 1, unit: 'MDO', partNumber: 'MDO_6K', catalogPrice: 5096.00, total: 5096.00, deliveryTime: 'Inmediata' }
-  ]);
+  const handleSaveTemplateCustomization = () => {
+    setTemplatePresets(prev => ({
+      ...prev,
+      [quoteTemplateType]: {
+        ...prev[quoteTemplateType],
+        concept: customizeConceptInput,
+        deliveryTime: customizeDeliveryInput,
+        terms: customizeTermsInput,
+        scope: customizeScopeInput,
+        items: items
+      }
+    }));
+    setShowCustomizeModal(false);
+    setSuccessNotice(`¡Plantilla ${quoteTemplateType.replace('_', ' ').toUpperCase()} personalizada y guardada con éxito para futuras cotizaciones!`);
+  };
+
+  const [templatePresets, setTemplatePresets] = useState<{
+    preventivo_horas: { concept: string; items: QuoteItem[]; deliveryTime: string; terms: string; scope: string };
+    emergencia_motor: { concept: string; items: QuoteItem[]; deliveryTime: string; terms: string; scope: string };
+    electronico_lcd: { concept: string; items: QuoteItem[]; deliveryTime: string; terms: string; scope: string };
+    libre: { concept: string; items: QuoteItem[]; deliveryTime: string; terms: string; scope: string };
+  }>(() => loadFromStorage('mvl_quote_template_custom_presets', {
+    preventivo_horas: {
+      concept: 'Servicio preventivo de 6000 horas compresor GA75 FF',
+      deliveryTime: 'De 3 semanas puestas en planta',
+      terms: '30 días de crédito a partir de la fecha de Orden de Compra.',
+      scope: '• Servicios de 6,000 horas de trabajo para compresor ATLAS COPCO.\n• Los servicios incluyen las refacciones en esta cotización.\n• Las refacciones se encontrarán disponibles antes de la realización del servicio.',
+      items: [
+        { partida: 1, description: 'KIT DE FILTROS OIL/AIR (Aire, Aceite, Separador)', brand: 'Atlas Copco', quantity: 1, unit: 'KIT', partNumber: '1837028972', catalogPrice: 11815.58, total: 11815.58, deliveryTime: '3 semanas' },
+        { partida: 2, description: 'SERVICIO DE MANTENIMIENTO PREVENTIVO 6K', brand: 'MVL', quantity: 1, unit: 'MDO', partNumber: 'MDO_6K', catalogPrice: 5096.00, total: 5096.00, deliveryTime: 'Inmediata' }
+      ]
+    },
+    emergencia_motor: {
+      concept: 'COTIZACION DE MANTENIMIENTO DE EMERGENCIA PARA MOTOR GARDNER DENVER DE 50 HP',
+      deliveryTime: '1 SEMANA (DDP en planta)',
+      terms: 'Se autoriza 15 días de crédito a partir de la fecha de Orden de compra.',
+      scope: '• Recoger y entregar equipo en planta\n• Desensamble de equipo y diagnóstico electromecánico\n• Ajuste a estátor, aplicando dieléctrico a alta presión (ss-25) y horneado\n• Suministro y colocación de 2 rodamientos por medio inductivo\n• Pruebas finales y pintura anticorrosiva en exterior',
+      items: [
+        { partida: 1, description: 'MANTENIMIENTO DE EMERGENCIA PARA MOTOR GARDNER DENVER DE 50 HP230/460V 60HZ', brand: 'Gardner Denver / MVL', quantity: 1, unit: 'servicio', partNumber: 'GD-50HP', catalogPrice: 23970.00, total: 23970.00, deliveryTime: '1 semana' }
+      ]
+    },
+    electronico_lcd: {
+      concept: 'Cotización de Remplazo de pantalla LCD para modulo DELCOS XL-L',
+      deliveryTime: 'De 2 a 3 semanas contando el día 1 a partir de la Orden de Compra',
+      terms: '30 días de crédito a partir de la fecha de Orden de compra.',
+      scope: '• Desarme de piezas electrónicas de pantalla con equipo antiestático.\n• Retiro y desconexión de pantalla LCD dañada y mica indicadora.\n• Limpieza de panel y rearme con equipo antiestático.\n• Pruebas de funcionamiento de pantalla y tablero eléctrico.',
+      items: [
+        { partida: 1, description: 'Remplazo de pantalla LCD para modulo DELCOS XL-L', brand: 'Atlas Copco / Delcos', quantity: 1, unit: 'pza', partNumber: 'DELCOS-LCD', catalogPrice: 13500.00, total: 13500.00, deliveryTime: '2-3 semanas' }
+      ]
+    },
+    libre: {
+      concept: 'Cotización de Suministro y Servicios Especiales',
+      deliveryTime: 'Inmediata',
+      terms: '30 días de crédito.',
+      scope: '• Suministro de refacciones y servicios especializados.',
+      items: [
+        { partida: 1, description: 'Servicio técnico especializado y refacciones', brand: 'MVL', quantity: 1, unit: 'pza', partNumber: 'ESP-01', catalogPrice: 5000.00, total: 5000.00, deliveryTime: 'Inmediata' }
+      ]
+    }
+  }));
+
+  useEffect(() => {
+    saveToStorage('mvl_quote_template_custom_presets', templatePresets);
+  }, [templatePresets]);
+
+  // Items Table State initialized from active template preset
+  const [items, setItems] = useState<QuoteItem[]>(() => {
+    const initialPreset = templatePresets.preventivo_horas;
+    return initialPreset?.items ? JSON.parse(JSON.stringify(initialPreset.items)) : [];
+  });
 
   // --- SMART COMBOBOX CATALOG OPTIONS ---
   const clientOptions = useMemo<SmartComboboxOption<Client>[]>(() => {
@@ -384,23 +454,45 @@ export default function SalesQuoteIIModule({
       ? `${selectedEquipmentObj.brand} ${selectedEquipmentObj.model}${selectedEquipmentObj.serialNumber ? ` SN ${selectedEquipmentObj.serialNumber}` : ''}`
       : equipmentInput.trim() || 'compresor industrial';
 
-    const presets = [
-      `Servicio preventivo de 2,000 horas ${eqTag}`,
-      `Servicio preventivo de 4,000 horas ${eqTag}`,
-      `Servicio preventivo de 6,000 horas ${eqTag}`,
-      `Servicio preventivo de 8,000 horas ${eqTag}`,
-      `Overhaul mayor de 16,000 horas ${eqTag}`,
-      `Mantenimiento correctivo y diagnóstico técnico en sitio - ${eqTag}`,
-      `Mantenimiento de emergencia electromecánico para motor industrial`,
-      `Reemplazo de pantalla LCD / módulo electrónico de control`,
-      `Suministro de refacciones originales y kit de filtros - ${eqTag}`,
-      `Póliza anual de mantenimiento preventivo y soporte prioritario`
-    ];
+    let presets: string[] = [];
+    if (quoteTemplateType === 'preventivo_horas') {
+      presets = [
+        `Servicio preventivo de 2,000 horas ${eqTag}`,
+        `Servicio preventivo de 4,000 horas ${eqTag}`,
+        `Servicio preventivo de 6,000 horas ${eqTag}`,
+        `Servicio preventivo de 8,000 horas ${eqTag}`,
+        `Overhaul mayor de 16,000 horas ${eqTag}`,
+        templatePresets.preventivo_horas.concept
+      ];
+    } else if (quoteTemplateType === 'emergencia_motor') {
+      presets = [
+        `Mantenimiento de emergencia electromecánico para motor industrial`,
+        `Reparación y bobinado de motor eléctrico 50 HP - ${eqTag}`,
+        `Diagnóstico y corrección de falla mecánica en motor`,
+        templatePresets.emergencia_motor.concept
+      ];
+    } else if (quoteTemplateType === 'electronico_lcd') {
+      presets = [
+        `Reemplazo de pantalla LCD / módulo electrónico de control`,
+        `Suministro e instalación de tarjeta display Delcos XL-L`,
+        `Reparación de tablero eléctrico y PLC`,
+        templatePresets.electronico_lcd.concept
+      ];
+    } else {
+      presets = [
+        `Cotización de Suministro y Servicios Especiales`,
+        `Suministro de refacciones originales - ${eqTag}`,
+        templatePresets.libre.concept
+      ];
+    }
 
     const seen = new Set<string>();
-    const opts: SmartComboboxOption<string>[] = presets.map((label, i) => {
-      seen.add(label.toLowerCase());
-      return { id: `cpt_${i}`, label, badge: 'Servicio', badgeTone: 'sky', group: 'Servicios Frecuentes', data: label };
+    const opts: SmartComboboxOption<string>[] = [];
+    presets.forEach((label, i) => {
+      if (label && !seen.has(label.toLowerCase())) {
+        seen.add(label.toLowerCase());
+        opts.push({ id: `cpt_${i}`, label, badge: 'Plantilla', badgeTone: 'sky', group: 'Sugerencias de Plantilla', data: label });
+      }
     });
 
     quotes.forEach(q => {
@@ -417,7 +509,7 @@ export default function SalesQuoteIIModule({
     });
 
     return opts;
-  }, [selectedEquipmentObj, equipmentInput, quotes]);
+  }, [selectedEquipmentObj, equipmentInput, quotes, quoteTemplateType, templatePresets]);
 
   interface CatalogItemPayload {
     description: string;
@@ -595,36 +687,13 @@ export default function SalesQuoteIIModule({
   // Handle template switch
   const handleSelectTemplate = (type: 'preventivo_horas' | 'emergencia_motor' | 'electronico_lcd' | 'libre') => {
     setQuoteTemplateType(type);
-    if (type === 'preventivo_horas') {
-      setQuoteConcept('Servicio preventivo de 6000 horas compresor GA75 FF');
-      setDeliveryTimeInput('De 3 semanas puestas en planta');
-      setCommercialTermsInput('30 días de crédito a partir de la fecha de Orden de Compra.');
-      setScopeNotesInput('• Servicios de 6,000 horas de trabajo para compresor ATLAS COPCO.\n• Los servicios incluyen las refacciones en esta cotización.\n• Las refacciones se encontrarán disponibles antes de la realización del servicio.');
-      setItems([
-        { partida: 1, description: 'KIT DE FILTROS OIL/AIR (Aire, Aceite, Separador)', brand: 'Atlas Copco', quantity: 1, unit: 'KIT', partNumber: '1837028972', catalogPrice: 11815.58, total: 11815.58, deliveryTime: '3 semanas' },
-        { partida: 2, description: 'SERVICIO DE MANTENIMIENTO PREVENTIVO 6K', brand: 'MVL', quantity: 1, unit: 'MDO', partNumber: 'MDO_6K', catalogPrice: 5096.00, total: 5096.00, deliveryTime: 'Inmediata' }
-      ]);
-    } else if (type === 'emergencia_motor') {
-      setQuoteConcept('COTIZACION DE MANTENIMIENTO DE EMERGENCIA PARA MOTOR GARDNER DENVER DE 50 HP');
-      setDeliveryTimeInput('1 SEMANA (DDP en planta)');
-      setCommercialTermsInput('Se autoriza 15 días de crédito a partir de la fecha de Orden de compra.');
-      setScopeNotesInput('• Recoger y entregar equipo en planta\n• Desensamble de equipo y diagnóstico electromecánico\n• Ajuste a estátor, aplicando dieléctrico a alta presión (ss-25) y horneado\n• Suministro y colocación de 2 rodamientos por medio inductivo\n• Pruebas finales y pintura anticorrosiva en exterior');
-      setItems([
-        { partida: 1, description: 'MANTENIMIENTO DE EMERGENCIA PARA MOTOR GARDNER DENVER DE 50 HP230/460V 60HZ', brand: 'Gardner Denver / MVL', quantity: 1, unit: 'servicio', partNumber: 'GD-50HP', catalogPrice: 23970.00, total: 23970.00, deliveryTime: '1 semana' }
-      ]);
-    } else if (type === 'electronico_lcd') {
-      setQuoteConcept('Cotización de Remplazo de pantalla LCD para modulo DELCOS XL-L');
-      setDeliveryTimeInput('De 2 a 3 semanas contando el día 1 a partir de la Orden de Compra');
-      setCommercialTermsInput('30 días de crédito a partir de la fecha de Orden de compra.');
-      setScopeNotesInput('• Desarme de piezas electrónicas de pantalla con equipo antiestático.\n• Retiro y desconexión de pantalla LCD dañada y mica indicadora.\n• Limpieza de panel y rearme con equipo antiestático.\n• Pruebas de funcionamiento de pantalla y tablero eléctrico.');
-      setItems([
-        { partida: 1, description: 'Remplazo de pantalla LCD para modulo DELCOS XL-L', brand: 'Atlas Copco / Delcos', quantity: 1, unit: 'pza', partNumber: 'DELCOS-LCD', catalogPrice: 13500.00, total: 13500.00, deliveryTime: '2-3 semanas' }
-      ]);
-    } else {
-      setQuoteConcept('Cotización de Suministro y Servicios Especiales');
-      setItems([
-        { partida: 1, description: 'Servicio técnico especializado y refacciones', brand: 'MVL', quantity: 1, unit: 'pza', partNumber: 'ESP-01', catalogPrice: 5000.00, total: 5000.00, deliveryTime: 'Inmediata' }
-      ]);
+    const preset = templatePresets[type];
+    if (preset) {
+      setQuoteConcept(preset.concept);
+      setDeliveryTimeInput(preset.deliveryTime);
+      setCommercialTermsInput(preset.terms);
+      setScopeNotesInput(preset.scope);
+      setItems(preset.items && preset.items.length > 0 ? JSON.parse(JSON.stringify(preset.items)) : []);
     }
   };
 
@@ -878,9 +947,25 @@ export default function SalesQuoteIIModule({
           
           {/* Template Selector Banner */}
           <div className="p-4 bg-sky-50/70 border border-sky-100 rounded-2xl space-y-2.5">
-            <span className="text-xs font-black text-[#0196C1] uppercase flex items-center gap-1.5">
-              <Sparkles className="w-4 h-4 text-[#0196C1]" /> Seleccionar Plantilla Industrial Especializada:
-            </span>
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
+              <span className="text-xs font-black text-[#0196C1] uppercase flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-[#0196C1]" /> Seleccionar Plantilla Industrial Especializada:
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const currentPreset = templatePresets[quoteTemplateType];
+                  setCustomizeConceptInput(currentPreset.concept);
+                  setCustomizeDeliveryInput(currentPreset.deliveryTime);
+                  setCustomizeTermsInput(currentPreset.terms);
+                  setCustomizeScopeInput(currentPreset.scope);
+                  setShowCustomizeModal(true);
+                }}
+                className="text-[10px] text-[#0196C1] hover:underline font-black cursor-pointer flex items-center gap-1 bg-white px-3 py-1.5 rounded-xl border border-sky-200 shadow-2xs"
+              >
+                Personalizar Plantilla Actual ({quoteTemplateType.replace('_', ' ').toUpperCase()}) ⚙️
+              </button>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
               {[
                 { id: 'preventivo_horas', label: '🛠️ Preventivo por Horas (6K/4K hrs)', desc: 'Kits de filtros y MDO' },
@@ -1369,6 +1454,84 @@ export default function SalesQuoteIIModule({
             ))}
           </div>
 
+        </div>
+      )}
+
+      {/* TEMPLATE CUSTOMIZATION MODAL */}
+      {showCustomizeModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-xl w-full p-6 shadow-2xl space-y-5 border border-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <span className="text-[10px] font-black uppercase text-[#0196C1] bg-sky-50 px-2 py-0.5 rounded">Configuración de Plantilla</span>
+                <h3 className="text-base font-black text-slate-900">Personalizar: {quoteTemplateType.replace('_', ' ').toUpperCase()}</h3>
+              </div>
+              <button onClick={() => setShowCustomizeModal(false)} className="text-slate-400 hover:text-slate-700 cursor-pointer text-lg font-bold">✕</button>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <label className="block text-[11px] font-black text-slate-700 uppercase mb-1">Concepto Predeterminado:</label>
+                <input
+                  type="text"
+                  value={customizeConceptInput}
+                  onChange={e => setCustomizeConceptInput(e.target.value)}
+                  className="w-full text-xs p-3 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-black text-slate-700 uppercase mb-1">Tiempo de Entrega Predeterminado:</label>
+                  <input
+                    type="text"
+                    value={customizeDeliveryInput}
+                    onChange={e => setCustomizeDeliveryInput(e.target.value)}
+                    className="w-full text-xs p-3 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-black text-slate-700 uppercase mb-1">Condiciones Comerciales:</label>
+                  <input
+                    type="text"
+                    value={customizeTermsInput}
+                    onChange={e => setCustomizeTermsInput(e.target.value)}
+                    className="w-full text-xs p-3 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-black text-slate-700 uppercase mb-1">Alcances y Notas (Viñetas PDF):</label>
+                <textarea
+                  rows={4}
+                  value={customizeScopeInput}
+                  onChange={e => setCustomizeScopeInput(e.target.value)}
+                  className="w-full text-xs p-3 bg-slate-50 border border-slate-200 rounded-xl font-medium text-slate-800 outline-none"
+                />
+              </div>
+              <p className="text-[11px] text-slate-500 font-medium">
+                Nota: Las partidas actualmente listadas en el formulario se guardarán también como las partidas estándar para esta plantilla.
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-3 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setShowCustomizeModal(false)}
+                className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveTemplateCustomization}
+                className="px-5 py-2.5 bg-[#0196C1] hover:bg-[#017fa4] text-white rounded-xl text-xs font-black uppercase tracking-wider cursor-pointer shadow-md"
+              >
+                Guardar Plantilla Personalizada
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
