@@ -433,8 +433,19 @@ export async function buildQuotePdf(quote: Quote): Promise<{ doc: jsPDF; fileNam
       const sigImg = quote.agentSignatureUrl || quote.issuerSignatureUrl;
       if (sigImg) {
         try {
-          // Render large, legible corporate signature image (72mm width x 28mm height)
-          doc.addImage(sigImg, 'PNG', margin + 2, sigY - 4, 72, 28);
+          const imgProps = doc.getImageProperties(sigImg);
+          const natW = imgProps.width || 500;
+          const natH = imgProps.height || 200;
+          const ratio = natW / natH;
+
+          let renderW = 110; // 110 mm width for large, legible corporate signature card
+          let renderH = renderW / ratio;
+          if (renderH > 50) {
+            renderH = 50;
+            renderW = renderH * ratio;
+          }
+
+          doc.addImage(sigImg, 'PNG', margin, sigY - 8, renderW, renderH);
         } catch (e) {
           console.warn('Error embedding signature image in PDF:', e);
         }

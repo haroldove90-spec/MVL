@@ -6,7 +6,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { Client, Equipment, InventoryItem, Quote, QuoteItem, Staff, WorkOrder, IssuerPartner, UserAccount, CustomerKitItem } from '../types';
 import { INITIAL_ISSUER_PARTNERS, INITIAL_CUSTOMER_KITS, loadFromStorage, saveToStorage } from '../mockData';
-import { persistQuoteToSupabase } from '../lib/dataSyncService';
+import { persistQuoteIIToSupabase } from '../lib/dataSyncService';
 import { getCurrentUser } from '../lib/authService';
 import { addNotification } from '../lib/notificationStore';
 import { DigitalSignaturePad } from './DigitalSignaturePad';
@@ -845,7 +845,7 @@ export default function SalesQuoteIIModule({
     }
 
     // Sync to cloud
-    persistQuoteToSupabase(quotePayload).catch(err => console.warn('Supabase sync error:', err));
+    persistQuoteIIToSupabase(quotePayload).catch(err => console.warn('Supabase sync error:', err));
 
     // Trigger Notification with Beep for Admin review
     addNotification({

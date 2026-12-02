@@ -528,6 +528,59 @@ export async function persistQuoteToSupabase(q: Quote): Promise<boolean> {
   }
 }
 
+export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
+  try {
+    const dbPayload = {
+      id: q.id,
+      fol_num: q.folNum,
+      client_id: q.clientId || null,
+      client_name: q.clientName,
+      client_rfc: q.clientRfc || null,
+      plant_name: q.plantName || null,
+      contact_name: q.contactName || null,
+      contact_email: q.contactEmail || null,
+      date: q.date || new Date().toISOString().split('T')[0],
+      valid_until: q.validUntil || null,
+      concept: q.concept,
+      subtotal: q.subtotal,
+      tax: q.tax,
+      total: q.total,
+      currency: q.currency || 'MXN',
+      status: q.status,
+      quote_category: q.quoteCategory || 'personalizado',
+      agent_name: q.agentName || null,
+      delivery_lead_time: q.deliveryLeadTime || null,
+      commercial_conditions: q.commercialConditions || null,
+      scope_notes: q.scopeNotes || null,
+      issuer_partner_id: q.issuerPartnerId || null,
+      issuer_partner_name: q.issuerPartnerName || null,
+      issuer_partner_rfc: q.issuerPartnerRfc || null,
+      issuer_partner_business_name: q.issuerPartnerBusinessName || null,
+      issuer_partner_address: q.issuerPartnerAddress || null,
+      issuer_partner_phone: q.issuerPartnerPhone || null,
+      agent_signature_url: q.agentSignatureUrl || null,
+      issuer_signature_url: q.issuerSignatureUrl || null,
+      items_table: q.itemsTable || q.items || []
+    };
+
+    const { error } = await supabase
+      .from('quotes_ii')
+      .upsert(dbPayload, { onConflict: 'id' });
+
+    if (error) {
+      console.warn('[dataSync] Error saving Quote II to Supabase quotes_ii:', error.message);
+      try {
+        await supabase.from('quotes').upsert(dbPayload, { onConflict: 'id' });
+      } catch {}
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn('[dataSync] Exception saving Quote II:', err);
+    return false;
+  }
+}
+
 export function subscribeToAllChanges(
   callback: (entity: 'clients' | 'equipment' | 'staff' | 'quotes', payload: any) => void
 ): () => void {
