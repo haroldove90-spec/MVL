@@ -438,14 +438,14 @@ export async function buildQuotePdf(quote: Quote): Promise<{ doc: jsPDF; fileNam
           const natH = imgProps.height || 200;
           const ratio = natW / natH;
 
-          let renderW = 110; // 110 mm width for large, legible corporate signature card
+          let renderW = 185; // Maximum printable width of Letter page (189.9 mm) for maximum legibility
           let renderH = renderW / ratio;
-          if (renderH > 50) {
-            renderH = 50;
+          if (renderH > 70) {
+            renderH = 70;
             renderW = renderH * ratio;
           }
 
-          doc.addImage(sigImg, 'PNG', margin, sigY - 8, renderW, renderH);
+          doc.addImage(sigImg, 'PNG', margin, sigY - 12, renderW, renderH);
         } catch (e) {
           console.warn('Error embedding signature image in PDF:', e);
         }
