@@ -9,6 +9,7 @@ import { INITIAL_ISSUER_PARTNERS, loadFromStorage, saveToStorage } from '../mock
 import { persistQuoteToSupabase } from '../lib/dataSyncService';
 import { addNotification } from '../lib/notificationStore';
 import { DigitalSignaturePad } from './DigitalSignaturePad';
+import { downloadQuoteAsPdf } from '../lib/quotePdfGenerator';
 import { 
   FileText, Plus, Send, CheckCircle2, Clock, XCircle, 
   AlertTriangle, Phone, Mail, Building2, Upload, 
@@ -313,6 +314,21 @@ export default function SalesQuoteIIModule({
 
     setSuccessNotice(`¡Cotización II ${folNumInput} generada y enviada a Dirección para autorización con éxito!`);
     setActiveView('list');
+  };
+
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState<string | null>(null);
+
+  const handleDownloadPdf = async (q: Quote) => {
+    try {
+      setIsDownloadingPdf(q.id);
+      await downloadQuoteAsPdf(q);
+      setSuccessNotice(`✅ Cotización ${q.folNum} descargada correctamente en PDF.`);
+    } catch (e) {
+      console.error('Error downloading PDF:', e);
+      alert('Error al generar el PDF. Por favor intente de nuevo.');
+    } finally {
+      setIsDownloadingPdf(null);
+    }
   };
 
   // Search & Filter State in List
@@ -753,10 +769,11 @@ export default function SalesQuoteIIModule({
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => alert(`Descargando PDF oficial de Cotización II: ${q.folNum}`)}
-                      className="px-3 py-1.5 bg-[#0196C1] hover:bg-[#017fa4] text-white rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                      onClick={() => handleDownloadPdf(q)}
+                      disabled={isDownloadingPdf === q.id}
+                      className="px-3.5 py-1.5 bg-[#0196C1] hover:bg-[#017fa4] text-white rounded-lg text-[11px] font-black flex items-center gap-1.5 cursor-pointer shadow-xs transition-all disabled:opacity-50"
                     >
-                      <Download className="w-3.5 h-3.5" /> PDF
+                      <Download className="w-3.5 h-3.5" /> {isDownloadingPdf === q.id ? 'Generando...' : 'Descargar PDF'}
                     </button>
                   </div>
                 </div>
