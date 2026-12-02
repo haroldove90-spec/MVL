@@ -66,6 +66,18 @@ export default function App() {
   useEffect(() => { saveToStorage('mvl_work_orders', workOrders); }, [workOrders]);
   useEffect(() => { saveToStorage('mvl_purchase_orders', purchaseOrders); }, [purchaseOrders]);
 
+  // Normalize legacy/alias roles so navigation & views always render reliably
+  const normalizeRole = (role?: string | null): 'admin' | 'coordinator' | 'accounting' | 'technician' | 'client' => {
+    if (!role) return 'admin';
+    const r = role.toLowerCase();
+    if (r === 'admin' || r === 'socios') return 'admin';
+    if (r === 'coordinator' || r === 'ventas' || r === 'sales') return 'coordinator';
+    if (r === 'accounting' || r === 'contabilidad') return 'accounting';
+    if (r === 'technician' || r === 'tecnico') return 'technician';
+    if (r === 'client' || r === 'cliente') return 'client';
+    return 'coordinator';
+  };
+
   // --- Authenticated User Session ---
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(() =>
     loadFromStorage<UserAccount | null>('mvl_current_user', null)
@@ -73,15 +85,25 @@ export default function App() {
 
   const [activeRole, setActiveRole] = useState<UserRole | null>(() => {
     const savedUser = loadFromStorage<UserAccount | null>('mvl_current_user', null);
-    if (savedUser?.role) return savedUser.role;
-    return loadFromStorage<UserRole | null>('mvl_active_role', null);
+    const savedRole = loadFromStorage<UserRole | null>('mvl_active_role', null);
+    if (savedUser) {
+      if (normalizeRole(savedUser.role) === 'admin' && savedRole) {
+        return normalizeRole(savedRole);
+      }
+      return normalizeRole(savedUser.role);
+    }
+    return savedRole ? normalizeRole(savedRole) : null;
   });
 
+  const effectiveRole = normalizeRole(activeRole || currentUser?.role);
+  const isAdminAccount = normalizeRole(currentUser?.role) === 'admin';
+
   const handleLoginSuccess = (user: UserAccount) => {
+    const normalized = normalizeRole(user.role);
     setCurrentUser(user);
-    setActiveRole(user.role);
+    setActiveRole(normalized);
     saveToStorage('mvl_current_user', user);
-    saveToStorage('mvl_active_role', user.role);
+    saveToStorage('mvl_active_role', normalized);
   };
 
   const handleLogout = () => {
@@ -167,7 +189,7 @@ export default function App() {
   }, []);
 
   const handleSelectRole = (role: UserRole | null) => {
-    setActiveRole(role);
+    setActiveRole(role ? normalizeRole(role) : null);
     if (role === null) {
       setAdminTab('financial');
       setCoordFilter('quotes');
@@ -220,24 +242,24 @@ export default function App() {
             <div className="flex items-center gap-2.5">
               <img src="https://appdesignproyectos.com/mvl.png" alt="MVL Logo" className="h-7 object-contain bg-white/5 p-1 rounded-lg" />
               <div>
-                {currentUser?.role === 'admin' ? (
+                {isAdminAccount ? (
                   <select
-                    value={activeRole || 'admin'}
+                    value={effectiveRole}
                     onChange={(e) => handleSelectRole(e.target.value as UserRole)}
                     className="text-[11px] text-amber-300 font-bold bg-[#1e1e1f] border border-amber-400/50 rounded px-1.5 py-0.5 leading-none focus:outline-hidden"
                   >
                     <option value="admin">👑 Socios / Admin</option>
-                    <option value="coordinator">💼 Coordinador</option>
+                    <option value="coordinator">💼 Ventas / Coordinador</option>
                     <option value="accounting">📊 Contabilidad</option>
                     <option value="technician">🛠️ Técnico</option>
                     <option value="client">🏢 Cliente</option>
                   </select>
                 ) : (
                   <span className="text-[11px] text-slate-300 font-bold block leading-none">
-                    {activeRole === 'admin' ? '👑 1. Socios / Dirección' :
-                     activeRole === 'coordinator' ? '💼 2. Ventas / Coordinador' :
-                     activeRole === 'accounting' ? '📊 3. Contabilidad & SAT' :
-                     activeRole === 'technician' ? '🛠️ 4. Técnico / Campo' : '🏢 5. Cliente Industrial'}
+                    {effectiveRole === 'admin' ? '👑 1. Socios / Dirección' :
+                     effectiveRole === 'coordinator' ? '💼 2. Ventas / Coordinador' :
+                     effectiveRole === 'accounting' ? '📊 3. Contabilidad & SAT' :
+                     effectiveRole === 'technician' ? '🛠️ 4. Técnico / Campo' : '🏢 5. Cliente Industrial'}
                   </span>
                 )}
                 <span className="text-[9px] text-[#0196C1] font-bold block mt-0.5">Panel Activo</span>
@@ -270,23 +292,23 @@ export default function App() {
                 </div>
                 <div>
                   <h1 className="text-xs font-black uppercase tracking-wider text-slate-300">
-                    {activeRole === 'admin' ? '👑 Socios / Dirección' :
-                     activeRole === 'coordinator' ? '💼 Ventas / Coordinador' :
-                     activeRole === 'accounting' ? '📊 Contabilidad & SAT' :
-                     activeRole === 'technician' ? '🛠️ Técnico / Campo' : '🏢 Cliente Industrial'}
+                    {effectiveRole === 'admin' ? '👑 Socios / Dirección' :
+                     effectiveRole === 'coordinator' ? '💼 Ventas / Coordinador' :
+                     effectiveRole === 'accounting' ? '📊 Contabilidad & SAT' :
+                     effectiveRole === 'technician' ? '🛠️ Técnico / Campo' : '🏢 Cliente Industrial'}
                   </h1>
                   <p className="text-[10px] text-[#0196C1] font-semibold mt-0.5">Control de Compresores</p>
                 </div>
 
                 {/* ADMIN ONLY ROLE SELECTOR / SWITCHER IN SIDEBAR */}
-                {currentUser?.role === 'admin' && (
+                {isAdminAccount && (
                   <div className="pt-2 border-t border-slate-700/50">
                     <label className="text-[9px] font-black uppercase tracking-wider text-amber-400 block mb-1.5 flex items-center gap-1">
                       <Compass className="w-3 h-3 text-amber-400" />
                       <span>Navegar Roles (Admin)</span>
                     </label>
                     <select
-                      value={activeRole || 'admin'}
+                      value={effectiveRole}
                       onChange={(e) => handleSelectRole(e.target.value as UserRole)}
                       className="w-full bg-[#1e1e1f] border border-amber-400/40 text-amber-200 text-xs font-bold rounded-lg px-2.5 py-1.5 focus:outline-hidden focus:border-amber-400 transition-all cursor-pointer shadow-inner"
                     >
@@ -305,7 +327,7 @@ export default function App() {
                 <p className="text-[9px] font-black uppercase tracking-widest text-slate-500 px-3 mb-2">Módulos del Rol</p>
 
                 {/* ROLE 1: ADMIN */}
-                {activeRole === 'admin' && (
+                {effectiveRole === 'admin' && (
                   <>
                     <button
                       onClick={() => setAdminTab('financial')}
@@ -401,7 +423,7 @@ export default function App() {
                 )}
 
                 {/* ROLE 2: COORDINATOR / VENTAS */}
-                {activeRole === 'coordinator' && (
+                {effectiveRole === 'coordinator' && (
                   <>
                     <button
                       onClick={() => setCoordFilter('quotes')}
@@ -452,7 +474,7 @@ export default function App() {
                 )}
 
                 {/* ROLE 3: ACCOUNTING */}
-                {activeRole === 'accounting' && (
+                {effectiveRole === 'accounting' && (
                   <>
                     <button
                       onClick={() => setAccountingTab('fiscal_mvl')}
@@ -494,7 +516,7 @@ export default function App() {
                 )}
 
                 {/* ROLE 4: TECHNICIAN */}
-                {activeRole === 'technician' && (
+                {effectiveRole === 'technician' && (
                   <>
                     <button
                       onClick={() => setTechTab('agenda')}
@@ -527,7 +549,7 @@ export default function App() {
                 )}
 
                 {/* ROLE 5: CLIENT */}
-                {activeRole === 'client' && (
+                {effectiveRole === 'client' && (
                   <>
                     <button
                       onClick={() => setClientTab('equipos')}
@@ -599,10 +621,10 @@ export default function App() {
           </aside>
 
           {/* MAIN CONTENT AREA */}
-          <main className="flex-1 min-w-0 p-4 sm:p-6 md:p-8 lg:p-8 pb-20 lg:pb-8">
+          <main className="flex-1 min-w-0 p-4 sm:p-6 md:p-8 lg:p-8 pb-24 lg:pb-8">
             
             {/* RETURN TO ADMIN BANNER - Visible only when currentUser is Admin and viewing another role */}
-            {currentUser?.role === 'admin' && activeRole !== 'admin' && (
+            {isAdminAccount && effectiveRole !== 'admin' && (
               <div className="mb-5 bg-gradient-to-r from-amber-500 via-amber-600 to-orange-600 text-white p-3.5 sm:p-4 rounded-2xl shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-amber-400/40">
                 <div className="flex items-center gap-3">
                   <div className="w-9 h-9 rounded-xl bg-white/20 flex items-center justify-center text-white shrink-0">
@@ -615,9 +637,9 @@ export default function App() {
                       </span>
                       <span className="text-[10px] px-2 py-0.5 rounded-full bg-black/25 text-amber-100 font-bold">
                         Viendo como: {
-                          activeRole === 'coordinator' ? '💼 Ventas / Coordinador' :
-                          activeRole === 'accounting' ? '📊 Contabilidad & SAT' :
-                          activeRole === 'technician' ? '🛠️ Técnico / Campo' : '🏢 Cliente Industrial'
+                          effectiveRole === 'coordinator' ? '💼 Ventas / Coordinador' :
+                          effectiveRole === 'accounting' ? '📊 Contabilidad & SAT' :
+                          effectiveRole === 'technician' ? '🛠️ Técnico / Campo' : '🏢 Cliente Industrial'
                         }
                       </span>
                     </div>
@@ -639,14 +661,14 @@ export default function App() {
 
             <AnimatePresence mode="wait">
               <motion.div
-                key={`${activeRole}-${adminTab}-${coordFilter}-${accountingTab}-${techTab}-${clientTab}`}
+                key={`${effectiveRole}-${adminTab}-${coordFilter}-${accountingTab}-${techTab}-${clientTab}`}
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -10 }}
                 transition={{ duration: 0.15 }}
                 className="w-full max-w-7xl mx-auto"
               >
-                {activeRole === 'admin' && (
+                {effectiveRole === 'admin' && (
                   <AdminDashboard
                     staff={staff}
                     setStaff={setStaff}
@@ -674,7 +696,7 @@ export default function App() {
                   />
                 )}
 
-                {activeRole === 'coordinator' && (
+                {effectiveRole === 'coordinator' && (
                   <CoordinatorDashboard
                     workOrders={workOrders}
                     setWorkOrders={setWorkOrders}
@@ -692,7 +714,7 @@ export default function App() {
                   />
                 )}
 
-                {activeRole === 'accounting' && (
+                {effectiveRole === 'accounting' && (
                   <AccountingDashboard
                     clients={clients}
                     setClients={setClients}
@@ -702,7 +724,7 @@ export default function App() {
                   />
                 )}
 
-                {activeRole === 'technician' && (
+                {effectiveRole === 'technician' && (
                   <TechnicianDashboard
                     workOrders={workOrders}
                     setWorkOrders={setWorkOrders}
@@ -715,7 +737,7 @@ export default function App() {
                   />
                 )}
 
-                {activeRole === 'client' && (
+                {effectiveRole === 'client' && (
                   <ClientDashboard
                     clients={clients}
                     equipment={equipment}
@@ -730,287 +752,298 @@ export default function App() {
             </AnimatePresence>
           </main>
 
-          {/* MOBILE / TABLET FIXED BOTTOM NAVIGATION BAR */}
-          <div className="lg:hidden fixed bottom-0 left-0 right-0 bg-[#282829] border-t-3 border-[#0196C1] shadow-[0_-8px_30px_rgb(0,0,0,0.25)] z-50 flex justify-around items-center h-16 px-1 overflow-x-auto">
-            
-            {activeRole === 'admin' && (
-              <>
-                <button
-                  onClick={() => setAdminTab('financial')}
-                  className={`flex flex-col items-center justify-center min-w-[50px] flex-1 h-full py-1 transition-all duration-200 cursor-pointer ${
-                    adminTab === 'financial' ? 'text-[#0196C1] font-bold scale-105' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <DollarSign className="w-5 h-5 mb-0.5" />
-                  <span className="text-[8px] uppercase tracking-wider font-semibold">Finanzas</span>
-                </button>
-                <button
-                  onClick={() => setAdminTab('staff')}
-                  className={`flex flex-col items-center justify-center min-w-[50px] flex-1 h-full py-1 transition-all duration-200 cursor-pointer ${
-                    adminTab === 'staff' ? 'text-[#0196C1] font-bold scale-105' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <Users className="w-5 h-5 mb-0.5" />
-                  <span className="text-[8px] uppercase tracking-wider font-semibold">Personal</span>
-                </button>
-                <button
-                  onClick={() => setAdminTab('clients')}
-                  className={`flex flex-col items-center justify-center min-w-[50px] flex-1 h-full py-1 transition-all duration-200 cursor-pointer ${
-                    adminTab === 'clients' ? 'text-[#0196C1] font-bold scale-105' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <Building2 className="w-5 h-5 mb-0.5" />
-                  <span className="text-[8px] uppercase tracking-wider font-semibold">CRM</span>
-                </button>
-                <button
-                  onClick={() => setAdminTab('catalog')}
-                  className={`flex flex-col items-center justify-center min-w-[50px] flex-1 h-full py-1 transition-all duration-200 cursor-pointer ${
-                    adminTab === 'catalog' ? 'text-[#0196C1] font-bold scale-105' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <Layers className="w-5 h-5 mb-0.5" />
-                  <span className="text-[8px] uppercase tracking-wider font-semibold">Marcas</span>
-                </button>
-                <button
-                  onClick={() => setAdminTab('inventory')}
-                  className={`flex flex-col items-center justify-center min-w-[50px] flex-1 h-full py-1 transition-all duration-200 cursor-pointer ${
-                    adminTab === 'inventory' ? 'text-[#0196C1] font-bold scale-105' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <Package className="w-5 h-5 mb-0.5" />
-                  <span className="text-[8px] uppercase tracking-wider font-semibold">Stock</span>
-                </button>
-                <button
-                  onClick={() => setAdminTab('purchase_orders')}
-                  className={`flex flex-col items-center justify-center min-w-[50px] flex-1 h-full py-1 transition-all duration-200 cursor-pointer ${
-                    adminTab === 'purchase_orders' ? 'text-[#0196C1] font-bold scale-105' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <FileText className="w-5 h-5 mb-0.5" />
-                  <span className="text-[8px] uppercase tracking-wider font-semibold">Órdenes</span>
-                </button>
-                <button
-                  onClick={() => setAdminTab('expense_control')}
-                  className={`flex flex-col items-center justify-center min-w-[50px] flex-1 h-full py-1 transition-all duration-200 cursor-pointer ${
-                    adminTab === 'expense_control' ? 'text-[#0196C1] font-bold scale-105' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <DollarSign className="w-5 h-5 mb-0.5" />
-                  <span className="text-[8px] uppercase tracking-wider font-semibold">Gastos</span>
-                </button>
-                <button
-                  onClick={() => setAdminTab('tutorial')}
-                  className={`flex flex-col items-center justify-center min-w-[50px] flex-1 h-full py-1 transition-all duration-200 cursor-pointer ${
-                    adminTab === 'tutorial' ? 'text-[#0196C1] font-bold scale-105' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <BookOpen className="w-5 h-5 mb-0.5" />
-                  <span className="text-[8px] uppercase tracking-wider font-semibold">Guía</span>
-                </button>
-              </>
-            )}
+          {/* MOBILE / TABLET FIXED BOTTOM NAVIGATION BAR (100% SYNCHRONIZED WITH ACTIVE ROLE MODULES) */}
+          <nav
+            aria-label="Navegación de módulos móvil y tablet"
+            className="lg:hidden fixed bottom-0 left-0 right-0 bg-[#282829] border-t-3 border-[#0196C1] shadow-[0_-8px_30px_rgb(0,0,0,0.3)] z-50 overflow-x-auto"
+          >
+            <div className="flex items-stretch justify-around min-w-full w-max h-16 px-1">
+              {effectiveRole === 'admin' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setAdminTab('financial')}
+                    className={`flex flex-col items-center justify-center min-w-[62px] flex-1 px-1.5 h-full py-1 transition-all duration-200 cursor-pointer shrink-0 ${
+                      adminTab === 'financial' ? 'text-[#0196C1] font-bold bg-[#0196C1]/10' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <DollarSign className="w-5 h-5 mb-0.5" />
+                    <span className="text-[8px] uppercase tracking-wider font-semibold whitespace-nowrap">Finanzas</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAdminTab('staff')}
+                    className={`flex flex-col items-center justify-center min-w-[62px] flex-1 px-1.5 h-full py-1 transition-all duration-200 cursor-pointer shrink-0 ${
+                      adminTab === 'staff' ? 'text-[#0196C1] font-bold bg-[#0196C1]/10' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Users className="w-5 h-5 mb-0.5" />
+                    <span className="text-[8px] uppercase tracking-wider font-semibold whitespace-nowrap">Personal</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAdminTab('clients')}
+                    className={`flex flex-col items-center justify-center min-w-[62px] flex-1 px-1.5 h-full py-1 transition-all duration-200 cursor-pointer shrink-0 ${
+                      adminTab === 'clients' ? 'text-[#0196C1] font-bold bg-[#0196C1]/10' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Building2 className="w-5 h-5 mb-0.5" />
+                    <span className="text-[8px] uppercase tracking-wider font-semibold whitespace-nowrap">CRM</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAdminTab('catalog')}
+                    className={`flex flex-col items-center justify-center min-w-[62px] flex-1 px-1.5 h-full py-1 transition-all duration-200 cursor-pointer shrink-0 ${
+                      adminTab === 'catalog' ? 'text-[#0196C1] font-bold bg-[#0196C1]/10' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Layers className="w-5 h-5 mb-0.5" />
+                    <span className="text-[8px] uppercase tracking-wider font-semibold whitespace-nowrap">Marcas</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAdminTab('inventory')}
+                    className={`flex flex-col items-center justify-center min-w-[62px] flex-1 px-1.5 h-full py-1 transition-all duration-200 cursor-pointer shrink-0 ${
+                      adminTab === 'inventory' ? 'text-[#0196C1] font-bold bg-[#0196C1]/10' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Package className="w-5 h-5 mb-0.5" />
+                    <span className="text-[8px] uppercase tracking-wider font-semibold whitespace-nowrap">Stock</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAdminTab('purchase_orders')}
+                    className={`flex flex-col items-center justify-center min-w-[62px] flex-1 px-1.5 h-full py-1 transition-all duration-200 cursor-pointer shrink-0 ${
+                      adminTab === 'purchase_orders' ? 'text-[#0196C1] font-bold bg-[#0196C1]/10' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <FileText className="w-5 h-5 mb-0.5" />
+                    <span className="text-[8px] uppercase tracking-wider font-semibold whitespace-nowrap">Órdenes</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAdminTab('quote_authorizations')}
+                    className={`flex flex-col items-center justify-center min-w-[66px] flex-1 px-1.5 h-full py-1 transition-all duration-200 cursor-pointer shrink-0 ${
+                      adminTab === 'quote_authorizations' ? 'text-amber-400 font-bold bg-amber-400/10' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Award className="w-5 h-5 mb-0.5 text-amber-400" />
+                    <span className="text-[8px] uppercase tracking-wider font-semibold whitespace-nowrap">Autorizar</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAdminTab('expense_control')}
+                    className={`flex flex-col items-center justify-center min-w-[62px] flex-1 px-1.5 h-full py-1 transition-all duration-200 cursor-pointer shrink-0 ${
+                      adminTab === 'expense_control' ? 'text-[#0196C1] font-bold bg-[#0196C1]/10' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <DollarSign className="w-5 h-5 mb-0.5" />
+                    <span className="text-[8px] uppercase tracking-wider font-semibold whitespace-nowrap">Gastos</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAdminTab('notifications')}
+                    className={`flex flex-col items-center justify-center min-w-[66px] flex-1 px-1.5 h-full py-1 transition-all duration-200 cursor-pointer shrink-0 ${
+                      adminTab === 'notifications' ? 'text-cyan-300 font-bold bg-cyan-400/10' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Bell className="w-5 h-5 mb-0.5 text-cyan-300" />
+                    <span className="text-[8px] uppercase tracking-wider font-semibold whitespace-nowrap">Alertas</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAdminTab('tutorial')}
+                    className={`flex flex-col items-center justify-center min-w-[62px] flex-1 px-1.5 h-full py-1 transition-all duration-200 cursor-pointer shrink-0 ${
+                      adminTab === 'tutorial' ? 'text-[#0196C1] font-bold bg-[#0196C1]/10' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <BookOpen className="w-5 h-5 mb-0.5" />
+                    <span className="text-[8px] uppercase tracking-wider font-semibold whitespace-nowrap">Guía</span>
+                  </button>
+                </>
+              )}
 
-            {activeRole === 'coordinator' && (
-              <>
-                <button
-                  onClick={() => setCoordFilter('quotes')}
-                  className={`flex flex-col items-center justify-center min-w-[48px] flex-1 h-full py-1 transition-all duration-200 cursor-pointer ${
-                    coordFilter === 'quotes' ? 'text-[#0196C1] font-bold scale-105' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <FileCheck className="w-5 h-5 mb-0.5 text-emerald-400" />
-                  <span className="text-[8px] uppercase tracking-wider font-semibold">Ventas</span>
-                </button>
-                <button
-                  onClick={() => setCoordFilter('customer_kits')}
-                  className={`flex flex-col items-center justify-center min-w-[48px] flex-1 h-full py-1 transition-all duration-200 cursor-pointer ${
-                    coordFilter === 'customer_kits' ? 'text-[#00A2E8] font-bold scale-105' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <Wrench className="w-5 h-5 mb-0.5 text-sky-400" />
-                  <span className="text-[8px] uppercase tracking-wider font-semibold">Kits</span>
-                </button>
-                <button
-                  onClick={() => setCoordFilter('catalog')}
-                  className={`flex flex-col items-center justify-center min-w-[48px] flex-1 h-full py-1 transition-all duration-200 cursor-pointer ${
-                    coordFilter === 'catalog' ? 'text-indigo-400 font-bold scale-105' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <Package className="w-5 h-5 mb-0.5 text-indigo-400" />
-                  <span className="text-[8px] uppercase tracking-wider font-semibold">Catálogo</span>
-                </button>
-                <button
-                  onClick={() => setCoordFilter('all')}
-                  className={`flex flex-col items-center justify-center min-w-[48px] flex-1 h-full py-1 transition-all duration-200 cursor-pointer ${
-                    coordFilter === 'all' ? 'text-[#0196C1] font-bold scale-105' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <LayoutGrid className="w-5 h-5 mb-0.5" />
-                  <span className="text-[8px] uppercase tracking-wider font-semibold">Todo</span>
-                </button>
-                <button
-                  onClick={() => setCoordFilter('pending')}
-                  className={`flex flex-col items-center justify-center min-w-[50px] flex-1 h-full py-1 transition-all duration-200 cursor-pointer ${
-                    coordFilter === 'pending' ? 'text-[#0196C1] font-bold scale-105' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <Clock className="w-5 h-5 mb-0.5" />
-                  <span className="text-[8px] uppercase tracking-wider font-semibold">Pendientes</span>
-                </button>
-                <button
-                  onClick={() => setCoordFilter('in_progress')}
-                  className={`flex flex-col items-center justify-center min-w-[50px] flex-1 h-full py-1 transition-all duration-200 cursor-pointer ${
-                    coordFilter === 'in_progress' ? 'text-[#0196C1] font-bold scale-105' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <RefreshCw className="w-5 h-5 mb-0.5" />
-                  <span className="text-[8px] uppercase tracking-wider font-semibold">Activas</span>
-                </button>
-                <button
-                  onClick={() => setCoordFilter('review')}
-                  className={`flex flex-col items-center justify-center min-w-[50px] flex-1 h-full py-1 transition-all duration-200 cursor-pointer ${
-                    coordFilter === 'review' ? 'text-[#0196C1] font-bold scale-105' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <AlertCircle className="w-5 h-5 mb-0.5" />
-                  <span className="text-[8px] uppercase tracking-wider font-semibold">Revisión</span>
-                </button>
-                <button
-                  onClick={() => setCoordFilter('completed')}
-                  className={`flex flex-col items-center justify-center min-w-[50px] flex-1 h-full py-1 transition-all duration-200 cursor-pointer ${
-                    coordFilter === 'completed' ? 'text-[#0196C1] font-bold scale-105' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <Check className="w-5 h-5 mb-0.5" />
-                  <span className="text-[8px] uppercase tracking-wider font-semibold">Cerradas</span>
-                </button>
-                <button
-                  onClick={() => setCoordFilter('tutorial')}
-                  className={`flex flex-col items-center justify-center min-w-[50px] flex-1 h-full py-1 transition-all duration-200 cursor-pointer ${
-                    coordFilter === 'tutorial' ? 'text-[#0196C1] font-bold scale-105' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <BookOpen className="w-5 h-5 mb-0.5" />
-                  <span className="text-[8px] uppercase tracking-wider font-semibold">Guía</span>
-                </button>
-              </>
-            )}
+              {effectiveRole === 'coordinator' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setCoordFilter('quotes')}
+                    className={`flex flex-col items-center justify-center min-w-[68px] flex-1 px-1.5 h-full py-1 transition-all duration-200 cursor-pointer shrink-0 ${
+                      coordFilter === 'quotes' ? 'text-[#0196C1] font-bold bg-[#0196C1]/10' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <FileCheck className="w-5 h-5 mb-0.5 text-emerald-400" />
+                    <span className="text-[8px] uppercase tracking-wider font-semibold whitespace-nowrap">Cotizaciones</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCoordFilter('all')}
+                    className={`flex flex-col items-center justify-center min-w-[68px] flex-1 px-1.5 h-full py-1 transition-all duration-200 cursor-pointer shrink-0 ${
+                      coordFilter === 'all' ? 'text-[#0196C1] font-bold bg-[#0196C1]/10' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <LayoutGrid className="w-5 h-5 mb-0.5" />
+                    <span className="text-[8px] uppercase tracking-wider font-semibold whitespace-nowrap">Historial</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCoordFilter('quotes_ii')}
+                    className={`flex flex-col items-center justify-center min-w-[74px] flex-1 px-1.5 h-full py-1 transition-all duration-200 cursor-pointer shrink-0 ${
+                      coordFilter === 'quotes_ii' ? 'text-amber-400 font-bold bg-amber-500/15' : 'text-amber-200/80 hover:text-amber-300'
+                    }`}
+                  >
+                    <Sparkles className="w-5 h-5 mb-0.5 text-amber-400" />
+                    <span className="text-[8px] uppercase tracking-wider font-bold whitespace-nowrap">Cotiz. II</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCoordFilter('agenda')}
+                    className={`flex flex-col items-center justify-center min-w-[68px] flex-1 px-1.5 h-full py-1 transition-all duration-200 cursor-pointer shrink-0 ${
+                      coordFilter === 'agenda' ? 'text-[#0196C1] font-bold bg-[#0196C1]/10' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Calendar className="w-5 h-5 mb-0.5 text-amber-400" />
+                    <span className="text-[8px] uppercase tracking-wider font-semibold whitespace-nowrap">Agenda</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCoordFilter('tutorial')}
+                    className={`flex flex-col items-center justify-center min-w-[64px] flex-1 px-1.5 h-full py-1 transition-all duration-200 cursor-pointer shrink-0 ${
+                      coordFilter === 'tutorial' ? 'text-[#0196C1] font-bold bg-[#0196C1]/10' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <BookOpen className="w-5 h-5 mb-0.5" />
+                    <span className="text-[8px] uppercase tracking-wider font-semibold whitespace-nowrap">Guía</span>
+                  </button>
+                </>
+              )}
 
-            {activeRole === 'accounting' && (
-              <>
-                <button
-                  onClick={() => setAccountingTab('fiscal_mvl')}
-                  className={`flex flex-col items-center justify-center min-w-[60px] flex-1 h-full py-1 transition-all duration-200 cursor-pointer ${
-                    accountingTab === 'fiscal_mvl' ? 'text-[#0196C1] font-bold scale-105' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <FileCheck className="w-5 h-5 mb-0.5" />
-                  <span className="text-[8px] uppercase tracking-wider font-semibold">Fiscal</span>
-                </button>
-                <button
-                  onClick={() => setAccountingTab('billing')}
-                  className={`flex flex-col items-center justify-center min-w-[60px] flex-1 h-full py-1 transition-all duration-200 cursor-pointer ${
-                    accountingTab === 'billing' ? 'text-[#0196C1] font-bold scale-105' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <FileText className="w-5 h-5 mb-0.5" />
-                  <span className="text-[8px] uppercase tracking-wider font-semibold">Facturas</span>
-                </button>
-                <button
-                  onClick={() => setAccountingTab('clients_fiscal')}
-                  className={`flex flex-col items-center justify-center min-w-[60px] flex-1 h-full py-1 transition-all duration-200 cursor-pointer ${
-                    accountingTab === 'clients_fiscal' ? 'text-[#0196C1] font-bold scale-105' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <Building2 className="w-5 h-5 mb-0.5" />
-                  <span className="text-[8px] uppercase tracking-wider font-semibold">Clientes SAT</span>
-                </button>
-                <button
-                  onClick={() => setAccountingTab('tutorial')}
-                  className={`flex flex-col items-center justify-center min-w-[60px] flex-1 h-full py-1 transition-all duration-200 cursor-pointer ${
-                    accountingTab === 'tutorial' ? 'text-[#0196C1] font-bold scale-105' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <BookOpen className="w-5 h-5 mb-0.5" />
-                  <span className="text-[8px] uppercase tracking-wider font-semibold">Guía</span>
-                </button>
-              </>
-            )}
+              {effectiveRole === 'accounting' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setAccountingTab('fiscal_mvl')}
+                    className={`flex flex-col items-center justify-center min-w-[70px] flex-1 px-1.5 h-full py-1 transition-all duration-200 cursor-pointer shrink-0 ${
+                      accountingTab === 'fiscal_mvl' ? 'text-[#0196C1] font-bold bg-[#0196C1]/10' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <FileCheck className="w-5 h-5 mb-0.5" />
+                    <span className="text-[8px] uppercase tracking-wider font-semibold whitespace-nowrap">Fiscal MVL</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAccountingTab('billing')}
+                    className={`flex flex-col items-center justify-center min-w-[70px] flex-1 px-1.5 h-full py-1 transition-all duration-200 cursor-pointer shrink-0 ${
+                      accountingTab === 'billing' ? 'text-[#0196C1] font-bold bg-[#0196C1]/10' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <FileText className="w-5 h-5 mb-0.5" />
+                    <span className="text-[8px] uppercase tracking-wider font-semibold whitespace-nowrap">Facturación</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAccountingTab('clients_fiscal')}
+                    className={`flex flex-col items-center justify-center min-w-[74px] flex-1 px-1.5 h-full py-1 transition-all duration-200 cursor-pointer shrink-0 ${
+                      accountingTab === 'clients_fiscal' ? 'text-[#0196C1] font-bold bg-[#0196C1]/10' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Building2 className="w-5 h-5 mb-0.5" />
+                    <span className="text-[8px] uppercase tracking-wider font-semibold whitespace-nowrap">Clientes SAT</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAccountingTab('tutorial')}
+                    className={`flex flex-col items-center justify-center min-w-[64px] flex-1 px-1.5 h-full py-1 transition-all duration-200 cursor-pointer shrink-0 ${
+                      accountingTab === 'tutorial' ? 'text-[#0196C1] font-bold bg-[#0196C1]/10' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <BookOpen className="w-5 h-5 mb-0.5" />
+                    <span className="text-[8px] uppercase tracking-wider font-semibold whitespace-nowrap">Guía</span>
+                  </button>
+                </>
+              )}
 
-            {activeRole === 'technician' && (
-              <>
-                <button
-                  onClick={() => setTechTab('agenda')}
-                  className={`flex flex-col items-center justify-center min-w-[70px] flex-1 h-full py-1 transition-all duration-200 cursor-pointer ${
-                    techTab === 'agenda' ? 'text-[#0196C1] font-bold scale-105' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <Calendar className="w-5 h-5 mb-0.5" />
-                  <span className="text-[9px] uppercase tracking-wider font-semibold">Agenda</span>
-                </button>
-                <button
-                  onClick={() => setTechTab('reporte')}
-                  className={`flex flex-col items-center justify-center min-w-[70px] flex-1 h-full py-1 transition-all duration-200 cursor-pointer ${
-                    techTab === 'reporte' ? 'text-[#0196C1] font-bold scale-105' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <Hammer className="w-5 h-5 mb-0.5" />
-                  <span className="text-[9px] uppercase tracking-wider font-semibold">Reportar</span>
-                </button>
-                <button
-                  onClick={() => setTechTab('tutorial')}
-                  className={`flex flex-col items-center justify-center min-w-[70px] flex-1 h-full py-1 transition-all duration-200 cursor-pointer ${
-                    techTab === 'tutorial' ? 'text-[#0196C1] font-bold scale-105' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <BookOpen className="w-5 h-5 mb-0.5" />
-                  <span className="text-[9px] uppercase tracking-wider font-semibold">Guía</span>
-                </button>
-              </>
-            )}
+              {effectiveRole === 'technician' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setTechTab('agenda')}
+                    className={`flex flex-col items-center justify-center min-w-[80px] flex-1 px-2 h-full py-1 transition-all duration-200 cursor-pointer shrink-0 ${
+                      techTab === 'agenda' ? 'text-[#0196C1] font-bold bg-[#0196C1]/10' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Calendar className="w-5 h-5 mb-0.5" />
+                    <span className="text-[9px] uppercase tracking-wider font-semibold whitespace-nowrap">Mi Agenda</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTechTab('reporte')}
+                    className={`flex flex-col items-center justify-center min-w-[80px] flex-1 px-2 h-full py-1 transition-all duration-200 cursor-pointer shrink-0 ${
+                      techTab === 'reporte' ? 'text-[#0196C1] font-bold bg-[#0196C1]/10' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Hammer className="w-5 h-5 mb-0.5" />
+                    <span className="text-[9px] uppercase tracking-wider font-semibold whitespace-nowrap">Reporte</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTechTab('tutorial')}
+                    className={`flex flex-col items-center justify-center min-w-[80px] flex-1 px-2 h-full py-1 transition-all duration-200 cursor-pointer shrink-0 ${
+                      techTab === 'tutorial' ? 'text-[#0196C1] font-bold bg-[#0196C1]/10' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <BookOpen className="w-5 h-5 mb-0.5" />
+                    <span className="text-[9px] uppercase tracking-wider font-semibold whitespace-nowrap">Guía</span>
+                  </button>
+                </>
+              )}
 
-            {activeRole === 'client' && (
-              <>
-                <button
-                  onClick={() => setClientTab('equipos')}
-                  className={`flex flex-col items-center justify-center min-w-[60px] flex-1 h-full py-1 transition-all duration-200 cursor-pointer ${
-                    clientTab === 'equipos' ? 'text-[#0196C1] font-bold scale-105' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <LayoutGrid className="w-5 h-5 mb-0.5" />
-                  <span className="text-[8px] uppercase tracking-wider font-semibold">Equipos</span>
-                </button>
-                <button
-                  onClick={() => setClientTab('historial')}
-                  className={`flex flex-col items-center justify-center min-w-[60px] flex-1 h-full py-1 transition-all duration-200 cursor-pointer ${
-                    clientTab === 'historial' ? 'text-[#0196C1] font-bold scale-105' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <FileText className="w-5 h-5 mb-0.5" />
-                  <span className="text-[8px] uppercase tracking-wider font-semibold">Historial</span>
-                </button>
-                <button
-                  onClick={() => setClientTab('falla')}
-                  className={`flex flex-col items-center justify-center min-w-[60px] flex-1 h-full py-1 transition-all duration-200 cursor-pointer ${
-                    clientTab === 'falla' ? 'text-[#0196C1] font-bold scale-105' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <AlertOctagon className="w-5 h-5 mb-0.5" />
-                  <span className="text-[8px] uppercase tracking-wider font-semibold">Reportar</span>
-                </button>
-                <button
-                  onClick={() => setClientTab('tutorial')}
-                  className={`flex flex-col items-center justify-center min-w-[60px] flex-1 h-full py-1 transition-all duration-200 cursor-pointer ${
-                    clientTab === 'tutorial' ? 'text-[#0196C1] font-bold scale-105' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <BookOpen className="w-5 h-5 mb-0.5" />
-                  <span className="text-[8px] uppercase tracking-wider font-semibold">Guía</span>
-                </button>
-              </>
-            )}
-
-          </div>
+              {effectiveRole === 'client' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setClientTab('equipos')}
+                    className={`flex flex-col items-center justify-center min-w-[70px] flex-1 px-1.5 h-full py-1 transition-all duration-200 cursor-pointer shrink-0 ${
+                      clientTab === 'equipos' ? 'text-[#0196C1] font-bold bg-[#0196C1]/10' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <LayoutGrid className="w-5 h-5 mb-0.5" />
+                    <span className="text-[8px] uppercase tracking-wider font-semibold whitespace-nowrap">Equipos</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setClientTab('historial')}
+                    className={`flex flex-col items-center justify-center min-w-[70px] flex-1 px-1.5 h-full py-1 transition-all duration-200 cursor-pointer shrink-0 ${
+                      clientTab === 'historial' ? 'text-[#0196C1] font-bold bg-[#0196C1]/10' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <FileText className="w-5 h-5 mb-0.5" />
+                    <span className="text-[8px] uppercase tracking-wider font-semibold whitespace-nowrap">Historial</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setClientTab('falla')}
+                    className={`flex flex-col items-center justify-center min-w-[70px] flex-1 px-1.5 h-full py-1 transition-all duration-200 cursor-pointer shrink-0 ${
+                      clientTab === 'falla' ? 'text-[#0196C1] font-bold bg-[#0196C1]/10' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <AlertOctagon className="w-5 h-5 mb-0.5" />
+                    <span className="text-[8px] uppercase tracking-wider font-semibold whitespace-nowrap">Incidencia</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setClientTab('tutorial')}
+                    className={`flex flex-col items-center justify-center min-w-[64px] flex-1 px-1.5 h-full py-1 transition-all duration-200 cursor-pointer shrink-0 ${
+                      clientTab === 'tutorial' ? 'text-[#0196C1] font-bold bg-[#0196C1]/10' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <BookOpen className="w-5 h-5 mb-0.5" />
+                    <span className="text-[8px] uppercase tracking-wider font-semibold whitespace-nowrap">Guía</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </nav>
 
         </div>
       )}

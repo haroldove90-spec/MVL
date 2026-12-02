@@ -1,7 +1,5 @@
 @import "tailwindcss";
 
-@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap');
-
 @theme {
   --font-sans: "Outfit", "Inter", "Helvetica Neue", Arial, sans-serif;
   --font-mono: "JetBrains Mono", monospace;
