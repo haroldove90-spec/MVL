@@ -4,12 +4,14 @@
  */
 
 import React, { useState, useMemo, useEffect } from 'react';
-import { Client, Equipment, InventoryItem, Quote, QuoteItem, Staff, WorkOrder, IssuerPartner } from '../types';
-import { INITIAL_ISSUER_PARTNERS, loadFromStorage, saveToStorage } from '../mockData';
+import { Client, Equipment, InventoryItem, Quote, QuoteItem, Staff, WorkOrder, IssuerPartner, UserAccount, CustomerKitItem } from '../types';
+import { INITIAL_ISSUER_PARTNERS, INITIAL_CUSTOMER_KITS, loadFromStorage, saveToStorage } from '../mockData';
 import { persistQuoteToSupabase } from '../lib/dataSyncService';
+import { getCurrentUser } from '../lib/authService';
 import { addNotification } from '../lib/notificationStore';
 import { DigitalSignaturePad } from './DigitalSignaturePad';
 import { downloadQuoteAsPdf } from '../lib/quotePdfGenerator';
+import { SmartCombobox, SmartComboboxOption } from './SmartCombobox';
 import { 
   FileText, Plus, Send, CheckCircle2, Clock, XCircle, 
   AlertTriangle, Phone, Mail, Building2, Upload, 
@@ -27,6 +29,7 @@ interface SalesQuoteIIModuleProps {
   staff: Staff[];
   workOrders?: WorkOrder[];
   setWorkOrders?: React.Dispatch<React.SetStateAction<WorkOrder[]>>;
+  currentUser?: UserAccount | null;
   mode?: 'form_only' | 'list_only' | 'full';
 }
 
@@ -38,8 +41,11 @@ export default function SalesQuoteIIModule({
   staff,
   workOrders,
   setWorkOrders,
+  currentUser,
   mode = 'full'
 }: SalesQuoteIIModuleProps) {
+  const activeLoggedUser = currentUser || getCurrentUser();
+  const loggedUserName = activeLoggedUser?.name || 'Asesor MVL';
   const [activeView, setActiveView] = useState<'form' | 'list'>(mode === 'list_only' ? 'list' : 'form');
 
   // Quotes state
@@ -159,15 +165,33 @@ export default function SalesQuoteIIModule({
     saveToStorage('mvl_quotes_ii', quotes);
   }, [quotes]);
 
-  // Form State
+  // Customer kits catalog for smart product/kit lookup
+  const [customerKits] = useState<CustomerKitItem[]>(() =>
+    loadFromStorage<CustomerKitItem[]>('mvl_customer_kits', INITIAL_CUSTOMER_KITS)
+  );
+
+  // Form State (supports both registered catalog records & 100% manual free-text entry)
   const [selectedClientId, setSelectedClientId] = useState(clients[0]?.id || '');
+  const [clientNameInput, setClientNameInput] = useState(clients[0]?.name || '');
+  const [clientRfcInput, setClientRfcInput] = useState(clients[0]?.rfc || '');
+  const [contactEmailInput, setContactEmailInput] = useState(clients[0]?.contacts?.[0]?.email || clients[0]?.email || '');
   const selectedClient = clients.find(c => c.id === selectedClientId);
-  
+
+  const [equipmentInput, setEquipmentInput] = useState('');
+  const [selectedEquipmentObj, setSelectedEquipmentObj] = useState<Equipment | null>(null);
+
   const [folNumInput, setFolNumInput] = useState(`COT-${new Date().getFullYear()}-0${quotes.length + 101}`);
   const [quoteConcept, setQuoteConcept] = useState('Servicio preventivo de 6000 horas compresor industrial');
   const [quoteCurrency, setQuoteCurrency] = useState<'MXN' | 'USD'>('MXN');
-  const [agentName, setAgentName] = useState('Ing. Víctor Ramírez');
-  const [plantName, setPlantName] = useState('Planta Principal');
+  const [agentName, setAgentName] = useState<string>(loggedUserName);
+
+  useEffect(() => {
+    if (loggedUserName) {
+      setAgentName(loggedUserName);
+    }
+  }, [loggedUserName]);
+
+  const [plantName, setPlantName] = useState(clients[0]?.plants?.[0]?.name || clients[0]?.city || 'Planta Principal');
   const [contactName, setContactName] = useState(clients[0]?.contacts?.[0]?.name || 'Gerencia de Mantenimiento');
   const [deliveryTimeInput, setDeliveryTimeInput] = useState('De 2 a 3 semanas puestas en planta');
   const [commercialTermsInput, setCommercialTermsInput] = useState('30 días de crédito a partir de la fecha de Orden de Compra.');
@@ -182,6 +206,366 @@ export default function SalesQuoteIIModule({
     { partida: 1, description: 'KIT DE FILTROS OIL/AIR', brand: 'Atlas Copco', quantity: 1, unit: 'KIT', partNumber: '1837028972', catalogPrice: 11815.58, total: 11815.58, deliveryTime: '3 semanas' },
     { partida: 2, description: 'MANO DE OBRA CALIFICADA MANTENIMIENTO', brand: 'MVL', quantity: 1, unit: 'MDO', partNumber: 'MDO_6K', catalogPrice: 5096.00, total: 5096.00, deliveryTime: 'Inmediata' }
   ]);
+
+  // --- SMART COMBOBOX CATALOG OPTIONS ---
+  const clientOptions = useMemo<SmartComboboxOption<Client>[]>(() => {
+    return clients.map(c => ({
+      id: c.id,
+      label: c.name,
+      sublabel: [c.companyName && c.companyName !== c.name ? c.companyName : '', c.city, c.rfc ? `RFC: ${c.rfc}` : ''].filter(Boolean).join(' • '),
+      badge: c.plants && c.plants.length > 0 ? `${c.plants.length} planta${c.plants.length > 1 ? 's' : ''}` : 'Registrado',
+      badgeTone: 'sky',
+      group: 'Clientes Registrados',
+      keywords: `${c.companyName || ''} ${c.rfc || ''} ${c.city || ''} ${c.email || ''} ${(c.contacts || []).map(ct => ct.name).join(' ')}`,
+      data: c
+    }));
+  }, [clients]);
+
+  const equipmentOptions = useMemo<SmartComboboxOption<{ eq?: Equipment; inv?: InventoryItem }>[]>(() => {
+    const opts: SmartComboboxOption<{ eq?: Equipment; inv?: InventoryItem }>[] = [];
+    const clientEqs = selectedClientId ? equipment.filter(e => e.clientId === selectedClientId) : [];
+    const otherEqs = selectedClientId ? equipment.filter(e => e.clientId !== selectedClientId) : equipment;
+
+    clientEqs.forEach(eq => {
+      opts.push({
+        id: `ceq_${eq.id}`,
+        label: `${eq.brand} ${eq.model}${eq.serialNumber ? ` (Serie: ${eq.serialNumber})` : ''}`,
+        sublabel: [eq.name, eq.capacity, eq.voltage].filter(Boolean).join(' • '),
+        badge: 'Equipo del Cliente',
+        badgeTone: 'emerald',
+        group: `⭐ Equipos de ${selectedClient?.name || 'Cliente'}`,
+        keywords: `${eq.brand} ${eq.model} ${eq.serialNumber} ${eq.capacity} ${eq.name}`,
+        data: { eq }
+      });
+    });
+
+    otherEqs.forEach(eq => {
+      opts.push({
+        id: `geq_${eq.id}`,
+        label: `${eq.brand} ${eq.model}${eq.serialNumber ? ` (Serie: ${eq.serialNumber})` : ''}`,
+        sublabel: [eq.name, eq.capacity, eq.voltage].filter(Boolean).join(' • '),
+        badge: eq.type || 'Equipo',
+        badgeTone: 'slate',
+        group: 'Catálogo General de Equipos',
+        keywords: `${eq.brand} ${eq.model} ${eq.serialNumber} ${eq.capacity} ${eq.name}`,
+        data: { eq }
+      });
+    });
+
+    inventory
+      .filter(i => /compresor|secador|minisplit|chiller|bomba|motor|generador|aire/i.test(i.name))
+      .forEach(inv => {
+        opts.push({
+          id: `ieq_${inv.id}`,
+          label: `${inv.brand ? `${inv.brand} - ` : ''}${inv.name}`,
+          sublabel: `Código: ${inv.code} • Stock: ${inv.stock}`,
+          badge: 'Almacén',
+          badgeTone: 'sky',
+          rightText: inv.price ? `$${inv.price.toLocaleString('es-MX')}` : undefined,
+          group: 'Equipos & Unidades en Almacén',
+          keywords: `${inv.brand || ''} ${inv.name} ${inv.code}`,
+          data: { inv }
+        });
+      });
+
+    return opts;
+  }, [equipment, inventory, selectedClientId, selectedClient]);
+
+  const plantOptions = useMemo<SmartComboboxOption<string>[]>(() => {
+    const seen = new Set<string>();
+    const opts: SmartComboboxOption<string>[] = [];
+
+    if (selectedClient?.plants && selectedClient.plants.length > 0) {
+      selectedClient.plants.forEach(p => {
+        const key = p.name.toLowerCase();
+        if (!seen.has(key)) {
+          seen.add(key);
+          opts.push({
+            id: `pl_${p.id}`,
+            label: p.name,
+            sublabel: [p.address, p.city].filter(Boolean).join(', '),
+            badge: 'Cliente',
+            badgeTone: 'emerald',
+            group: 'Plantas del Cliente',
+            data: p.name
+          });
+        }
+      });
+    }
+
+    quotes.forEach(q => {
+      if (q.plantName && !seen.has(q.plantName.toLowerCase())) {
+        seen.add(q.plantName.toLowerCase());
+        opts.push({
+          id: `qpl_${q.id}`,
+          label: q.plantName,
+          group: 'Ubicaciones Recientes',
+          data: q.plantName
+        });
+      }
+    });
+
+    ['Planta Principal', 'Planta León', 'Planta Silao', 'Planta Irapuato', 'Planta Celaya'].forEach((p, idx) => {
+      if (!seen.has(p.toLowerCase())) {
+        seen.add(p.toLowerCase());
+        opts.push({ id: `def_pl_${idx}`, label: p, group: 'Sugerencias', data: p });
+      }
+    });
+
+    return opts;
+  }, [selectedClient, quotes]);
+
+  const contactOptions = useMemo<SmartComboboxOption<{ name: string; email?: string; role?: string }>[]>(() => {
+    const seen = new Set<string>();
+    const opts: SmartComboboxOption<{ name: string; email?: string; role?: string }>[] = [];
+
+    if (selectedClient?.contacts && selectedClient.contacts.length > 0) {
+      selectedClient.contacts.forEach((ct, idx) => {
+        const key = ct.name.toLowerCase();
+        if (!seen.has(key)) {
+          seen.add(key);
+          opts.push({
+            id: `ct_${idx}_${ct.name}`,
+            label: ct.name,
+            sublabel: [ct.role, ct.email, ct.phone].filter(Boolean).join(' • '),
+            badge: ct.isMainContact ? 'Principal' : 'Contacto',
+            badgeTone: ct.isMainContact ? 'emerald' : 'sky',
+            group: 'Contactos del Cliente',
+            keywords: `${ct.role || ''} ${ct.email || ''} ${ct.phone || ''}`,
+            data: { name: ct.name, email: ct.email, role: ct.role }
+          });
+        }
+      });
+    }
+
+    quotes.forEach(q => {
+      if (q.contactName && !seen.has(q.contactName.toLowerCase())) {
+        seen.add(q.contactName.toLowerCase());
+        opts.push({
+          id: `qct_${q.id}`,
+          label: q.contactName,
+          sublabel: q.contactEmail || q.clientName,
+          group: 'Contactos Recientes',
+          data: { name: q.contactName, email: q.contactEmail }
+        });
+      }
+    });
+
+    return opts;
+  }, [selectedClient, quotes]);
+
+  const conceptOptions = useMemo<SmartComboboxOption<string>[]>(() => {
+    const eqTag = selectedEquipmentObj
+      ? `${selectedEquipmentObj.brand} ${selectedEquipmentObj.model}${selectedEquipmentObj.serialNumber ? ` SN ${selectedEquipmentObj.serialNumber}` : ''}`
+      : equipmentInput.trim() || 'compresor industrial';
+
+    const presets = [
+      `Servicio preventivo de 2,000 horas ${eqTag}`,
+      `Servicio preventivo de 4,000 horas ${eqTag}`,
+      `Servicio preventivo de 6,000 horas ${eqTag}`,
+      `Servicio preventivo de 8,000 horas ${eqTag}`,
+      `Overhaul mayor de 16,000 horas ${eqTag}`,
+      `Mantenimiento correctivo y diagnóstico técnico en sitio - ${eqTag}`,
+      `Mantenimiento de emergencia electromecánico para motor industrial`,
+      `Reemplazo de pantalla LCD / módulo electrónico de control`,
+      `Suministro de refacciones originales y kit de filtros - ${eqTag}`,
+      `Póliza anual de mantenimiento preventivo y soporte prioritario`
+    ];
+
+    const seen = new Set<string>();
+    const opts: SmartComboboxOption<string>[] = presets.map((label, i) => {
+      seen.add(label.toLowerCase());
+      return { id: `cpt_${i}`, label, badge: 'Servicio', badgeTone: 'sky', group: 'Servicios Frecuentes', data: label };
+    });
+
+    quotes.forEach(q => {
+      if (q.concept && !seen.has(q.concept.toLowerCase())) {
+        seen.add(q.concept.toLowerCase());
+        opts.push({
+          id: `qcpt_${q.id}`,
+          label: q.concept,
+          sublabel: `${q.folNum} • ${q.clientName}`,
+          group: 'Cotizaciones Anteriores',
+          data: q.concept
+        });
+      }
+    });
+
+    return opts;
+  }, [selectedEquipmentObj, equipmentInput, quotes]);
+
+  interface CatalogItemPayload {
+    description: string;
+    brand: string;
+    partNumber: string;
+    unit: string;
+    price: number;
+    deliveryTime: string;
+  }
+
+  const productAndServiceOptions = useMemo<SmartComboboxOption<CatalogItemPayload>[]>(() => {
+    const opts: SmartComboboxOption<CatalogItemPayload>[] = [];
+
+    // 1. Inventory items
+    inventory.forEach(inv => {
+      opts.push({
+        id: `inv_${inv.id}`,
+        label: inv.name,
+        sublabel: `No. Parte: ${inv.code}${inv.brand ? ` • Marca: ${inv.brand}` : ''}${inv.category ? ` • ${inv.category}` : ''}`,
+        badge: inv.stock > 0 ? `Stock: ${inv.stock}` : 'Sobre pedido',
+        badgeTone: inv.stock > 0 ? 'emerald' : 'amber',
+        rightText: `$${(inv.price || 0).toLocaleString('es-MX', { minimumFractionDigits: 2 })}`,
+        group: '📦 Inventario / Almacén',
+        keywords: `${inv.code} ${inv.brand || ''} ${inv.category || ''}`,
+        data: {
+          description: inv.name,
+          brand: inv.brand || '',
+          partNumber: inv.code || '',
+          unit: inv.unit || 'pza',
+          price: inv.price || 0,
+          deliveryTime: inv.stock > 0 ? 'Inmediata (Stock)' : '3 a 5 días hábiles'
+        }
+      });
+    });
+
+    // 2. Customer OEM Kits
+    customerKits.forEach(kit => {
+      const priceVal = quoteCurrency === 'USD'
+        ? (kit.currency === 'USD' ? kit.price : Number((kit.price / 20).toFixed(2)))
+        : (kit.currency === 'USD' ? Number((kit.price * 20).toFixed(2)) : kit.price);
+      opts.push({
+        id: `kit_${kit.id}`,
+        label: kit.description,
+        sublabel: `No. Parte: ${kit.partNumber} • ${kit.equipmentModel || kit.clientName}`,
+        badge: kit.periodHours ? `Kit ${kit.periodHours}h` : 'Kit OEM',
+        badgeTone: 'purple',
+        rightText: `$${priceVal.toLocaleString('es-MX', { minimumFractionDigits: 2 })}`,
+        group: '🛠️ Kits OEM de Clientes',
+        keywords: `${kit.partNumber} ${kit.referenceCode || ''} ${kit.equipmentModel || ''} ${kit.clientName || ''}`,
+        data: {
+          description: kit.description,
+          brand: selectedEquipmentObj?.brand || kit.referenceCode || 'OEM',
+          partNumber: kit.partNumber,
+          unit: kit.unit || 'KIT',
+          price: priceVal,
+          deliveryTime: (kit.stock || 0) > 0 ? 'Inmediata (Stock)' : '2 a 3 semanas'
+        }
+      });
+    });
+
+    // 3. Standard Technical Services / Labor
+    const servicePresets: CatalogItemPayload[] = [
+      { description: 'MANO DE OBRA CALIFICADA MANTENIMIENTO PREVENTIVO 2K', brand: 'MVL', partNumber: 'MDO_2K', unit: 'MDO', price: 3200, deliveryTime: 'Inmediata' },
+      { description: 'MANO DE OBRA CALIFICADA MANTENIMIENTO PREVENTIVO 4K', brand: 'MVL', partNumber: 'MDO_4K', unit: 'MDO', price: 4200, deliveryTime: 'Inmediata' },
+      { description: 'SERVICIO DE MANTENIMIENTO PREVENTIVO 6K (MANO DE OBRA)', brand: 'MVL', partNumber: 'MDO_6K', unit: 'MDO', price: 5096, deliveryTime: 'Inmediata' },
+      { description: 'SERVICIO DE MANTENIMIENTO PREVENTIVO MAYOR 8K', brand: 'MVL', partNumber: 'MDO_8K', unit: 'MDO', price: 8500, deliveryTime: 'Inmediata' },
+      { description: 'DIAGNÓSTICO TÉCNICO ELECTROMECÁNICO EN SITIO', brand: 'MVL', partNumber: 'SERV-DIAG', unit: 'SERV', price: 2800, deliveryTime: 'Inmediata' },
+      { description: 'ESTUDIO DE TERMOGRAFÍA INFRARROJA Y ULTRASONIDO', brand: 'MVL', partNumber: 'SERV-PRED', unit: 'SERV', price: 3500, deliveryTime: 'Inmediata' },
+      { description: 'ANÁLISIS FÍSICO-QUÍMICO DE ACEITE EN LABORATORIO', brand: 'MVL', partNumber: 'SERV-ACEITE', unit: 'SERV', price: 1850, deliveryTime: '3 a 5 días' },
+      { description: 'REPARACIÓN DE EMERGENCIA DE MOTOR INDUSTRIAL (HORNEADO Y RODAMIENTOS)', brand: 'MVL', partNumber: 'SERV-MTR', unit: 'SERV', price: 23970, deliveryTime: '1 semana' }
+    ];
+    servicePresets.forEach((srv, idx) => {
+      opts.push({
+        id: `srv_${idx}`,
+        label: srv.description,
+        sublabel: `Código: ${srv.partNumber} • ${srv.brand}`,
+        badge: 'Servicio',
+        badgeTone: 'sky',
+        rightText: `$${srv.price.toLocaleString('es-MX', { minimumFractionDigits: 2 })}`,
+        group: '⚡ Servicios & Mano de Obra MVL',
+        keywords: `${srv.partNumber} ${srv.brand} mano de obra servicio`,
+        data: srv
+      });
+    });
+
+    return opts;
+  }, [inventory, customerKits, quoteCurrency, selectedEquipmentObj]);
+
+  const partNumberOptions = useMemo<SmartComboboxOption<CatalogItemPayload>[]>(() => {
+    return productAndServiceOptions
+      .filter(o => o.data?.partNumber)
+      .map(o => ({
+        ...o,
+        id: `pn_${o.id}`,
+        label: o.data!.partNumber,
+        sublabel: `${o.data!.description}${o.data!.brand ? ` • ${o.data!.brand}` : ''}`,
+        keywords: `${o.data!.partNumber} ${o.data!.description} ${o.data!.brand}`
+      }));
+  }, [productAndServiceOptions]);
+
+  const brandOptions = useMemo<SmartComboboxOption<string>[]>(() => {
+    const brandsSet = new Set<string>([
+      'Atlas Copco', 'Kaeser', 'Gardner Denver', 'Ingersoll Rand', 'Sullair',
+      'York', 'Carrier', 'Trane', 'Daikin', 'Midea', 'Lennox', 'CompAir',
+      'Quincy', 'Boge', 'Chicago Pneumatic', 'Parker', 'Donaldson', 'SKF',
+      'Hankison', 'Danfoss', 'Delcos', 'MVL'
+    ]);
+    equipment.forEach(e => { if (e.brand) brandsSet.add(e.brand.trim()); });
+    inventory.forEach(i => { if (i.brand) brandsSet.add(i.brand.trim()); });
+    quotes.forEach(q => (q.itemsTable || []).forEach(it => { if (it.brand) brandsSet.add(it.brand.trim()); }));
+    return Array.from(brandsSet)
+      .filter(Boolean)
+      .sort((a, b) => a.localeCompare(b))
+      .map((b, i) => ({ id: `br_${i}`, label: b, data: b }));
+  }, [equipment, inventory, quotes]);
+
+  const unitOptions = useMemo<SmartComboboxOption<string>[]>(() => {
+    return ['PZA', 'KIT', 'SERV', 'MDO', 'LT', 'JG', 'M', 'HR', 'EQ', 'LOTE'].map(u => ({
+      id: `u_${u}`,
+      label: u,
+      data: u
+    }));
+  }, []);
+
+  const deliveryTimeOptions = useMemo<SmartComboboxOption<string>[]>(() => {
+    return [
+      'Inmediata',
+      'Inmediata (Stock)',
+      '1 a 2 días hábiles',
+      '3 a 5 días hábiles',
+      '1 semana',
+      '2 semanas',
+      'De 2 a 3 semanas puestas en planta',
+      '3 semanas',
+      '4 a 6 semanas',
+      'Sobre pedido'
+    ].map((d, i) => ({ id: `del_${i}`, label: d, data: d }));
+  }, []);
+
+  const handleSelectClientOption = (opt: SmartComboboxOption<Client>) => {
+    const found = opt.data;
+    if (!found) return;
+    setSelectedClientId(found.id);
+    setClientNameInput(found.name);
+    setClientRfcInput(found.rfc || '');
+    setPlantName(found.plants?.[0]?.name || found.city || 'Planta Principal');
+    setContactName(found.contacts?.[0]?.name || found.name);
+    setContactEmailInput(found.contacts?.[0]?.email || found.email || '');
+
+    const firstEq = equipment.find(eq => eq.clientId === found.id);
+    if (firstEq) {
+      setSelectedEquipmentObj(firstEq);
+      setEquipmentInput(`${firstEq.brand} ${firstEq.model}${firstEq.serialNumber ? ` (Serie: ${firstEq.serialNumber})` : ''}`);
+    }
+  };
+
+  const handleApplyCatalogItemToRow = (index: number, payload: CatalogItemPayload) => {
+    setItems(prev => {
+      const copy = [...prev];
+      const currentQty = copy[index]?.quantity || 1;
+      copy[index] = {
+        ...copy[index],
+        description: payload.description,
+        brand: payload.brand || copy[index]?.brand || '',
+        partNumber: payload.partNumber || copy[index]?.partNumber || '',
+        unit: payload.unit || copy[index]?.unit || 'pza',
+        catalogPrice: payload.price,
+        total: Number((currentQty * payload.price).toFixed(2)),
+        deliveryTime: payload.deliveryTime || copy[index]?.deliveryTime || 'Inmediata'
+      };
+      return copy;
+    });
+  };
 
   // Handle template switch
   const handleSelectTemplate = (type: 'preventivo_horas' | 'emergencia_motor' | 'electronico_lcd' | 'libre') => {
@@ -231,10 +615,10 @@ export default function SalesQuoteIIModule({
       {
         partida: prev.length + 1,
         description: '',
-        brand: 'Atlas Copco / MVL',
+        brand: selectedEquipmentObj?.brand || '',
         quantity: 1,
-        unit: 'pza',
-        partNumber: 'N/A',
+        unit: 'PZA',
+        partNumber: '',
         catalogPrice: 0,
         total: 0,
         deliveryTime: 'Inmediata'
@@ -270,11 +654,12 @@ export default function SalesQuoteIIModule({
       return;
     }
 
+    const resolvedClientName = clientNameInput.trim() || selectedClient?.name || 'Cliente Industrial';
     const newQuote: Quote = {
       id: 'q_ii_' + Date.now(),
       folNum: folNumInput,
-      clientId: selectedClientId || 'c1',
-      clientName: selectedClient?.name || 'Cliente Industrial',
+      clientId: selectedClientId || 'manual_client',
+      clientName: resolvedClientName,
       date: new Date().toISOString().split('T')[0],
       validUntil: new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0],
       concept: quoteConcept,
@@ -284,14 +669,32 @@ export default function SalesQuoteIIModule({
       currency: quoteCurrency,
       status: 'pendiente_revision', // Requires admin review
       quoteCategory: 'personalizado',
-      agentName: agentName,
+      agentName: loggedUserName || agentName,
       plantName: plantName,
-      clientRfc: selectedClient?.rfc || 'XAXX010101000',
+      clientRfc: clientRfcInput.trim() || selectedClient?.rfc || 'XAXX010101000',
       contactName: contactName,
+      contactEmail: contactEmailInput || selectedClient?.contacts?.[0]?.email || selectedClient?.email,
       deliveryLeadTime: deliveryTimeInput,
       commercialConditions: commercialTermsInput,
       scopeNotes: scopeNotesInput,
       issuerSignatureUrl: signatureData || undefined,
+      equipmentDetails: selectedEquipmentObj
+        ? {
+            equipmentType: selectedEquipmentObj.type === 'secador' ? 'Secador' : selectedEquipmentObj.type === 'aire_acondicionado' ? 'Aire Acondicionado' : selectedEquipmentObj.type === 'compresor' ? 'Compresor' : 'Otros',
+            brand: selectedEquipmentObj.brand,
+            model: selectedEquipmentObj.model,
+            serialNumber: selectedEquipmentObj.serialNumber,
+            capacity: selectedEquipmentObj.capacity,
+            voltage: selectedEquipmentObj.voltage
+          }
+        : equipmentInput.trim()
+          ? {
+              equipmentType: 'Otros',
+              brand: equipmentInput.trim(),
+              model: '',
+              serialNumber: ''
+            }
+          : undefined,
       itemsTable: items
     };
 
@@ -307,7 +710,7 @@ export default function SalesQuoteIIModule({
     // Trigger Notification with Beep for Admin review
     addNotification({
       title: 'Nueva Cotización II Creada (Requiere Autorización)',
-      message: `${agentName} generó la cotización ${folNumInput} (${selectedClient?.name || 'Cliente'}) por $${calculatedTotal.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${quoteCurrency}.`,
+      message: `${loggedUserName || agentName} generó la cotización ${folNumInput} (${resolvedClientName}) por $${calculatedTotal.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${quoteCurrency}.`,
       type: 'quote_pending',
       targetRole: 'admin'
     });
@@ -432,25 +835,29 @@ export default function SalesQuoteIIModule({
             </div>
           </div>
 
-          {/* Section 1: Client & Folio */}
+          {/* Section 1: Client (Smart Search + Manual), Folio & Currency */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 p-4 bg-slate-50/80 rounded-xl border border-slate-200/70">
             <div>
-              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1">Cliente / Empresa:</label>
-              <select
-                value={selectedClientId}
-                onChange={e => {
-                  setSelectedClientId(e.target.value);
-                  const found = clients.find(c => c.id === e.target.value);
-                  if (found) {
-                    setContactName(found.contacts?.[0]?.name || found.name);
-                  }
+              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between">
+                <span>Cliente / Empresa:</span>
+                <span className="text-[9px] font-bold text-[#0196C1]">
+                  {selectedClient ? '✓ Catálogo' : '✏️ Manual'}
+                </span>
+              </label>
+              <SmartCombobox
+                value={clientNameInput}
+                onChange={val => {
+                  setClientNameInput(val);
+                  const exact = clients.find(c => c.name.toLowerCase() === val.trim().toLowerCase());
+                  setSelectedClientId(exact ? exact.id : '');
                 }}
-                className="w-full text-xs p-2.5 bg-white border border-slate-200 rounded-lg font-bold text-slate-800 outline-none"
-              >
-                {clients.map(c => (
-                  <option key={c.id} value={c.id}>{c.name} ({c.companyName || c.city || 'Industrial'})</option>
-                ))}
-              </select>
+                onSelectOption={handleSelectClientOption}
+                options={clientOptions}
+                placeholder="Buscar cliente o escribir nombre nuevo..."
+                showSearchIcon
+                dropdownMinWidth={300}
+                inputClassName="font-bold text-slate-800 py-2.5"
+              />
             </div>
 
             <div>
@@ -459,7 +866,7 @@ export default function SalesQuoteIIModule({
                 type="text"
                 value={folNumInput}
                 onChange={e => setFolNumInput(e.target.value)}
-                className="w-full text-xs p-2.5 bg-white border border-slate-200 rounded-lg font-mono font-bold text-slate-800 outline-none"
+                className="w-full text-xs p-2.5 bg-white border border-slate-200 rounded-lg font-mono font-bold text-slate-800 outline-none focus:border-[#0196C1]"
               />
             </div>
 
@@ -482,52 +889,119 @@ export default function SalesQuoteIIModule({
                 </button>
               </div>
             </div>
-          </div>
 
-          {/* Section 2: Details & Advisor */}
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-            <div className="sm:col-span-2">
-              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1">Concepto / Oferta Técnica:</label>
-              <input
-                type="text"
-                value={quoteConcept}
-                onChange={e => setQuoteConcept(e.target.value)}
-                className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-lg font-bold text-slate-800 outline-none"
-                placeholder="Ej. Servicio preventivo de 6000 horas compresor GA75..."
+            {/* Smart Equipment, Plant & RFC Row */}
+            <div>
+              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between">
+                <span>Equipo / Maquinaria (Opcional):</span>
+                <span className="text-[9px] font-bold text-slate-400">Buscar o escribir</span>
+              </label>
+              <SmartCombobox
+                value={equipmentInput}
+                onChange={val => {
+                  setEquipmentInput(val);
+                  if (!val.trim()) setSelectedEquipmentObj(null);
+                }}
+                onSelectOption={opt => {
+                  if (opt.data?.eq) {
+                    setSelectedEquipmentObj(opt.data.eq);
+                  } else {
+                    setSelectedEquipmentObj(null);
+                  }
+                }}
+                options={equipmentOptions}
+                placeholder="Buscar equipo del cliente, marca o modelo..."
+                showSearchIcon
+                dropdownMinWidth={320}
+                inputClassName="font-bold text-slate-800 py-2"
               />
             </div>
 
             <div>
-              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1">Asesor Técnico Emisor:</label>
+              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1">Planta / Sucursal:</label>
+              <SmartCombobox
+                value={plantName}
+                onChange={setPlantName}
+                options={plantOptions}
+                placeholder="Seleccionar o escribir planta..."
+                inputClassName="font-bold text-slate-800 py-2"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1">RFC del Cliente:</label>
+              <input
+                type="text"
+                value={clientRfcInput}
+                onChange={e => setClientRfcInput(e.target.value.toUpperCase())}
+                placeholder="XAXX010101000"
+                className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg font-mono font-bold text-slate-800 outline-none focus:border-[#0196C1]"
+              />
+            </div>
+          </div>
+
+          {/* Section 2: Details, Advisor & Smart Contact */}
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+            <div className="sm:col-span-2">
+              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between">
+                <span>Concepto / Oferta Técnica:</span>
+                <span className="text-[9px] font-bold text-[#0196C1]">Sugerencias / Libre</span>
+              </label>
+              <SmartCombobox
+                value={quoteConcept}
+                onChange={setQuoteConcept}
+                options={conceptOptions}
+                placeholder="Buscar servicio o escribir concepto..."
+                dropdownMinWidth={380}
+                inputClassName="bg-slate-50 font-bold text-slate-800 py-2.5"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between">
+                <span>Asesor / Usuario Emisor:</span>
+                <span className="text-[9px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">Automático</span>
+              </label>
               <input
                 type="text"
                 value={agentName}
-                onChange={e => setAgentName(e.target.value)}
-                className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-lg font-bold text-slate-800 outline-none"
+                readOnly
+                className="w-full text-xs p-2.5 bg-sky-50/70 border border-sky-200 rounded-lg font-bold text-[#0196C1] outline-none cursor-not-allowed"
+                title="Asignado automáticamente según el usuario con sesión activa"
               />
             </div>
 
             <div>
               <label className="block text-[10px] font-black text-slate-600 uppercase mb-1">Atención / Contacto:</label>
-              <input
-                type="text"
+              <SmartCombobox
                 value={contactName}
-                onChange={e => setContactName(e.target.value)}
-                className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-lg font-bold text-slate-800 outline-none"
+                onChange={setContactName}
+                onSelectOption={opt => {
+                  if (opt.data?.email) setContactEmailInput(opt.data.email);
+                }}
+                options={contactOptions}
+                placeholder="Buscar contacto o escribir..."
+                dropdownMinWidth={260}
+                inputClassName="bg-slate-50 font-bold text-slate-800 py-2.5"
               />
             </div>
           </div>
 
-          {/* Section 3: Itemized Table with Brand & Delivery Time per Part */}
+          {/* Section 3: Itemized Table with Smart Searchable Catalog + Manual Entry */}
           <div className="space-y-3">
-            <div className="flex justify-between items-center">
-              <label className="text-xs font-black text-slate-800 uppercase flex items-center gap-1.5">
-                <Wrench className="w-4 h-4 text-[#0196C1]" /> Partidas, Refacciones, Kits & Mano de Obra:
-              </label>
+            <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2">
+              <div>
+                <label className="text-xs font-black text-slate-800 uppercase flex items-center gap-1.5">
+                  <Wrench className="w-4 h-4 text-[#0196C1]" /> Partidas, Refacciones, Kits & Mano de Obra:
+                </label>
+                <span className="text-[10px] text-slate-500">
+                  Haz clic o escribe en Descripción, Marca o No. de Parte para jalar automáticamente del inventario/kits, o captura libremente.
+                </span>
+              </div>
               <button
                 type="button"
                 onClick={handleAddItem}
-                className="px-3 py-1.5 bg-[#0196C1] hover:bg-[#017fa4] text-white text-xs font-bold rounded-lg flex items-center gap-1 cursor-pointer shadow-xs"
+                className="px-3 py-1.5 bg-[#0196C1] hover:bg-[#017fa4] text-white text-xs font-bold rounded-lg flex items-center gap-1 cursor-pointer shadow-xs self-start sm:self-auto"
               >
                 <Plus className="w-3.5 h-3.5" /> Agregar Partida
               </button>
@@ -538,14 +1012,14 @@ export default function SalesQuoteIIModule({
                 <thead className="bg-slate-100 text-slate-700 font-extrabold uppercase text-[9px] border-b border-slate-200">
                   <tr>
                     <th className="p-2.5 text-center w-10">#</th>
-                    <th className="p-2.5 min-w-[200px]">Descripción del Servicio / Refacción</th>
-                    <th className="p-2.5 w-28">Marca</th>
-                    <th className="p-2.5 w-28">No. de Parte</th>
+                    <th className="p-2.5 min-w-[230px]">Descripción del Servicio / Refacción</th>
+                    <th className="p-2.5 min-w-[130px]">Marca</th>
+                    <th className="p-2.5 min-w-[130px]">No. de Parte</th>
                     <th className="p-2.5 text-center w-16">Cant.</th>
-                    <th className="p-2.5 text-center w-20">Unidad</th>
+                    <th className="p-2.5 text-center min-w-[90px]">Unidad</th>
                     <th className="p-2.5 w-32 text-right">P. Unitario ({quoteCurrency})</th>
                     <th className="p-2.5 w-32 text-right">Total ({quoteCurrency})</th>
-                    <th className="p-2.5 w-32">Tiempo de Entrega</th>
+                    <th className="p-2.5 min-w-[140px]">Tiempo de Entrega</th>
                     <th className="p-2.5 text-center w-12">Quitar</th>
                   </tr>
                 </thead>
@@ -554,30 +1028,42 @@ export default function SalesQuoteIIModule({
                     <tr key={index} className="hover:bg-slate-50">
                       <td className="p-2.5 text-center font-bold text-slate-400">{item.partida || index + 1}</td>
                       <td className="p-2">
-                        <input
-                          type="text"
+                        <SmartCombobox
                           value={item.description}
-                          onChange={e => handleUpdateItem(index, 'description', e.target.value)}
-                          className="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded text-xs font-bold"
-                          placeholder="Descripción..."
+                          onChange={val => handleUpdateItem(index, 'description', val)}
+                          onSelectOption={opt => {
+                            if (opt.data) handleApplyCatalogItemToRow(index, opt.data);
+                          }}
+                          options={productAndServiceOptions}
+                          placeholder="Buscar producto, kit o servicio..."
+                          dropdownMinWidth={360}
+                          clearable={false}
+                          inputClassName="px-2 py-1.5 bg-slate-50 font-bold text-slate-800"
                         />
                       </td>
                       <td className="p-2">
-                        <input
-                          type="text"
+                        <SmartCombobox
                           value={item.brand || ''}
-                          onChange={e => handleUpdateItem(index, 'brand', e.target.value)}
-                          className="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded text-xs"
-                          placeholder="Atlas Copco, MVL..."
+                          onChange={val => handleUpdateItem(index, 'brand', val)}
+                          options={brandOptions}
+                          placeholder="Marca..."
+                          dropdownMinWidth={200}
+                          clearable={false}
+                          inputClassName="px-2 py-1.5 bg-slate-50 text-slate-800 font-semibold"
                         />
                       </td>
                       <td className="p-2">
-                        <input
-                          type="text"
+                        <SmartCombobox
                           value={item.partNumber || ''}
-                          onChange={e => handleUpdateItem(index, 'partNumber', e.target.value)}
-                          className="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded text-xs font-mono"
-                          placeholder="OEM / N/A"
+                          onChange={val => handleUpdateItem(index, 'partNumber', val)}
+                          onSelectOption={opt => {
+                            if (opt.data) handleApplyCatalogItemToRow(index, opt.data);
+                          }}
+                          options={partNumberOptions}
+                          placeholder="Código / OEM"
+                          dropdownMinWidth={300}
+                          clearable={false}
+                          inputClassName="px-2 py-1.5 bg-slate-50 font-mono text-slate-700"
                         />
                       </td>
                       <td className="p-2">
@@ -586,15 +1072,18 @@ export default function SalesQuoteIIModule({
                           min="1"
                           value={item.quantity}
                           onChange={e => handleUpdateItem(index, 'quantity', Number(e.target.value))}
-                          className="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded text-xs text-center font-bold"
+                          className="w-full px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-center font-bold outline-none focus:border-[#0196C1]"
                         />
                       </td>
                       <td className="p-2">
-                        <input
-                          type="text"
-                          value={item.unit || 'pza'}
-                          onChange={e => handleUpdateItem(index, 'unit', e.target.value)}
-                          className="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded text-xs text-center"
+                        <SmartCombobox
+                          value={item.unit || 'PZA'}
+                          onChange={val => handleUpdateItem(index, 'unit', val)}
+                          options={unitOptions}
+                          placeholder="PZA"
+                          dropdownMinWidth={130}
+                          clearable={false}
+                          inputClassName="px-2 py-1.5 bg-slate-50 text-center font-semibold"
                         />
                       </td>
                       <td className="p-2 text-right">
@@ -604,19 +1093,21 @@ export default function SalesQuoteIIModule({
                           min="0"
                           value={item.catalogPrice}
                           onChange={e => handleUpdateItem(index, 'catalogPrice', Number(e.target.value))}
-                          className="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded text-xs text-right font-bold"
+                          className="w-full px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-right font-bold outline-none focus:border-[#0196C1]"
                         />
                       </td>
                       <td className="p-2 text-right font-black text-slate-900">
                         ${(item.total || 0).toLocaleString('es-MX', { minimumFractionDigits: 2 })}
                       </td>
                       <td className="p-2">
-                        <input
-                          type="text"
+                        <SmartCombobox
                           value={item.deliveryTime || 'Inmediata'}
-                          onChange={e => handleUpdateItem(index, 'deliveryTime', e.target.value)}
-                          className="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded text-xs"
-                          placeholder="3 semanas"
+                          onChange={val => handleUpdateItem(index, 'deliveryTime', val)}
+                          options={deliveryTimeOptions}
+                          placeholder="Entrega..."
+                          dropdownMinWidth={210}
+                          clearable={false}
+                          inputClassName="px-2 py-1.5 bg-slate-50 text-slate-700"
                         />
                       </td>
                       <td className="p-2 text-center">
@@ -653,11 +1144,12 @@ export default function SalesQuoteIIModule({
             <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
               <div>
                 <label className="block text-[10px] font-black text-slate-700 uppercase mb-1">Tiempo de Entrega General:</label>
-                <input
-                  type="text"
+                <SmartCombobox
                   value={deliveryTimeInput}
-                  onChange={e => setDeliveryTimeInput(e.target.value)}
-                  className="w-full text-xs p-2.5 bg-white border border-slate-200 rounded-lg font-bold text-slate-800 outline-none"
+                  onChange={setDeliveryTimeInput}
+                  options={deliveryTimeOptions}
+                  placeholder="Seleccionar o escribir tiempo de entrega..."
+                  inputClassName="font-bold text-slate-800 py-2.5"
                 />
               </div>
 

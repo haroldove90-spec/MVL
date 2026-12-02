@@ -4,8 +4,9 @@
  */
 
 import React, { useState } from 'react';
-import { WorkOrder, Staff, Client, Equipment, InventoryItem, Quote } from '../types';
+import { WorkOrder, Staff, Client, Equipment, InventoryItem, Quote, UserAccount } from '../types';
 import { loadFromStorage } from '../mockData';
+import { getCurrentUser } from '../lib/authService';
 import { 
   Calendar, Plus, Clock, FileCheck, CheckCircle2, 
   MapPin, UserCheck, AlertCircle, FileEdit, Eye, Check,
@@ -40,6 +41,7 @@ interface CoordinatorDashboardProps {
   onOpenReport: (ot: WorkOrder) => void;
   statusFilter?: CoordinatorFilterType;
   setStatusFilter?: (val: CoordinatorFilterType) => void;
+  currentUser?: UserAccount | null;
 }
 
 export default function CoordinatorDashboard({
@@ -54,7 +56,8 @@ export default function CoordinatorDashboard({
   setInventory,
   onOpenReport,
   statusFilter: propStatusFilter,
-  setStatusFilter: propSetStatusFilter
+  setStatusFilter: propSetStatusFilter,
+  currentUser
 }: CoordinatorDashboardProps) {
   const [showCreateModal, setShowCreateModal] = useState(false);
   
@@ -542,6 +545,7 @@ export default function CoordinatorDashboard({
           staff={staff}
           workOrders={workOrders}
           setWorkOrders={setWorkOrders}
+          currentUser={currentUser}
           mode="form_only"
         />
       </div>
@@ -559,6 +563,7 @@ export default function CoordinatorDashboard({
           staff={staff}
           workOrders={workOrders}
           setWorkOrders={setWorkOrders}
+          currentUser={currentUser}
           mode="full"
         />
       </div>
@@ -570,7 +575,7 @@ export default function CoordinatorDashboard({
       <div className="space-y-4">
         <SalesAgendaModule
           clients={clients}
-          agentName={staff[0]?.name || 'Ing. Leonardo Daniel Torres'}
+          agentName={currentUser?.name || getCurrentUser()?.name || staff[0]?.name || 'Asesor MVL'}
         />
       </div>
     );
@@ -603,6 +608,7 @@ export default function CoordinatorDashboard({
           staff={staff}
           workOrders={workOrders}
           setWorkOrders={setWorkOrders}
+          currentUser={currentUser}
           mode="list_only"
         />
       </div>

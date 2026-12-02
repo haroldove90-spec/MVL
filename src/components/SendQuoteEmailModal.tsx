@@ -5,6 +5,7 @@ import {
   Info, Check, ShieldCheck, KeyRound
 } from 'lucide-react';
 import { Quote } from '../types';
+import { getCurrentUser } from '../lib/authService';
 import { generateQuotePdfBase64, generateQuotePdfBlob, downloadQuoteAsPdf } from '../lib/quotePdfGenerator';
 
 interface SendQuoteEmailModalProps {
@@ -113,7 +114,7 @@ export const SendQuoteEmailModal: React.FC<SendQuoteEmailModalProps> = ({
 
     const formattedTotal = quote.total.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const contactGreeting = quote.contactName ? quote.contactName : quote.clientName;
-    const agent = quote.agentName || 'Ing. Víctor Pedro Ramírez Barrios';
+    const agent = quote.agentName || getCurrentUser()?.name || 'Asesor Comercial MVL';
     const issuer = quote.issuerPartnerBusinessName || 'MVL Maquinaria y Servicios Industriales S.A. de C.V.';
 
     const initialBody = `Estimado(a) ${contactGreeting}:

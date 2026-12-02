@@ -6,6 +6,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { Quote } from '../types';
+import { getCurrentUser } from './authService';
 
 let cachedLogoBase64: string | null = null;
 
@@ -200,7 +201,7 @@ export async function buildQuotePdf(quote: Quote): Promise<{ doc: jsPDF; fileNam
   doc.setFont('Helvetica', 'bold');
   doc.setFontSize(7.5);
   doc.setTextColor(15, 23, 42);
-  doc.text(quote.agentName || 'Ing. Víctor Pedro Ramírez Barrios', col3X, clientBoxY + 20);
+  doc.text(quote.agentName || getCurrentUser()?.name || 'Asesor Comercial MVL', col3X, clientBoxY + 20);
 
   let currentY = clientBoxY + clientBoxH + 2.5;
 
@@ -433,7 +434,7 @@ export async function buildQuotePdf(quote: Quote): Promise<{ doc: jsPDF; fileNam
       doc.setFont('Helvetica', 'bold');
       doc.setFontSize(7.5);
       doc.setTextColor(15, 23, 42);
-      const issuerName = quote.agentName || quote.issuerPartnerName || 'Ing. Víctor Pedro Ramírez Barrios';
+      const issuerName = quote.agentName || getCurrentUser()?.name || quote.issuerPartnerName || 'Asesor Comercial MVL';
       doc.text(issuerName, margin + 10 + sigColW / 2, sigY + 11.5, { align: 'center' });
 
       doc.setFont('Helvetica', 'normal');

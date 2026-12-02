@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useMemo, useEffect } from 'react';
-import { Client, Equipment, InventoryItem, Quote, QuoteItem, Staff, WorkOrder, IssuerPartner, CustomerKitItem } from '../types';
+import { Client, Equipment, InventoryItem, Quote, QuoteItem, Staff, WorkOrder, IssuerPartner, CustomerKitItem, UserAccount } from '../types';
 import { INITIAL_QUOTES, INITIAL_ISSUER_PARTNERS, INITIAL_CUSTOMER_KITS, loadFromStorage, saveToStorage } from '../mockData';
 import { persistClientToSupabase, persistEquipmentToSupabase, persistQuoteToSupabase, fetchQuotesFromSupabase } from '../lib/dataSyncService';
 import { getCurrentUser } from './../lib/authService';
@@ -14,6 +14,7 @@ import { downloadQuoteAsPdf } from '../lib/quotePdfGenerator';
 import { TechnicalDocViewerModal, TechnicalDocViewerModalProps } from './TechnicalDocViewerModal';
 import { SendQuoteEmailModal } from './SendQuoteEmailModal';
 import { DigitalSignaturePad } from './DigitalSignaturePad';
+import { SmartCombobox, SmartComboboxOption } from './SmartCombobox';
 import { 
   FileText, Plus, UserPlus, Send, CheckCircle2, Clock, XCircle, 
   AlertTriangle, Phone, Mail, MessageSquare, Building2, Upload, 
@@ -34,6 +35,7 @@ interface SalesQuoteModuleProps {
   workOrders?: WorkOrder[];
   setWorkOrders?: React.Dispatch<React.SetStateAction<WorkOrder[]>>;
   mode?: 'form_only' | 'list_only' | 'full';
+  currentUser?: UserAccount | null;
 }
 
 interface QuickTemplate {
@@ -282,8 +284,11 @@ export default function SalesQuoteModule({
   staff,
   workOrders = [],
   setWorkOrders,
-  mode = 'full'
+  mode = 'full',
+  currentUser
 }: SalesQuoteModuleProps) {
+  const activeLoggedUser = currentUser || getCurrentUser();
+  const loggedUserName = activeLoggedUser?.name || '';
   const [quotes, setQuotes] = useState<Quote[]>(() =>
     loadFromStorage<Quote[]>('mvl_quotes', INITIAL_QUOTES)
   );
@@ -424,8 +429,9 @@ export default function SalesQuoteModule({
   const [constanciaFileName, setConstanciaFileName] = useState<string | null>(null);
   const [quoteOrigin, setQuoteOrigin] = useState<'registrado' | 'nuevo' | 'publico_general'>('registrado');
   const [quoteType, setQuoteType] = useState<'vendedor' | 'cliente' | 'publico'>('vendedor');
-  const [publicClientName, setPublicClientName] = useState('');
+  const [publicClientName, setPublicClientName] = useState(clients[0]?.name || '');
   const [selectedClientId, setSelectedClientId] = useState(clients[0]?.id || '');
+  const [equipmentCatalogQuery, setEquipmentCatalogQuery] = useState('');
   const [selectedPlantId, setSelectedPlantId] = useState('');
   const [selectedPlantName, setSelectedPlantName] = useState('Planta Principal');
   const [selectedPlantAddress, setSelectedPlantAddress] = useState('');
@@ -437,9 +443,14 @@ export default function SalesQuoteModule({
   const [clientWhatsapp, setClientWhatsapp] = useState('');
   const [concept, setConcept] = useState('');
   const [agentName, setAgentName] = useState(() => {
-    const logged = getCurrentUser();
-    return logged?.name || 'Ing. Víctor Pedro Ramírez Barrios';
+    const logged = currentUser || getCurrentUser();
+    return logged?.name || 'Asesor MVL';
   });
+  useEffect(() => {
+    if (!editingQuoteId && loggedUserName) {
+      setAgentName(loggedUserName);
+    }
+  }, [editingQuoteId, loggedUserName]);
   const [agentSignatureData, setAgentSignatureData] = useState<string | null>(null);
   const [discountPercent, setDiscountPercent] = useState(0);
 
@@ -569,7 +580,7 @@ export default function SalesQuoteModule({
   // Dynamic Add Item to Standard Quote
   const [selectedInventoryId, setSelectedInventoryId] = useState<string>('');
   const [customItemDesc, setCustomItemDesc] = useState('');
-  const [customItemBrand, setCustomItemBrand] = useState('Kaeser');
+  const [customItemBrand, setCustomItemBrand] = useState('');
   const [customItemPartNo, setCustomItemPartNo] = useState('');
   const [customItemQty, setCustomItemQty] = useState(1);
   const [customItemUnit, setCustomItemUnit] = useState('pza');
@@ -621,37 +632,6 @@ export default function SalesQuoteModule({
   const [newTemplateName, setNewTemplateName] = useState('');
 
   const selectedClient = clients.find(c => c.id === selectedClientId) || clients[0];
-
-  // Eligible sales staff (filtered strictly by sales, commercial, coordinator, or admin/socio)
-  const eligibleSalesStaff = useMemo(() => {
-    const list = staff.filter(s => {
-      if (!s.active) return false;
-      const title = (s.customJobTitle || '').toLowerCase();
-      const isSales = s.role === 'sales' || title.includes('vendedor') || title.includes('asesor') || title.includes('comercial') || title.includes('ventas');
-      const isAdmin = s.role === 'admin' || title.includes('socio') || title.includes('administrador') || title.includes('director');
-      const isCoordinator = s.role === 'coordinator' || title.includes('coordinador') || title.includes('supervisor');
-      return isSales || isAdmin || isCoordinator;
-    });
-
-    // Ensure logged in user is included and placed at top for smart selection
-    const logged = getCurrentUser();
-    if (logged?.name && !list.some(s => s.name.toLowerCase() === logged.name.toLowerCase())) {
-      list.unshift({
-        id: logged.id || 'usr_logged',
-        name: logged.name,
-        username: logged.username,
-        role: (logged.role as any) || 'sales',
-        customJobTitle: logged.customJobTitle || 'Asesor Comercial (Usuario Actual)',
-        email: logged.email,
-        phone: logged.phone || '',
-        whatsapp: logged.whatsapp || '',
-        active: true,
-        createdAt: new Date().toISOString()
-      });
-    }
-
-    return list.length > 0 ? list : staff;
-  }, [staff]);
 
   // Customer Kit Items linked to selected equipment (by serial, model, brand, or client)
   const linkedCustomerKitItems = useMemo(() => {
@@ -780,6 +760,385 @@ export default function SalesQuoteModule({
     );
   }, [inventory]);
 
+  // --- SMART COMBOBOX OPTIONS (AUTO-PULL FROM RECORDS + MANUAL INPUT) ---
+  const smartClientOptions = useMemo<SmartComboboxOption<Client>[]>(() => {
+    return clients.map(c => ({
+      id: c.id,
+      label: c.name,
+      sublabel: [c.companyName && c.companyName !== c.name ? c.companyName : '', c.city, c.rfc ? `RFC: ${c.rfc}` : ''].filter(Boolean).join(' • '),
+      badge: c.plants && c.plants.length > 0 ? `${c.plants.length} planta${c.plants.length > 1 ? 's' : ''}` : 'Registrado',
+      badgeTone: 'sky',
+      group: 'Clientes Registrados',
+      keywords: `${c.companyName || ''} ${c.rfc || ''} ${c.city || ''} ${c.email || ''} ${(c.contacts || []).map(ct => ct.name).join(' ')}`,
+      data: c
+    }));
+  }, [clients]);
+
+  const smartPlantOptions = useMemo<SmartComboboxOption<{ name: string; address?: string; id?: string }>[]>(() => {
+    const seen = new Set<string>();
+    const opts: SmartComboboxOption<{ name: string; address?: string; id?: string }>[] = [];
+    if (selectedClient?.plants && selectedClient.plants.length > 0) {
+      selectedClient.plants.forEach(p => {
+        const key = p.name.toLowerCase();
+        if (!seen.has(key)) {
+          seen.add(key);
+          const fullAddr = p.address ? `${p.address}${p.city ? `, ${p.city}` : ''}` : (p.city || '');
+          opts.push({
+            id: `pl_${p.id}`,
+            label: p.name,
+            sublabel: fullAddr,
+            badge: 'Planta Cliente',
+            badgeTone: 'emerald',
+            group: `Plantas de ${selectedClient.name}`,
+            data: { name: p.name, address: fullAddr, id: p.id }
+          });
+        }
+      });
+    }
+    quotes.forEach(q => {
+      if (q.plantName && !seen.has(q.plantName.toLowerCase())) {
+        seen.add(q.plantName.toLowerCase());
+        opts.push({
+          id: `qpl_${q.id}`,
+          label: q.plantName,
+          sublabel: q.plantAddress,
+          group: 'Plantas Recientes',
+          data: { name: q.plantName, address: q.plantAddress }
+        });
+      }
+    });
+    ['Planta Principal', 'Planta León', 'Planta Silao', 'Planta Irapuato', 'Planta Celaya'].forEach((p, i) => {
+      if (!seen.has(p.toLowerCase())) {
+        seen.add(p.toLowerCase());
+        opts.push({ id: `def_pl_${i}`, label: p, group: 'Sugerencias', data: { name: p } });
+      }
+    });
+    return opts;
+  }, [selectedClient, quotes]);
+
+  const smartContactOptions = useMemo<SmartComboboxOption<{ name: string; role?: string; email?: string; phone?: string }>[]>(() => {
+    const seen = new Set<string>();
+    const opts: SmartComboboxOption<{ name: string; role?: string; email?: string; phone?: string }>[] = [];
+    if (selectedClient?.contacts && selectedClient.contacts.length > 0) {
+      selectedClient.contacts.forEach((ct, i) => {
+        const key = ct.name.toLowerCase();
+        if (!seen.has(key)) {
+          seen.add(key);
+          opts.push({
+            id: `ct_${i}_${ct.name}`,
+            label: ct.name,
+            sublabel: [ct.role, ct.email, ct.phone].filter(Boolean).join(' • '),
+            badge: ct.isMainContact ? 'Principal' : 'Contacto',
+            badgeTone: ct.isMainContact ? 'emerald' : 'sky',
+            group: `Contactos de ${selectedClient.name}`,
+            keywords: `${ct.role || ''} ${ct.email || ''} ${ct.phone || ''}`,
+            data: { name: ct.name, role: ct.role, email: ct.email, phone: ct.phone }
+          });
+        }
+      });
+    }
+    quotes.forEach(q => {
+      if (q.contactName && !seen.has(q.contactName.toLowerCase())) {
+        seen.add(q.contactName.toLowerCase());
+        opts.push({
+          id: `qct_${q.id}`,
+          label: q.contactName,
+          sublabel: [q.contactRole, q.contactEmail || q.clientEmail].filter(Boolean).join(' • '),
+          group: 'Contactos Recientes',
+          data: { name: q.contactName, role: q.contactRole, email: q.contactEmail || q.clientEmail, phone: q.whatsapp }
+        });
+      }
+    });
+    return opts;
+  }, [selectedClient, quotes]);
+
+  const smartDeliveryOptions = useMemo<SmartComboboxOption<string>[]>(() => {
+    return [
+      'Inmediata (Existencia en Almacén)',
+      'Inmediata',
+      '1 a 2 días hábiles',
+      '3 a 5 días hábiles (Sobre Pedido)',
+      '1 semana',
+      '2 semanas',
+      '2 a 3 semanas puestas en planta',
+      '3 a 4 semanas (Importación)',
+      '4 a 6 semanas',
+      'Programada según póliza'
+    ].map((d, i) => ({ id: `del_${i}`, label: d, data: d }));
+  }, []);
+
+  const smartConceptOptions = useMemo<SmartComboboxOption<string>[]>(() => {
+    const eqDesc = `${eqType} ${eqBrand} ${eqModel}`.trim();
+    const presets = [
+      `Mantenimiento Preventivo (${serviceHours.toUpperCase()} Horas) - ${eqDesc}`,
+      `Servicio Correctivo / Diagnóstico y Reparación de Falla - ${eqDesc}`,
+      `Servicio Predictivo: Termografía, Ultrasonido y Análisis de Aceite - ${eqDesc}`,
+      `Suministro de Refacciones Originales y Kit de Filtros - ${eqDesc}`,
+      `Suministro e Instalación Integral de ${eqDesc}`,
+      `Póliza Anual de Mantenimiento Preventivo y Soporte Prioritario`
+    ];
+    const seen = new Set<string>();
+    const opts: SmartComboboxOption<string>[] = presets.map((label, i) => {
+      seen.add(label.toLowerCase());
+      return { id: `cpt_${i}`, label, badge: 'Sugerido', badgeTone: 'sky', group: 'Conceptos Sugeridos', data: label };
+    });
+    quotes.forEach(q => {
+      if (q.concept && !seen.has(q.concept.toLowerCase())) {
+        seen.add(q.concept.toLowerCase());
+        opts.push({
+          id: `qcpt_${q.id}`,
+          label: q.concept,
+          sublabel: `${q.folNum} • ${q.clientName}`,
+          group: 'Cotizaciones Anteriores',
+          data: q.concept
+        });
+      }
+    });
+    return opts;
+  }, [eqType, eqBrand, eqModel, serviceHours, quotes]);
+
+  const smartEquipmentCatalogOptions = useMemo<SmartComboboxOption<{ catalogKey: string }>[]>(() => {
+    const opts: SmartComboboxOption<{ catalogKey: string }>[] = [];
+    clientEquipments.forEach(eq => {
+      opts.push({
+        id: `client_eq_${eq.id}`,
+        label: `${eq.brand} ${eq.model}${eq.serialNumber ? ` | Serie: ${eq.serialNumber}` : ''}`,
+        sublabel: [eq.name, eq.capacity, eq.voltage].filter(Boolean).join(' • '),
+        badge: 'Del Cliente',
+        badgeTone: 'emerald',
+        group: `⭐ Equipos Registrados de ${selectedClient?.name || 'Cliente'}`,
+        keywords: `${eq.brand} ${eq.model} ${eq.serialNumber} ${eq.capacity} ${eq.name} ${eq.type || ''}`,
+        data: { catalogKey: `client_eq_${eq.id}` }
+      });
+    });
+    generalEquipmentCatalog.forEach(eq => {
+      opts.push({
+        id: `gen_eq_${eq.id}`,
+        label: `${eq.brand} ${eq.model}${eq.serialNumber ? ` | Serie: ${eq.serialNumber}` : ''}`,
+        sublabel: [eq.type || 'Equipo', eq.capacity, eq.voltage].filter(Boolean).join(' • '),
+        badge: eq.type || 'Catálogo',
+        badgeTone: 'slate',
+        group: '🏢 Catálogo General de Equipos MVL',
+        keywords: `${eq.brand} ${eq.model} ${eq.serialNumber} ${eq.capacity} ${eq.name} ${eq.type || ''}`,
+        data: { catalogKey: `gen_eq_${eq.id}` }
+      });
+    });
+    inventoryEquipmentProducts.forEach(inv => {
+      opts.push({
+        id: `inv_${inv.id}`,
+        label: `${inv.brand ? `${inv.brand} - ` : ''}${inv.name}`,
+        sublabel: `Código: ${inv.code} • Stock: ${inv.stock}`,
+        badge: inv.stock > 0 ? `Stock: ${inv.stock}` : 'Almacén',
+        badgeTone: inv.stock > 0 ? 'sky' : 'amber',
+        rightText: inv.price ? `$${inv.price.toLocaleString('es-MX')}` : undefined,
+        group: '📦 Productos & Unidades en Almacén',
+        keywords: `${inv.brand || ''} ${inv.name} ${inv.code}`,
+        data: { catalogKey: `inv_${inv.id}` }
+      });
+    });
+    return opts;
+  }, [clientEquipments, generalEquipmentCatalog, inventoryEquipmentProducts, selectedClient]);
+
+  const smartBrandOptions = useMemo<SmartComboboxOption<string>[]>(() => {
+    return knownBrandsList.map((b, i) => ({
+      id: `br_${i}`,
+      label: b,
+      data: b
+    }));
+  }, [knownBrandsList]);
+
+  const smartModelOptions = useMemo<SmartComboboxOption<{ model: string; eq?: Equipment }>[]>(() => {
+    const opts: SmartComboboxOption<{ model: string; eq?: Equipment }>[] = [];
+    const seen = new Set<string>();
+    const brandLower = (eqBrand || '').trim().toLowerCase();
+
+    // Prioritize equipment matching currently typed brand
+    const sortedEq = [...equipment].sort((a, b) => {
+      const aMatch = brandLower && a.brand.toLowerCase().includes(brandLower) ? 0 : 1;
+      const bMatch = brandLower && b.brand.toLowerCase().includes(brandLower) ? 0 : 1;
+      return aMatch - bMatch;
+    });
+
+    sortedEq.forEach(eq => {
+      if (!eq.model) return;
+      const key = `${eq.brand.toLowerCase()}_${eq.model.toLowerCase()}_${eq.serialNumber || ''}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      const isSameBrand = Boolean(brandLower && eq.brand.toLowerCase().includes(brandLower));
+      opts.push({
+        id: `eqm_${eq.id}`,
+        label: eq.model,
+        sublabel: `${eq.brand}${eq.serialNumber ? ` • Serie: ${eq.serialNumber}` : ''}${eq.capacity ? ` • ${eq.capacity}` : ''}`,
+        badge: isSameBrand ? eq.brand : undefined,
+        badgeTone: 'sky',
+        group: isSameBrand ? `Modelos ${eqBrand}` : 'Modelos Registrados',
+        keywords: `${eq.brand} ${eq.model} ${eq.serialNumber} ${eq.capacity}`,
+        data: { model: eq.model, eq }
+      });
+    });
+
+    knownModelsList.forEach((m, i) => {
+      if (!opts.some(o => o.label.toLowerCase() === m.toLowerCase())) {
+        opts.push({ id: `km_${i}`, label: m, group: 'Catálogo / Productos', data: { model: m } });
+      }
+    });
+
+    return opts;
+  }, [equipment, eqBrand, knownModelsList]);
+
+  const smartCapacityOptions = useMemo<SmartComboboxOption<string>[]>(() => {
+    const set = new Set<string>([
+      '10 HP', '15 HP', '20 HP', '25 HP', '30 HP', '40 HP', '50 HP', '60 HP', '75 HP', '100 HP', '125 HP', '150 HP',
+      '1 TR', '1.5 TR', '2 TR', '3 TR', '5 TR', '7.5 TR', '10 TR', '15 TR', '20 TR', '100 CFM', '250 CFM', '500 CFM'
+    ]);
+    equipment.forEach(e => { if (e.capacity) set.add(e.capacity.trim()); });
+    return Array.from(set).map((c, i) => ({ id: `cap_${i}`, label: c, data: c }));
+  }, [equipment]);
+
+  const smartVoltageOptions = useMemo<SmartComboboxOption<string>[]>(() => {
+    const set = new Set<string>([
+      '110V 1F', '220V 1F', '220V 3F', '230/460V 3F', '440V 3F', '460V 3F', '480V 3F'
+    ]);
+    equipment.forEach(e => { if (e.voltage) set.add(e.voltage.trim()); });
+    return Array.from(set).map((v, i) => ({ id: `vol_${i}`, label: v, data: v }));
+  }, [equipment]);
+
+  interface SmartPartPayload {
+    inventoryId?: string;
+    description: string;
+    brand: string;
+    partNumber: string;
+    price: number;
+    unit: string;
+    inStock: boolean;
+    stockQty: number;
+    deliveryTime: string;
+  }
+
+  const smartPartAndServiceOptions = useMemo<SmartComboboxOption<SmartPartPayload>[]>(() => {
+    const opts: SmartComboboxOption<SmartPartPayload>[] = [];
+
+    inventory.forEach(inv => {
+      opts.push({
+        id: `inv_${inv.id}`,
+        label: inv.name,
+        sublabel: `Código: ${inv.code}${inv.brand ? ` • Marca: ${inv.brand}` : ''}${inv.category ? ` • ${inv.category}` : ''}`,
+        badge: inv.stock > 0 ? `Stock: ${inv.stock}` : 'Sobre Pedido',
+        badgeTone: inv.stock > 0 ? 'emerald' : 'amber',
+        rightText: `$${(inv.price || 0).toLocaleString('es-MX', { minimumFractionDigits: 2 })}`,
+        group: '📦 Almacén / Inventario',
+        keywords: `${inv.code} ${inv.brand || ''} ${inv.category || ''}`,
+        data: {
+          inventoryId: inv.id,
+          description: inv.name,
+          brand: inv.brand || '',
+          partNumber: inv.code,
+          price: inv.price || 0,
+          unit: inv.unit || 'pza',
+          inStock: inv.stock > 0,
+          stockQty: inv.stock,
+          deliveryTime: inv.stock > 0 ? 'Inmediata (Stock)' : '3 a 5 días (Sobre Pedido)'
+        }
+      });
+    });
+
+    customerKits.forEach(kit => {
+      const priceVal = quoteCurrency === 'USD'
+        ? (kit.currency === 'USD' ? kit.price : Number((kit.price / 20).toFixed(2)))
+        : (kit.currency === 'USD' ? Number((kit.price * 20).toFixed(2)) : kit.price);
+      opts.push({
+        id: `kit_${kit.id}`,
+        label: kit.description,
+        sublabel: `No. Parte: ${kit.partNumber} • ${kit.equipmentModel || kit.clientName}`,
+        badge: kit.periodHours ? `Kit ${kit.periodHours}h` : 'Kit OEM',
+        badgeTone: 'purple',
+        rightText: `$${priceVal.toLocaleString('es-MX', { minimumFractionDigits: 2 })}`,
+        group: '🛠️ Kits OEM de Clientes',
+        keywords: `${kit.partNumber} ${kit.referenceCode || ''} ${kit.equipmentModel || ''}`,
+        data: {
+          description: kit.description,
+          brand: eqBrand || kit.referenceCode || 'OEM',
+          partNumber: kit.partNumber,
+          price: priceVal,
+          unit: kit.unit || 'KIT',
+          inStock: (kit.stock || 0) > 0,
+          stockQty: kit.stock || 0,
+          deliveryTime: (kit.stock || 0) > 0 ? 'Inmediata (Stock)' : '2 a 3 semanas'
+        }
+      });
+    });
+
+    const serviceItems: SmartPartPayload[] = [
+      { description: 'Mano de Obra Calificada - Mantenimiento Preventivo 2K', brand: 'MVL', partNumber: 'MDO-2K', price: 3200, unit: 'servicio', inStock: true, stockQty: 99, deliveryTime: 'Inmediata' },
+      { description: 'Mano de Obra Calificada - Mantenimiento Preventivo 4K', brand: 'MVL', partNumber: 'MDO-4K', price: 4200, unit: 'servicio', inStock: true, stockQty: 99, deliveryTime: 'Inmediata' },
+      { description: 'Mano de Obra Calificada - Mantenimiento Preventivo 6K', brand: 'MVL', partNumber: 'MDO-6K', price: 5096, unit: 'servicio', inStock: true, stockQty: 99, deliveryTime: 'Inmediata' },
+      { description: 'Mano de Obra Calificada - Mantenimiento Mayor 8K', brand: 'MVL', partNumber: 'MDO-8K', price: 8500, unit: 'servicio', inStock: true, stockQty: 99, deliveryTime: 'Inmediata' },
+      { description: 'Diagnóstico Técnico Electromecánico en Sitio', brand: 'MVL', partNumber: 'SERV-DIAG', price: 2800, unit: 'servicio', inStock: true, stockQty: 99, deliveryTime: 'Inmediata' },
+      { description: 'Estudio de Termografía Infrarroja y Ultrasonido', brand: 'MVL', partNumber: 'SERV-PRED', price: 2600, unit: 'servicio', inStock: true, stockQty: 99, deliveryTime: 'Inmediata' },
+      { description: 'Análisis Físico-Químico de Aceite en Laboratorio', brand: 'MVL', partNumber: 'SERV-ACEITE', price: 1850, unit: 'servicio', inStock: true, stockQty: 99, deliveryTime: '3 a 5 días' }
+    ];
+    serviceItems.forEach((srv, i) => {
+      opts.push({
+        id: `srv_${i}`,
+        label: srv.description,
+        sublabel: `Código: ${srv.partNumber} • ${srv.brand}`,
+        badge: 'Servicio',
+        badgeTone: 'sky',
+        rightText: `$${srv.price.toLocaleString('es-MX', { minimumFractionDigits: 2 })}`,
+        group: '⚡ Servicios & Mano de Obra MVL',
+        keywords: `${srv.partNumber} servicio mano de obra`,
+        data: srv
+      });
+    });
+
+    return opts;
+  }, [inventory, customerKits, quoteCurrency, eqBrand]);
+
+  const smartPartNumberOptions = useMemo<SmartComboboxOption<SmartPartPayload>[]>(() => {
+    return smartPartAndServiceOptions
+      .filter(o => o.data?.partNumber)
+      .map(o => ({
+        ...o,
+        id: `pn_${o.id}`,
+        label: o.data!.partNumber,
+        sublabel: `${o.data!.description}${o.data!.brand ? ` • ${o.data!.brand}` : ''}`,
+        keywords: `${o.data!.partNumber} ${o.data!.description} ${o.data!.brand}`
+      }));
+  }, [smartPartAndServiceOptions]);
+
+  const smartSupplyElectricalOptions = useMemo<SmartComboboxOption<{ description: string; price: number }>[]>(() => {
+    const presets = [
+      { description: 'Canalización con tubería conduit pared gruesa de 3/4" y soportería', price: 4800 },
+      { description: 'Cableado eléctrico calibre 10 AWG THW-LS cobre antiflama', price: 3200 },
+      { description: 'Interruptor termomagnético 3x40A en gabinete NEMA 1', price: 2650 },
+      { description: 'Tubería de cobre rígido tipo L con aislamiento Armaflex elastomérico', price: 5400 },
+      { description: 'Base metálica galvanizada con tacones antivibratorios', price: 1950 },
+      { description: 'Mano de obra especializada de instalación, vacío y puesta en marcha', price: 6500 }
+    ];
+    const opts: SmartComboboxOption<{ description: string; price: number }>[] = presets.map((p, i) => ({
+      id: `el_${i}`,
+      label: p.description,
+      badge: 'Instalación',
+      badgeTone: 'sky',
+      rightText: `$${p.price.toLocaleString('es-MX')}`,
+      group: 'Partidas Frecuentes de Instalación',
+      data: p
+    }));
+    inventory.forEach(inv => {
+      opts.push({
+        id: `el_inv_${inv.id}`,
+        label: inv.name,
+        sublabel: `Código: ${inv.code}${inv.brand ? ` • ${inv.brand}` : ''}`,
+        badge: inv.stock > 0 ? `Stock: ${inv.stock}` : 'Almacén',
+        badgeTone: inv.stock > 0 ? 'emerald' : 'slate',
+        rightText: `$${(inv.price || 0).toLocaleString('es-MX')}`,
+        group: 'Inventario / Materiales',
+        data: { description: inv.name, price: inv.price || 0 }
+      });
+    });
+    return opts;
+  }, [inventory]);
+
   // Handler for selecting an equipment or product from the catalog
   const handleEquipmentCatalogSelect = (val: string) => {
     if (val === '__NEW_EQUIPMENT_BRAND__') {
@@ -809,6 +1168,7 @@ export default function SalesQuoteModule({
         else setEqType('Otros');
         if (found.dataPlatePhotoUrl) setDataPlatePhotoUrl(found.dataPlatePhotoUrl);
         if (found.manualPdfUrl) setManualPdfUrl(found.manualPdfUrl);
+        setEquipmentCatalogQuery(`${found.brand} ${found.model}${found.serialNumber ? ` | Serie: ${found.serialNumber}` : ''}`);
       }
     } else if (val.startsWith('inv_')) {
       const rawId = val.replace('inv_', '');
@@ -821,6 +1181,7 @@ export default function SalesQuoteModule({
         else if (foundInv.name.toLowerCase().includes('aire')) setEqType('Aire Acondicionado');
         else if (foundInv.name.toLowerCase().includes('compresor')) setEqType('Compresor');
         else setEqType('Otros');
+        setEquipmentCatalogQuery(`${foundInv.brand ? `${foundInv.brand} - ` : ''}${foundInv.name}`);
       }
     }
   };
@@ -862,7 +1223,8 @@ export default function SalesQuoteModule({
     const clientEqs = equipment.filter(eq => eq.clientId === clientId);
     if (clientEqs.length > 0) {
       const firstEq = clientEqs[0];
-      setSelectedEquipmentId(firstEq.id);
+      setSelectedEquipmentId(`client_eq_${firstEq.id}`);
+      setEquipmentCatalogQuery(`${firstEq.brand} ${firstEq.model}${firstEq.serialNumber ? ` | Serie: ${firstEq.serialNumber}` : ''}`);
       setEqBrand(firstEq.brand);
       setEqModel(firstEq.model);
       setEqSerial(firstEq.serialNumber || '1030');
@@ -871,6 +1233,8 @@ export default function SalesQuoteModule({
       if (firstEq.type === 'compresor') setEqType('Compresor');
       else if (firstEq.type === 'secador') setEqType('Secador');
       else if (firstEq.type === 'aire_acondicionado') setEqType('Aire Acondicionado');
+    } else {
+      setEquipmentCatalogQuery('');
     }
   };
 
@@ -1208,7 +1572,7 @@ export default function SalesQuoteModule({
     setSelectedClientId(q.clientId || clients[0]?.id || '');
     setPublicClientName(q.publicClientName || '');
     setConcept(q.concept);
-    setAgentName(q.agentName || 'Ing. Leonardo Daniel Torres');
+    setAgentName(q.agentName || loggedUserName || 'Asesor MVL');
     setSelectedPlantName(q.plantName || 'Planta Principal');
     setCrmGiro(q.crmGiro || 'Manufactura');
     setClientWhatsapp(q.whatsapp || '');
@@ -1267,6 +1631,9 @@ export default function SalesQuoteModule({
   const handleCancelEdit = () => {
     setEditingQuoteId(null);
     setDraftSavedNotice(null);
+    if (loggedUserName) {
+      setAgentName(loggedUserName);
+    }
     setActiveView('list');
   };
 
@@ -1368,7 +1735,8 @@ export default function SalesQuoteModule({
     setCustomItemDesc(invItem.name);
     setCustomItemPartNo(invItem.code);
     setCustomItemPrice(invItem.price || 0);
-    setCustomItemBrand(invItem.code.includes('K') ? 'Kaeser' : 'MVL');
+    setCustomItemBrand(invItem.brand || '');
+    setCustomItemUnit(invItem.unit || 'pza');
     setSelectedInventoryId(invItem.id);
   };
 
@@ -1377,47 +1745,53 @@ export default function SalesQuoteModule({
     if (selectedInventoryId) {
       const invItem = inventory.find(i => i.id === selectedInventoryId);
       if (!invItem) return;
+      const unitPrice = Number(customItemPrice) > 0 ? Number(customItemPrice) : (invItem.price || 0);
+      const qty = customItemQty || 1;
       const newItem: QuoteItem = {
         partida: standardItems.length + 1,
-        description: invItem.name,
-        brand: invItem.code.includes('K') ? 'Kaeser' : 'MVL',
-        quantity: customItemQty || 1,
-        unit: customItemUnit || 'pza',
-        partNumber: invItem.code,
-        catalogPrice: invItem.price || 0,
-        total: (invItem.price || 0) * (customItemQty || 1),
-        deliveryTime: invItem.stock >= (customItemQty || 1) ? 'Inmediata (Stock)' : '3 a 5 días (Sobre Pedido)',
-        inStock: invItem.stock >= (customItemQty || 1),
+        description: customItemDesc.trim() || invItem.name,
+        brand: customItemBrand.trim() || invItem.brand || '',
+        quantity: qty,
+        unit: customItemUnit || invItem.unit || 'pza',
+        partNumber: customItemPartNo.trim() || invItem.code,
+        catalogPrice: unitPrice,
+        total: Number((unitPrice * qty).toFixed(2)),
+        deliveryTime: invItem.stock >= qty ? 'Inmediata (Stock)' : '3 a 5 días (Sobre Pedido)',
+        inStock: invItem.stock >= qty,
         stockQty: invItem.stock
       };
       setStandardItems([...standardItems, newItem]);
       setSelectedInventoryId('');
       setCustomItemDesc('');
+      setCustomItemBrand('');
       setCustomItemPartNo('');
       setCustomItemPrice(0);
       setCustomItemQty(1);
-    } else if (customItemDesc) {
-      const matched = inventory.find(i => i.name.toLowerCase() === customItemDesc.toLowerCase() || i.code.toLowerCase() === customItemPartNo.toLowerCase());
+    } else if (customItemDesc.trim()) {
+      const matched = inventory.find(i => i.name.toLowerCase() === customItemDesc.toLowerCase() || (customItemPartNo && i.code.toLowerCase() === customItemPartNo.toLowerCase()));
       const hasStock = matched ? matched.stock >= (customItemQty || 1) : false;
+      const unitPrice = Number(customItemPrice) || (matched?.price || 0);
+      const qty = customItemQty || 1;
       const newItem: QuoteItem = {
         partida: standardItems.length + 1,
-        description: customItemDesc,
-        brand: customItemBrand,
-        quantity: customItemQty || 1,
-        unit: customItemUnit || 'pza',
-        partNumber: customItemPartNo || (matched?.code || 'S/N'),
-        catalogPrice: Number(customItemPrice) || (matched?.price || 0),
-        total: (Number(customItemPrice) || (matched?.price || 0)) * (customItemQty || 1),
+        description: customItemDesc.trim(),
+        brand: customItemBrand.trim() || matched?.brand || '',
+        quantity: qty,
+        unit: customItemUnit || matched?.unit || 'pza',
+        partNumber: customItemPartNo.trim() || (matched?.code || 'S/N'),
+        catalogPrice: unitPrice,
+        total: Number((unitPrice * qty).toFixed(2)),
         deliveryTime: hasStock ? 'Inmediata (Stock)' : 'A cotizar / Sobre pedido',
         inStock: hasStock,
         stockQty: matched?.stock || 0,
-        isCustomPriceRequest: Number(customItemPrice) === 0 && (!matched || matched.price === 0)
+        isCustomPriceRequest: unitPrice === 0 && (!matched || matched.price === 0)
       };
       setStandardItems([...standardItems, newItem]);
-      if (Number(customItemPrice) === 0 && (!matched || matched.price === 0)) {
+      if (unitPrice === 0 && (!matched || matched.price === 0)) {
         setMissingPrices([...missingPrices, { description: customItemDesc, partNumber: customItemPartNo, requestedPrice: 0 }]);
       }
       setCustomItemDesc('');
+      setCustomItemBrand('');
       setCustomItemPartNo('');
       setCustomItemPrice(0);
       setCustomItemQty(1);
@@ -1558,7 +1932,7 @@ export default function SalesQuoteModule({
     setSelectedClientId(q.clientId || clients[0]?.id || '');
     setPublicClientName(q.publicClientName || '');
     setConcept(`${q.concept} (Copia / Renovación)`);
-    setAgentName(q.agentName || 'Ing. Leonardo Daniel Torres');
+    setAgentName(loggedUserName || q.agentName || 'Asesor MVL');
     setSelectedPlantName(q.plantName || 'Planta Principal');
     setCrmGiro(q.crmGiro || 'Manufactura');
     setCommercialConditions(q.commercialConditions || commercialConditions);
@@ -1709,7 +2083,7 @@ export default function SalesQuoteModule({
             discountAmount: discountAmount > 0 ? discountAmount : undefined,
             commercialConditions,
             deliveryLeadTime: manualDeliveryTime || calculatedDeliveryTime,
-            agentName,
+            agentName: agentName || loggedUserName || 'Asesor MVL',
             clientAddress: selectedPlantAddress || selectedClient?.address || '',
             clientRfc: clientRfcInput || selectedClient?.rfc || 'XAXX010101000',
             plantName: selectedPlantName,
@@ -1819,7 +2193,7 @@ export default function SalesQuoteModule({
       discountAmount: discountAmount > 0 ? discountAmount : undefined,
       commercialConditions,
       deliveryLeadTime: manualDeliveryTime || calculatedDeliveryTime,
-      agentName,
+      agentName: loggedUserName || agentName || 'Asesor MVL',
       clientAddress: selectedPlantAddress || selectedClient?.address || '',
       clientRfc: clientRfcInput || selectedClient?.rfc || 'XAXX010101000',
       plantName: selectedPlantName,
@@ -1900,7 +2274,7 @@ export default function SalesQuoteModule({
     if (!isDraftOrPendingInventory) {
       addNotification({
         title: 'Nueva Cotización Pendiente de Autorización',
-        message: `El asesor ${agentName} generó la cotización ${newQ.folNum} (${newQ.clientName}) por $${newQ.total.toLocaleString('es-MX')} MXN. Requiere revisión de Dirección.`,
+        message: `El asesor ${newQ.agentName || loggedUserName || 'Asesor MVL'} generó la cotización ${newQ.folNum} (${newQ.clientName}) por $${newQ.total.toLocaleString('es-MX')} ${newQ.currency || 'MXN'}. Requiere revisión de Dirección.`,
         type: 'quote_pending',
         quoteFolNum: newQ.folNum,
         targetRole: 'admin'
@@ -2037,9 +2411,9 @@ export default function SalesQuoteModule({
       `Estimado cliente: *${q.clientName}*\n` +
       `Folio: *${q.folNum}*\n` +
       `Concepto: *${q.concept}*\n` +
-      `Total: *$${q.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} MXN* (IVA Incluido)\n` +
+      `Total: *$${q.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${q.currency || 'MXN'}* (IVA Incluido)\n` +
       `Tiempo de Entrega: *${q.deliveryLeadTime || 'Inmediata'}*\n` +
-      `Asesor Responsable: *${q.agentName || 'Ing. Víctor Pedro Ramírez Barrios'}*\n` +
+      `Asesor Responsable: *${q.agentName || loggedUserName || 'Asesor Comercial MVL'}*\n` +
       `Socio Emisor: *${q.issuerPartnerBusinessName || 'MVL Control y Mantenimiento'}*\n\n` +
       `📎 *Se adjunta documento oficial en PDF con desglose técnico y condiciones comerciales.*\n\n` +
       `_MVL Maquinaria & Control Industrial - Calidad y Servicio Garantizado_`;
@@ -2072,9 +2446,9 @@ export default function SalesQuoteModule({
       `Estimado cliente: *${q.clientName}*\n` +
       `Folio: *${q.folNum}*\n` +
       `Concepto: *${q.concept}*\n` +
-      `Total: *$${q.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} MXN* (IVA Incluido)\n` +
+      `Total: *$${q.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${q.currency || 'MXN'}* (IVA Incluido)\n` +
       `Tiempo de Entrega: *${q.deliveryLeadTime || 'Inmediata'}*\n` +
-      `Asesor Responsable: *${q.agentName || 'Ing. Víctor Pedro Ramírez Barrios'}*\n` +
+      `Asesor Responsable: *${q.agentName || loggedUserName || 'Asesor Comercial MVL'}*\n` +
       `Socio Emisor: *${q.issuerPartnerBusinessName || 'MVL Control y Mantenimiento'}*\n\n` +
       `📎 *Se adjunta documento oficial en PDF con desglose técnico y condiciones comerciales.*\n\n` +
       `_MVL Maquinaria & Control Industrial - Calidad y Servicio Garantizado_`;
@@ -2109,9 +2483,9 @@ Esperando se encuentre excelente, le hacemos llegar formalmente la cotización s
 RESUMEN DE LA PROPUESTA:
 • Folio Oficial: ${q.folNum}
 • Concepto / Servicio: ${q.concept}
-• Inversión Total: $${q.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} MXN (IVA Incluido)
+• Inversión Total: $${q.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${q.currency || 'MXN'} (IVA Incluido)
 • Tiempo de Entrega: ${q.deliveryLeadTime || 'Inmediata'}
-• Asesor Comercial: ${q.agentName || 'Ing. Víctor Pedro Ramírez Barrios'}
+• Asesor Comercial: ${q.agentName || loggedUserName || 'Asesor Comercial MVL'}
 • Razón Social Emisora: ${q.issuerPartnerBusinessName || 'MVL Maquinaria y Servicios Industriales S.A. de C.V.'}
 
 📎 Se adjunta el archivo oficial en PDF con el desglose pormenorizado de refacciones, mano de obra y términos de garantía comercial.
@@ -2119,7 +2493,7 @@ RESUMEN DE LA PROPUESTA:
 Quedamos atentos a la emisión de su Orden de Compra o a cualquier requerimiento técnico adicional.
 
 Atentamente,
-${q.agentName || 'Ing. Víctor Pedro Ramírez Barrios'}
+${q.agentName || loggedUserName || 'Asesor Comercial MVL'}
 MVL Maquinaria y Servicios Industriales S.A. de C.V.
 Blvd. José Pérez Marañón #118 B, San José del Consuelo II, C.P. 37217, León, Guanajuato.
 Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
@@ -2590,59 +2964,81 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
             )}
           </div>
 
-          {/* 1. DATOS DEL CLIENTE, PLANTA, CONTACTO Y TIEMPO DE ENTREGA */}
+          {/* 1. DATOS DEL CLIENTE, PLANTA, CONTACTO Y TIEMPO DE ENTREGA (CON CAMPOS INTELIGENTES) */}
           <div className="bg-slate-50/90 p-4 rounded-2xl border border-slate-200 space-y-3">
-            <div className="flex justify-between items-center">
+            <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-1.5">
               <label className="text-[11px] font-black text-slate-700 uppercase flex items-center gap-1.5">
                 <Building2 className="w-4 h-4 text-[#0196C1]" /> 1. Datos del Cliente, Planta & Entrega
               </label>
-              <select
-                value={selectedClientId}
-                onChange={e => handleClientChange(e.target.value)}
-                className="text-[10px] font-bold bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-slate-700 outline-none cursor-pointer"
-                title="Cargar datos de un cliente registrado del catálogo"
-              >
-                <option value="" disabled>📂 Cargar datos de Cliente Registrado...</option>
-                {clients.map(c => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
-                ))}
-              </select>
+              <span className="text-[10px] font-bold text-[#0196C1] bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-lg self-start sm:self-auto">
+                ✨ Campos inteligentes: busca registros existentes o escribe manualmente
+              </span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {/* Row 1, Col 1: Cliente / Razón Social (editable manual) */}
+              {/* Row 1, Col 1: Cliente / Razón Social (Buscador Inteligente + Manual) */}
               <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-1.5">
-                <span className="text-[10px] font-black text-slate-500 uppercase block">Cliente / Razón Social</span>
-                <input
-                  type="text"
-                  placeholder="Nombre / Razón Social del Cliente"
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[10px] font-black text-slate-500 uppercase block">Cliente / Razón Social</span>
+                  <span className="text-[9px] font-bold text-[#0196C1]">
+                    {selectedClient && publicClientName.trim().toLowerCase() === selectedClient.name.trim().toLowerCase() ? '✓ Registrado' : '✏️ Libre'}
+                  </span>
+                </div>
+                <SmartCombobox
                   value={publicClientName}
-                  onChange={e => setPublicClientName(e.target.value)}
-                  className="w-full text-xs p-2 bg-slate-50 border border-slate-200 rounded-lg outline-none font-bold text-slate-800"
+                  onChange={val => {
+                    setPublicClientName(val);
+                    const exact = clients.find(c => c.name.toLowerCase() === val.trim().toLowerCase());
+                    if (exact) {
+                      handleClientChange(exact.id);
+                    } else if (val.trim()) {
+                      setSelectedClientId('');
+                    }
+                  }}
+                  onSelectOption={opt => {
+                    if (opt.data) {
+                      setQuoteOrigin('registrado');
+                      handleClientChange(opt.data.id);
+                    }
+                  }}
+                  options={smartClientOptions}
+                  placeholder="Buscar cliente registrado o escribir nombre..."
+                  showSearchIcon
+                  dropdownMinWidth={300}
+                  inputClassName="bg-slate-50 font-bold text-slate-800"
                 />
               </div>
 
-              {/* Row 1, Col 2: Planta / Sucursal */}
+              {/* Row 1, Col 2: Planta / Sucursal (Buscador Inteligente + Manual) */}
               <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-1.5">
                 <span className="text-[10px] font-black text-slate-500 uppercase block">Planta / Sucursal</span>
-                <input
-                  type="text"
-                  placeholder="Planta Principal / Sucursal"
+                <SmartCombobox
                   value={selectedPlantName}
-                  onChange={e => setSelectedPlantName(e.target.value)}
-                  className="w-full text-xs p-2 bg-slate-50 border border-slate-200 rounded-lg outline-none font-bold text-slate-800"
+                  onChange={setSelectedPlantName}
+                  onSelectOption={opt => {
+                    if (opt.data) {
+                      setSelectedPlantName(opt.data.name);
+                      if (opt.data.id) setSelectedPlantId(opt.data.id);
+                      if (opt.data.address) setSelectedPlantAddress(opt.data.address);
+                    }
+                  }}
+                  options={smartPlantOptions}
+                  placeholder="Seleccionar o escribir planta..."
+                  dropdownMinWidth={260}
+                  inputClassName="bg-slate-50 font-bold text-slate-800"
                 />
               </div>
 
-              {/* Row 1, Col 3: Tiempo de Entrega (Manual directo) */}
+              {/* Row 1, Col 3: Tiempo de Entrega (Desplegable Inteligente + Manual) */}
               <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-1.5">
                 <span className="text-[10px] font-black text-slate-500 uppercase block">Tiempo de Entrega</span>
-                <input
-                  type="text"
-                  placeholder="Ej. Inmediata (Existencia en Almacén)"
+                <SmartCombobox
                   value={manualDeliveryTime}
-                  onChange={e => setManualDeliveryTime(e.target.value)}
-                  className="w-full text-xs p-2 bg-slate-50 border border-slate-200 rounded-lg outline-none font-bold text-slate-800"
+                  onChange={setManualDeliveryTime}
+                  options={smartDeliveryOptions}
+                  placeholder="Ej. Inmediata / 2 a 3 semanas..."
+                  dropdownMinWidth={260}
+                  inputClassName="bg-slate-50 font-bold text-slate-800"
                 />
               </div>
 
@@ -2654,45 +3050,79 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
                   placeholder="XAXX010101000"
                   value={clientRfcInput}
                   onChange={e => setClientRfcInput(e.target.value.toUpperCase())}
-                  className="w-full text-xs p-2 bg-slate-50 border border-slate-200 rounded-lg outline-none font-bold font-mono text-slate-800"
+                  className="w-full text-xs p-2 bg-slate-50 border border-slate-200 rounded-lg outline-none font-bold font-mono text-slate-800 focus:border-[#0196C1]"
                 />
               </div>
 
-              {/* Row 2, Col 2: Atención / Contacto */}
+              {/* Row 2, Col 2: Atención / Contacto (Desplegable Inteligente + Manual) */}
               <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-1.5">
                 <span className="text-[10px] font-black text-slate-500 uppercase block">Atención / Contacto</span>
-                <input
-                  type="text"
-                  placeholder="Gerencia de Mantenimiento / Planta"
+                <SmartCombobox
                   value={selectedContactName}
-                  onChange={e => setSelectedContactName(e.target.value)}
-                  className="w-full text-xs p-2 bg-slate-50 border border-slate-200 rounded-lg outline-none font-bold text-slate-800"
+                  onChange={setSelectedContactName}
+                  onSelectOption={opt => {
+                    if (opt.data) {
+                      setSelectedContactName(opt.data.name);
+                      if (opt.data.role) setSelectedContactRole(opt.data.role);
+                      if (opt.data.email) {
+                        setSelectedContactEmail(opt.data.email);
+                        setClientEmail(opt.data.email);
+                      }
+                      if (opt.data.phone) setClientWhatsapp(opt.data.phone);
+                    }
+                  }}
+                  options={smartContactOptions}
+                  placeholder="Buscar contacto o escribir..."
+                  dropdownMinWidth={260}
+                  inputClassName="bg-slate-50 font-bold text-slate-800"
                 />
               </div>
 
-              {/* Row 2, Col 3: Asesor Responsable */}
+              {/* Row 2, Col 3: Asesor Responsable (Automático del usuario en sesión) */}
               <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-1.5">
-                <span className="text-[10px] font-black text-slate-500 uppercase block">Asesor Responsable</span>
-                <select
-                  value={agentName}
-                  onChange={e => setAgentName(e.target.value)}
-                  className="w-full text-xs p-2 bg-slate-50 border border-slate-200 rounded-lg outline-none font-bold text-[#0196C1]"
-                >
-                  {eligibleSalesStaff.map(s => (
-                    <option key={s.id} value={s.name}>{s.name} ({s.customJobTitle || s.role})</option>
-                  ))}
-                  <option value="Ing. Víctor Pedro Ramírez Barrios">Ing. Víctor Pedro Ramírez Barrios</option>
-                  <option value="Ing. Leonardo Daniel Torres">Ing. Leonardo Daniel Torres</option>
-                </select>
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[10px] font-black text-slate-500 uppercase block">Asesor / Usuario Emisor</span>
+                  <span className="text-[9px] font-extrabold uppercase bg-sky-50 text-[#0196C1] border border-sky-200 px-1.5 py-0.5 rounded">
+                    Automático
+                  </span>
+                </div>
+                <input
+                  type="text"
+                  value={agentName || loggedUserName || 'Asesor MVL'}
+                  readOnly
+                  className="w-full text-xs p-2 bg-slate-100 border border-slate-200 rounded-lg outline-none font-bold text-[#0196C1] cursor-not-allowed"
+                />
+                {activeLoggedUser && (
+                  <span className="text-[10px] text-slate-500 font-medium block truncate">
+                    {activeLoggedUser.customJobTitle || activeLoggedUser.role}
+                  </span>
+                )}
               </div>
             </div>
           </div>
 
-          {/* 2. DEFINICIÓN DEL SERVICIO, REQUERIMIENTO & HORAS DE SERVICIO */}
+          {/* 2. DEFINICIÓN DEL SERVICIO, CONCEPTO & HORAS DE SERVICIO */}
           <div className="bg-slate-50/90 p-4 rounded-2xl border border-slate-200 space-y-3">
             <label className="text-[11px] font-black text-slate-700 uppercase flex items-center gap-1.5">
-              <Zap className="w-4 h-4 text-[#0196C1]" /> 2. Tipo de Servicio & Horómetro de Operación
+              <Zap className="w-4 h-4 text-[#0196C1]" /> 2. Tipo de Servicio, Concepto & Horómetro de Operación
             </label>
+
+            {/* Concepto / Título Inteligente */}
+            <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-black text-slate-500 uppercase">Concepto / Título de la Propuesta</span>
+                <span className="text-[9px] font-bold text-[#0196C1]">Buscar servicio o escribir libre</span>
+              </div>
+              <SmartCombobox
+                value={concept}
+                onChange={setConcept}
+                options={smartConceptOptions}
+                placeholder="Selecciona un servicio sugerido o escribe el concepto de la cotización..."
+                showSearchIcon
+                dropdownMinWidth={380}
+                inputClassName="bg-slate-50 font-bold text-slate-800"
+              />
+            </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
               {[
@@ -2905,20 +3335,20 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
               </div>
             </div>
 
-            {/* Campo Desplegable: Equipo / Marca desde el Catálogo */}
+            {/* Campo Desplegable Inteligente: Equipo / Marca desde el Catálogo */}
             <div className="p-3.5 bg-white rounded-xl border border-slate-200 shadow-2xs space-y-2.5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
                 <div>
                   <label className="text-[11px] font-black text-slate-800 uppercase flex items-center gap-1.5">
-                    <Box className="w-4 h-4 text-[#0196C1]" /> Campo: Equipo / Marca (Desplegable del Catálogo)
+                    <Box className="w-4 h-4 text-[#0196C1]" /> Buscador Inteligente de Equipo / Producto del Catálogo
                   </label>
                   <span className="text-[10px] text-slate-500 block">
-                    Selecciona un producto/equipo del catálogo o escribe libremente abajo en Marca y Modelo
+                    Busca por marca, modelo, número de serie o código de almacén para auto-llenar los datos, o escríbelos libremente abajo
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="text-[9px] font-extrabold text-[#0196C1] bg-sky-50 px-2 py-0.5 rounded-full border border-sky-200">
-                    {clientEquipments.length + generalEquipmentCatalog.length + inventoryEquipmentProducts.length} en catálogo
+                    {smartEquipmentCatalogOptions.length} en catálogo
                   </span>
                   <button
                     type="button"
@@ -2936,56 +3366,33 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
               </div>
 
               <div className="flex flex-col sm:flex-row gap-2">
-                <select
-                  value={selectedEquipmentId}
-                  onChange={e => handleEquipmentCatalogSelect(e.target.value)}
-                  className="flex-1 text-xs p-2.5 bg-slate-50 hover:bg-sky-50/40 border border-slate-200 focus:border-[#0196C1] rounded-xl outline-none font-bold text-slate-800 transition-colors"
-                >
-                  <option value="">-- Seleccionar Equipo o Producto del Catálogo ({clientEquipments.length + generalEquipmentCatalog.length + inventoryEquipmentProducts.length} disponibles) --</option>
-                  
-                  {eqBrand && (
-                    <option value="__CUSTOM_MANUAL__">
-                      ✏️ Editando libremente: {eqBrand} {eqModel} {eqSerial ? `(Serie: ${eqSerial})` : ''}
-                    </option>
-                  )}
-
-                  {clientEquipments.length > 0 && (
-                    <optgroup label={`⭐ Equipos Registrados del Cliente (${selectedClient?.name || 'Cliente Actual'})`}>
-                      {clientEquipments.map(eq => (
-                        <option key={eq.id} value={`client_eq_${eq.id}`}>
-                          {eq.brand} {eq.model} | Serie: {eq.serialNumber || 'S/N'} | {eq.capacity || ''} ({eq.voltage || ''})
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-
-                  {generalEquipmentCatalog.length > 0 && (
-                    <optgroup label="🏢 Catálogo General de Equipos & Maquinaria MVL">
-                      {generalEquipmentCatalog.map(eq => (
-                        <option key={eq.id} value={`gen_eq_${eq.id}`}>
-                          {eq.brand} {eq.model} ({eq.type || 'Equipo'}) - {eq.capacity || ''} {eq.serialNumber ? `| Serie: ${eq.serialNumber}` : ''}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-
-                  {inventoryEquipmentProducts.length > 0 && (
-                    <optgroup label="📦 Productos & Unidades en Almacén / Catálogo">
-                      {inventoryEquipmentProducts.map(inv => (
-                        <option key={inv.id} value={`inv_${inv.id}`}>
-                          {inv.brand || 'OEM'} - {inv.name} (Código: {inv.code})
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-
-                  <option value="__NEW_EQUIPMENT_BRAND__" className="text-purple-700 font-black">
-                    ➕ + [Crear Registro] Nueva Marca o Producto en el Catálogo...
-                  </option>
-                  <option value="__CUSTOM_MANUAL__">
-                    ✏️ Modo Libre: Escribir Marca y Producto Manualmente...
-                  </option>
-                </select>
+                <div className="flex-1">
+                  <SmartCombobox
+                    value={equipmentCatalogQuery}
+                    onChange={val => {
+                      setEquipmentCatalogQuery(val);
+                      if (!val.trim()) setSelectedEquipmentId('');
+                    }}
+                    onSelectOption={opt => {
+                      if (opt.data?.catalogKey) {
+                        handleEquipmentCatalogSelect(opt.data.catalogKey);
+                      }
+                    }}
+                    options={smartEquipmentCatalogOptions}
+                    placeholder={`Buscar equipo, marca, modelo o serie (${smartEquipmentCatalogOptions.length} disponibles)...`}
+                    showSearchIcon
+                    dropdownMinWidth={360}
+                    inputClassName="bg-slate-50 font-bold text-slate-800 py-2.5 rounded-xl"
+                    footerAction={{
+                      label: 'Crear Registro: Nueva Marca o Producto en el Catálogo...',
+                      onClick: () => {
+                        setNewEqBrand(eqBrand || '');
+                        setNewEqModel(eqModel || '');
+                        setShowNewEquipmentModal(true);
+                      }
+                    }}
+                  />
+                </div>
 
                 <button
                   type="button"
@@ -3003,19 +3410,19 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
               </div>
             </div>
 
-            {/* Casillas de Edición Directa de Marca, Modelo, Tipo, Serie, Capacidad y Voltaje */}
+            {/* Casillas Inteligentes de Marca, Modelo, Tipo, Serie, Capacidad y Voltaje */}
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
               <div>
                 <label className="block text-[10px] font-extrabold text-slate-500 uppercase mb-1">Tipo de Equipo</label>
                 <select
                   value={eqType}
                   onChange={e => setEqType(e.target.value as any)}
-                  className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg outline-none font-bold text-slate-800"
+                  className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg outline-none font-bold text-slate-800 focus:border-[#0196C1]"
                 >
                   <option value="Compresor">Compresor Tornillo</option>
                   <option value="Secador">Secador Refrigerativo</option>
                   <option value="Aire Acondicionado">Aire Acondicionado</option>
-                  <option value="Otros">Bomba Vacío / Chiller</option>
+                  <option value="Otros">Bomba Vacío / Chiller / Otros</option>
                 </select>
               </div>
 
@@ -3024,38 +3431,44 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
                   <label className="block text-[10px] font-extrabold text-slate-500 uppercase">Marca (Editable)</label>
                   <span className="text-[9px] text-[#0196C1] font-bold">Catálogo/Libre</span>
                 </div>
-                <input
-                  type="text"
-                  list="mvl-brands-catalog-list"
+                <SmartCombobox
                   value={eqBrand}
-                  onChange={e => setEqBrand(e.target.value)}
-                  placeholder="Kaeser, York, Atlas Copco..."
-                  className="w-full text-xs p-2 bg-white border border-slate-200 focus:border-[#0196C1] rounded-lg outline-none font-bold text-slate-800 focus:ring-1 focus:ring-[#0196C1]"
+                  onChange={setEqBrand}
+                  options={smartBrandOptions}
+                  placeholder="Kaeser, York, Atlas..."
+                  dropdownMinWidth={210}
+                  clearable={false}
+                  inputClassName="font-bold text-slate-800"
                 />
-                <datalist id="mvl-brands-catalog-list">
-                  {knownBrandsList.map(b => (
-                    <option key={b} value={b} />
-                  ))}
-                </datalist>
               </div>
 
               <div>
                 <div className="flex justify-between items-center mb-1">
-                  <label className="block text-[10px] font-extrabold text-slate-500 uppercase">Modelo / Producto (Editable)</label>
+                  <label className="block text-[10px] font-extrabold text-slate-500 uppercase">Modelo / Producto</label>
+                  <span className="text-[9px] text-[#0196C1] font-bold">Inteligente</span>
                 </div>
-                <input
-                  type="text"
-                  list="mvl-models-catalog-list"
+                <SmartCombobox
                   value={eqModel}
-                  onChange={e => setEqModel(e.target.value)}
-                  placeholder="BSD 50, AS 30 T, YHKE..."
-                  className="w-full text-xs p-2 bg-white border border-slate-200 focus:border-[#0196C1] rounded-lg outline-none font-bold text-slate-800 focus:ring-1 focus:ring-[#0196C1]"
+                  onChange={setEqModel}
+                  onSelectOption={opt => {
+                    if (opt.data?.eq) {
+                      const eq = opt.data.eq;
+                      setEqBrand(eq.brand || eqBrand);
+                      setEqModel(eq.model || opt.label);
+                      if (eq.serialNumber) setEqSerial(eq.serialNumber);
+                      if (eq.capacity) setEqCapacity(eq.capacity);
+                      if (eq.voltage) setEqVoltage(eq.voltage);
+                      if (eq.type === 'compresor') setEqType('Compresor');
+                      else if (eq.type === 'secador') setEqType('Secador');
+                      else if (eq.type === 'aire_acondicionado') setEqType('Aire Acondicionado');
+                    }
+                  }}
+                  options={smartModelOptions}
+                  placeholder="BSD 50, GA75, YHKE..."
+                  dropdownMinWidth={240}
+                  clearable={false}
+                  inputClassName="font-bold text-slate-800"
                 />
-                <datalist id="mvl-models-catalog-list">
-                  {knownModelsList.map(m => (
-                    <option key={m} value={m} />
-                  ))}
-                </datalist>
               </div>
 
               <div>
@@ -3067,29 +3480,33 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
                   value={eqSerial}
                   onChange={e => setEqSerial(e.target.value)}
                   placeholder="Ej. 1030, SN-88921"
-                  className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg outline-none font-mono font-bold text-slate-800"
+                  className="w-full text-xs p-2 bg-white border border-slate-200 focus:border-[#0196C1] rounded-lg outline-none font-mono font-bold text-slate-800"
                 />
               </div>
 
               <div>
                 <label className="block text-[10px] font-extrabold text-slate-500 uppercase mb-1">Capacidad</label>
-                <input
-                  type="text"
+                <SmartCombobox
                   value={eqCapacity}
-                  onChange={e => setEqCapacity(e.target.value)}
+                  onChange={setEqCapacity}
+                  options={smartCapacityOptions}
                   placeholder="50 HP / 1.5 TR"
-                  className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg outline-none font-bold text-slate-800"
+                  dropdownMinWidth={160}
+                  clearable={false}
+                  inputClassName="font-bold text-slate-800"
                 />
               </div>
 
               <div>
                 <label className="block text-[10px] font-extrabold text-slate-500 uppercase mb-1">Voltaje</label>
-                <input
-                  type="text"
+                <SmartCombobox
                   value={eqVoltage}
-                  onChange={e => setEqVoltage(e.target.value)}
+                  onChange={setEqVoltage}
+                  options={smartVoltageOptions}
                   placeholder="220V 3F, 440V"
-                  className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg outline-none text-slate-800"
+                  dropdownMinWidth={160}
+                  clearable={false}
+                  inputClassName="text-slate-800"
                 />
               </div>
             </div>
@@ -3268,7 +3685,7 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
           </div>
 
           {/* 4. PARTIDAS Y ALCANCE SEGÚN CATEGORÍA DE COTIZACIÓN */}
-          {quoteCategory === 'standard' && (
+          {(quoteCategory === 'standard' || quoteCategory === 'personalizado') && (
             <div className="bg-slate-50/90 p-4 rounded-2xl border border-slate-200 space-y-4">
               <div className="flex justify-between items-center">
                 <label className="text-[11px] font-black text-slate-700 uppercase flex items-center gap-1.5">
@@ -3421,89 +3838,114 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
                 </div>
               )}
 
-              {/* Captura con Auto-Complete en Inventario */}
+              {/* Captura con Buscador Inteligente en Inventario, Kits & Servicios + Entrada Libre */}
               <div className="bg-white p-3.5 rounded-xl border border-slate-200 space-y-3">
-                <span className="text-[10px] font-bold text-slate-500 uppercase block">Escribe descripción o No. de Parte para verificar en Almacén:</span>
-                <div className="grid grid-cols-1 sm:grid-cols-6 gap-2">
-                  <div className="sm:col-span-2 relative">
-                    <input
-                      type="text"
-                      placeholder="Ej. Filtro de aire, aceite, válvula..."
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                  <span className="text-[10px] font-bold text-slate-600 uppercase block">
+                    Buscar Refacción, Producto, Kit o Servicio (o escribir manualmente):
+                  </span>
+                  <span className="text-[9px] font-bold text-[#0196C1]">
+                    Al seleccionar del desplegable se auto-llenan Marca, No. de Parte y Precio
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                  <div className="sm:col-span-4">
+                    <SmartCombobox
                       value={customItemDesc}
-                      onChange={e => setCustomItemDesc(e.target.value)}
-                      className="w-full text-xs p-2 bg-slate-50 border border-slate-200 rounded-lg outline-none font-bold"
+                      onChange={val => {
+                        setCustomItemDesc(val);
+                        setSelectedInventoryId('');
+                      }}
+                      onSelectOption={opt => {
+                        if (opt.data) {
+                          setCustomItemDesc(opt.data.description);
+                          setCustomItemBrand(opt.data.brand);
+                          setCustomItemPartNo(opt.data.partNumber);
+                          setCustomItemPrice(opt.data.price);
+                          setCustomItemUnit(opt.data.unit);
+                          setSelectedInventoryId(opt.data.inventoryId || '');
+                        }
+                      }}
+                      options={smartPartAndServiceOptions}
+                      placeholder="Buscar producto, refacción, kit o servicio..."
+                      showSearchIcon
+                      dropdownMinWidth={360}
+                      inputClassName="bg-slate-50 font-bold text-slate-800"
                     />
-                    {/* Live suggestions */}
-                    {inventoryMatches.length > 0 && (
-                      <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-xl z-20 overflow-hidden divide-y divide-slate-100 max-h-48 overflow-y-auto">
-                        {inventoryMatches.map(inv => (
-                          <button
-                            key={inv.id}
-                            type="button"
-                            onClick={() => handleSelectInventoryMatch(inv)}
-                            className="w-full p-2.5 text-left text-xs hover:bg-sky-50 flex items-center justify-between cursor-pointer"
-                          >
-                            <div>
-                              <span className="font-bold text-slate-800 block">{inv.name}</span>
-                              <span className="text-[10px] font-mono text-slate-400">Código: {inv.code}</span>
-                            </div>
-                            <div className="text-right">
-                              <span className={`text-[9px] font-black px-1.5 py-0.5 rounded block ${inv.stock > 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}`}>
-                                {inv.stock > 0 ? `Stock: ${inv.stock} pzas` : 'Sobre Pedido'}
-                              </span>
-                              <span className="text-[10px] font-bold text-[#0196C1]">${inv.price?.toLocaleString('es-MX')} MXN</span>
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-                    )}
                   </div>
 
-                  <input
-                    type="text"
-                    placeholder="No. Parte / Código"
-                    value={customItemPartNo}
-                    onChange={e => setCustomItemPartNo(e.target.value)}
-                    className="text-xs p-2 bg-slate-50 border border-slate-200 rounded-lg outline-none font-mono"
-                  />
+                  <div className="sm:col-span-2">
+                    <SmartCombobox
+                      value={customItemBrand}
+                      onChange={setCustomItemBrand}
+                      options={smartBrandOptions}
+                      placeholder="Marca..."
+                      dropdownMinWidth={200}
+                      clearable={false}
+                      inputClassName="bg-slate-50 font-semibold text-slate-800"
+                    />
+                  </div>
 
-                  <div className="flex gap-1">
+                  <div className="sm:col-span-2">
+                    <SmartCombobox
+                      value={customItemPartNo}
+                      onChange={setCustomItemPartNo}
+                      onSelectOption={opt => {
+                        if (opt.data) {
+                          setCustomItemDesc(opt.data.description);
+                          setCustomItemBrand(opt.data.brand);
+                          setCustomItemPartNo(opt.data.partNumber);
+                          setCustomItemPrice(opt.data.price);
+                          setCustomItemUnit(opt.data.unit);
+                          setSelectedInventoryId(opt.data.inventoryId || '');
+                        }
+                      }}
+                      options={smartPartNumberOptions}
+                      placeholder="No. Parte / Código"
+                      dropdownMinWidth={280}
+                      clearable={false}
+                      inputClassName="bg-slate-50 font-mono text-slate-700"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2 flex gap-1">
                     <input
                       type="number"
                       min="1"
                       placeholder="Cant."
                       value={customItemQty}
                       onChange={e => setCustomItemQty(Number(e.target.value))}
-                      className="w-16 text-xs p-2 bg-slate-50 border border-slate-200 rounded-lg text-center font-bold outline-none"
+                      className="w-14 text-xs p-2 bg-slate-50 border border-slate-200 rounded-lg text-center font-bold outline-none focus:border-[#0196C1]"
                     />
                     <input
                       type="number"
+                      step="0.01"
                       placeholder="Precio Unit."
                       value={customItemPrice || ''}
                       onChange={e => setCustomItemPrice(Number(e.target.value))}
-                      className="w-24 text-xs p-2 bg-slate-50 border border-slate-200 rounded-lg text-right font-bold outline-none"
+                      className="flex-1 min-w-0 text-xs p-2 bg-slate-50 border border-slate-200 rounded-lg text-right font-bold outline-none focus:border-[#0196C1]"
                     />
                   </div>
 
                   <button
                     type="button"
                     onClick={handleAddPartFromInventory}
-                    className="py-2 bg-[#0196C1] hover:bg-[#017fa4] text-white text-xs font-bold rounded-lg cursor-pointer flex items-center justify-center gap-1"
+                    className="sm:col-span-2 py-2 bg-[#0196C1] hover:bg-[#017fa4] text-white text-xs font-bold rounded-lg cursor-pointer flex items-center justify-center gap-1 shadow-2xs"
                   >
                     <Plus className="w-3.5 h-3.5" /> Agregar
                   </button>
                 </div>
               </div>
 
-              {/* Items Table con edición en línea de Costos y Cantidades */}
+              {/* Items Table con edición inteligente en línea de Descripción, Marca, Costos y Cantidades */}
               <div className="overflow-x-auto border border-slate-200 rounded-xl bg-white">
                 <table className="w-full text-left text-xs">
                   <thead>
                     <tr className="bg-slate-100 text-slate-700 font-extrabold uppercase text-[9px] border-b border-slate-200">
                       <th className="py-2 px-2.5">#</th>
-                      <th className="py-2 px-2.5">Descripción de la Partida</th>
-                      <th className="py-2 px-2.5 w-24">Marca</th>
-                      <th className="py-2 px-2.5">No. Parte</th>
+                      <th className="py-2 px-2.5 min-w-[220px]">Descripción de la Partida</th>
+                      <th className="py-2 px-2.5 min-w-[130px]">Marca</th>
+                      <th className="py-2 px-2.5 min-w-[115px]">No. Parte</th>
                       <th className="py-2 px-2.5">Stock Almacén</th>
                       <th className="py-2 px-2.5 text-center w-20">Cant.</th>
                       <th className="py-2 px-2.5 text-right w-32">P. Unitario ({quoteCurrency})</th>
@@ -3515,19 +3957,82 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
                     {standardItems.map((item, idx) => (
                       <tr key={idx} className="hover:bg-slate-50">
                         <td className="py-2 px-2.5 font-bold text-slate-500">{item.partida}</td>
-                        <td className="py-2 px-2.5 font-bold text-slate-800">{item.description}</td>
-                        <td className="py-2 px-2.5">
-                          <input
-                            type="text"
-                            value={item.brand || ''}
-                            onChange={e => handleUpdateStandardItem(idx, 'brand', e.target.value)}
-                            placeholder="Marca..."
-                            className="w-24 p-1 bg-slate-50 border border-slate-200 rounded font-bold text-xs"
+                        <td className="py-2 px-2">
+                          <SmartCombobox
+                            value={item.description}
+                            onChange={val => handleUpdateStandardItem(idx, 'description', val)}
+                            onSelectOption={opt => {
+                              if (opt.data) {
+                                setStandardItems(prev => {
+                                  const copy = [...prev];
+                                  const qty = copy[idx]?.quantity || 1;
+                                  copy[idx] = {
+                                    ...copy[idx],
+                                    description: opt.data!.description,
+                                    brand: opt.data!.brand || copy[idx]?.brand || '',
+                                    partNumber: opt.data!.partNumber || copy[idx]?.partNumber || '',
+                                    unit: opt.data!.unit || copy[idx]?.unit || 'pza',
+                                    catalogPrice: opt.data!.price,
+                                    total: Number((qty * opt.data!.price).toFixed(2)),
+                                    inStock: opt.data!.inStock,
+                                    stockQty: opt.data!.stockQty,
+                                    deliveryTime: opt.data!.deliveryTime
+                                  };
+                                  return copy;
+                                });
+                              }
+                            }}
+                            options={smartPartAndServiceOptions}
+                            placeholder="Buscar o escribir partida..."
+                            dropdownMinWidth={340}
+                            clearable={false}
+                            inputClassName="px-2 py-1 bg-slate-50 font-bold text-slate-800"
                           />
                         </td>
-                        <td className="py-2 px-2.5 font-mono text-slate-500">{item.partNumber}</td>
+                        <td className="py-2 px-2">
+                          <SmartCombobox
+                            value={item.brand || ''}
+                            onChange={val => handleUpdateStandardItem(idx, 'brand', val)}
+                            options={smartBrandOptions}
+                            placeholder="Marca..."
+                            dropdownMinWidth={190}
+                            clearable={false}
+                            inputClassName="px-2 py-1 bg-slate-50 font-bold text-xs"
+                          />
+                        </td>
+                        <td className="py-2 px-2">
+                          <SmartCombobox
+                            value={item.partNumber || ''}
+                            onChange={val => handleUpdateStandardItem(idx, 'partNumber', val)}
+                            onSelectOption={opt => {
+                              if (opt.data) {
+                                setStandardItems(prev => {
+                                  const copy = [...prev];
+                                  const qty = copy[idx]?.quantity || 1;
+                                  copy[idx] = {
+                                    ...copy[idx],
+                                    description: opt.data!.description,
+                                    brand: opt.data!.brand || copy[idx]?.brand || '',
+                                    partNumber: opt.data!.partNumber,
+                                    catalogPrice: opt.data!.price,
+                                    total: Number((qty * opt.data!.price).toFixed(2)),
+                                    inStock: opt.data!.inStock,
+                                    stockQty: opt.data!.stockQty,
+                                    deliveryTime: opt.data!.deliveryTime
+                                  };
+                                  return copy;
+                                });
+                              }
+                            }}
+                            options={smartPartNumberOptions}
+                            placeholder="No. Parte"
+                            dropdownMinWidth={260}
+                            clearable={false}
+                            inputClassName="px-2 py-1 bg-slate-50 font-mono text-slate-600"
+                          />
+                        </td>
                         <td className="py-2 px-2.5">
-                          <span className={`text-[9px] font-black px-1.5 py-0.5 rounded ${item.inStock ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                          <span className={`text-[9px] font-black px-1.5 py-0.5 rounded whitespace-nowrap ${item.inStock ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
                             {item.inStock ? `✓ En Stock (${item.stockQty || 1})` : '⏳ Sobre Pedido'}
                           </span>
                         </td>
@@ -3699,28 +4204,42 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
                   </table>
                 </div>
 
-                {/* Form to add equipment item */}
+                {/* Form to add equipment item (Smart Search + Manual) */}
                 <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 pt-2 border-t border-slate-100">
-                  <input
-                    type="text"
-                    placeholder="Descripción (ej. Minisplit YORK Inverter)"
-                    value={newEqItemDesc}
-                    onChange={e => setNewEqItemDesc(e.target.value)}
-                    className="sm:col-span-2 text-xs p-2 bg-slate-50 border border-slate-200 rounded-lg outline-none font-bold"
-                  />
-                  <input
-                    type="text"
-                    placeholder="Marca/Modelo"
+                  <div className="sm:col-span-2">
+                    <SmartCombobox
+                      value={newEqItemDesc}
+                      onChange={setNewEqItemDesc}
+                      onSelectOption={opt => {
+                        if (opt.data) {
+                          setNewEqItemDesc(opt.data.description);
+                          if (opt.data.brand) setNewEqItemBrand(opt.data.brand);
+                          if (opt.data.price) setNewEqItemPrice(opt.data.price);
+                        }
+                      }}
+                      options={smartPartAndServiceOptions}
+                      placeholder="Buscar equipo/producto o escribir..."
+                      dropdownMinWidth={320}
+                      inputClassName="bg-slate-50 font-bold text-slate-800"
+                    />
+                  </div>
+                  <SmartCombobox
                     value={newEqItemBrand}
-                    onChange={e => setNewEqItemBrand(e.target.value)}
-                    className="text-xs p-2 bg-slate-50 border border-slate-200 rounded-lg outline-none"
+                    onChange={setNewEqItemBrand}
+                    options={smartBrandOptions}
+                    placeholder="Marca/Modelo"
+                    dropdownMinWidth={190}
+                    clearable={false}
+                    inputClassName="bg-slate-50"
                   />
-                  <input
-                    type="text"
-                    placeholder="Capacidad (ej. 1.5 TR)"
+                  <SmartCombobox
                     value={newEqItemCap}
-                    onChange={e => setNewEqItemCap(e.target.value)}
-                    className="text-xs p-2 bg-slate-50 border border-slate-200 rounded-lg outline-none"
+                    onChange={setNewEqItemCap}
+                    options={smartCapacityOptions}
+                    placeholder="Capacidad (1.5 TR)"
+                    dropdownMinWidth={150}
+                    clearable={false}
+                    inputClassName="bg-slate-50"
                   />
                   <input
                     type="number"
@@ -3801,15 +4320,24 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
                   </table>
                 </div>
 
-                {/* Form to add electrical item */}
+                {/* Form to add electrical item (Smart Search + Manual) */}
                 <div className="grid grid-cols-1 sm:grid-cols-5 gap-2 pt-2 border-t border-slate-100">
-                  <input
-                    type="text"
-                    placeholder="Descripción (ej. Canalización con tubería conduit pared gruesa de 3/4)"
-                    value={newElecItemDesc}
-                    onChange={e => setNewElecItemDesc(e.target.value)}
-                    className="sm:col-span-3 text-xs p-2 bg-slate-50 border border-slate-200 rounded-lg outline-none font-bold"
-                  />
+                  <div className="sm:col-span-3">
+                    <SmartCombobox
+                      value={newElecItemDesc}
+                      onChange={setNewElecItemDesc}
+                      onSelectOption={opt => {
+                        if (opt.data) {
+                          setNewElecItemDesc(opt.data.description);
+                          if (opt.data.price) setNewElecItemPrice(opt.data.price);
+                        }
+                      }}
+                      options={smartSupplyElectricalOptions}
+                      placeholder="Buscar material/canalización o escribir..."
+                      dropdownMinWidth={340}
+                      inputClassName="bg-slate-50 font-bold text-slate-800"
+                    />
+                  </div>
                   <input
                     type="number"
                     placeholder="Precio Unit."
@@ -4002,15 +4530,18 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
                   </table>
                 </div>
 
-                {/* Form to add custom policy equipment item */}
+                {/* Form to add custom policy equipment item (Smart Search + Manual) */}
                 <div className="grid grid-cols-2 sm:grid-cols-7 gap-2 pt-2 border-t border-slate-100">
-                  <input
-                    type="text"
-                    placeholder="Descripción del equipo (ej. Paquete Central)"
-                    value={newPolicyDesc}
-                    onChange={e => setNewPolicyDesc(e.target.value)}
-                    className="sm:col-span-2 text-xs p-2 bg-slate-50 border border-slate-200 rounded-lg outline-none font-bold"
-                  />
+                  <div className="sm:col-span-2">
+                    <SmartCombobox
+                      value={newPolicyDesc}
+                      onChange={setNewPolicyDesc}
+                      options={smartEquipmentCatalogOptions}
+                      placeholder="Buscar equipo o escribir descripción..."
+                      dropdownMinWidth={300}
+                      inputClassName="bg-slate-50 font-bold text-slate-800"
+                    />
+                  </div>
                   <select
                     value={newPolicyRange}
                     onChange={e => setNewPolicyRange(e.target.value)}
@@ -4122,13 +4653,13 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
 
                 {deliveryLeadTimeOption === 'manual' && (
                   <div className="pt-2">
-                    <label className="block text-[9px] font-bold text-slate-500 uppercase mb-1">Escribir Tiempo de Entrega Personalizado:</label>
-                    <input
-                      type="text"
+                    <label className="block text-[9px] font-bold text-slate-500 uppercase mb-1">Tiempo de Entrega (Desplegable o Libre):</label>
+                    <SmartCombobox
                       value={manualDeliveryTime}
-                      onChange={e => setManualDeliveryTime(e.target.value)}
-                      placeholder="Ej. Inmediata (Existencia en Almacén) / 2 a 3 semanas"
-                      className="w-full text-xs p-2 bg-slate-50 border border-slate-200 rounded-lg outline-none font-bold text-slate-800"
+                      onChange={setManualDeliveryTime}
+                      options={smartDeliveryOptions}
+                      placeholder="Ej. Inmediata / 2 a 3 semanas..."
+                      inputClassName="bg-slate-50 font-bold text-slate-800"
                     />
                   </div>
                 )}
@@ -4459,6 +4990,8 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
                     </div>
                     <p className="text-xs font-medium text-slate-700">{q.concept}</p>
                     <div className="flex items-center gap-3 text-[10px] text-slate-500 flex-wrap">
+                      <span>Creada por: <strong className="text-[#0196C1]">{q.agentName || 'Asesor MVL'}</strong></span>
+                      <span>•</span>
                       <span>Emisor: <strong>{q.issuerPartnerName || 'MVL Control'}</strong></span>
                       <span>•</span>
                       <span>Entrega: <strong>{q.deliveryLeadTime || 'Inmediata'}</strong></span>
@@ -4479,7 +5012,7 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
 
                   <div className="flex flex-col sm:flex-row lg:flex-col lg:items-end justify-between items-start sm:items-center gap-2 w-full lg:w-auto shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200/60">
                     <div className="text-left lg:text-right">
-                      <span className="text-sm font-black text-slate-900">${q.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} MXN</span>
+                      <span className="text-sm font-black text-slate-900">${q.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} {q.currency || 'MXN'}</span>
                       <span className="text-[9px] text-slate-400 block">IVA incluido</span>
                     </div>
 
@@ -5099,7 +5632,7 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
                   </div>
                   <div>
                     <span className="text-[9px] font-extrabold text-slate-400 uppercase block">Asesor Responsable</span>
-                    <span className="font-bold text-slate-800 block">{selectedQuoteForPreview.agentName || 'Ing. Leonardo Daniel Torres'}</span>
+                    <span className="font-bold text-slate-800 block">{selectedQuoteForPreview.agentName || loggedUserName || 'Asesor Comercial MVL'}</span>
                     {selectedQuoteForPreview.crmGiro && <span className="text-slate-500 block text-[10px]">Giro: {selectedQuoteForPreview.crmGiro}</span>}
                   </div>
                 </div>
@@ -5265,11 +5798,11 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
                     />
                   ) : (
                     <div className="font-serif italic text-base text-slate-700 font-bold border-b border-slate-300 pb-1 px-8 min-w-[200px]">
-                      {selectedQuoteForPreview.agentName || selectedQuoteForPreview.issuerPartnerName || 'Ing. Responsable MVL'}
+                      {selectedQuoteForPreview.agentName || loggedUserName || 'Asesor Comercial MVL'}
                     </div>
                   )}
                   <p className="text-xs font-black text-slate-800 mt-1">
-                    {selectedQuoteForPreview.agentName || selectedQuoteForPreview.issuerPartnerName || 'Ing. Víctor Pedro Ramírez Barrios'}
+                    {selectedQuoteForPreview.agentName || loggedUserName || 'Asesor Comercial MVL'}
                   </p>
                   <p className="text-[10px] text-slate-600 font-bold">
                     Asesor Técnico Comercial • MVL Maquinaria

@@ -688,6 +688,7 @@ export default function App() {
                     onOpenReport={handleOpenReport}
                     statusFilter={coordFilter}
                     setStatusFilter={setCoordFilter}
+                    currentUser={currentUser}
                   />
                 )}
 
