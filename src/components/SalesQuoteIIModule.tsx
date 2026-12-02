@@ -196,7 +196,32 @@ export default function SalesQuoteIIModule({
   const [deliveryTimeInput, setDeliveryTimeInput] = useState('De 2 a 3 semanas puestas en planta');
   const [commercialTermsInput, setCommercialTermsInput] = useState('30 días de crédito a partir de la fecha de Orden de Compra.');
   const [scopeNotesInput, setScopeNotesInput] = useState('• Servicios especializados de mantenimiento preventivo y correctivo.\n• Incluye refacciones originales y mano de obra técnica calificada.\n• Garantía de 3 a 6 meses en refacciones y servicio.');
-  const [signatureData, setSignatureData] = useState<string | null>(null);
+  
+  // Issuer Partners & User Signature persistence
+  const [issuerPartners, setIssuerPartners] = useState<IssuerPartner[]>(() =>
+    loadFromStorage<IssuerPartner[]>('mvl_issuer_partners', INITIAL_ISSUER_PARTNERS)
+  );
+  useEffect(() => {
+    saveToStorage('mvl_issuer_partners', issuerPartners);
+  }, [issuerPartners]);
+
+  const [selectedPartnerId, setSelectedPartnerId] = useState<string>(() =>
+    issuerPartners[0]?.id || 'partner_mvl'
+  );
+  const selectedPartner = issuerPartners.find(p => p.id === selectedPartnerId) || issuerPartners[0] || INITIAL_ISSUER_PARTNERS[0];
+
+  const usernameKey = activeLoggedUser?.username || 'default_user';
+  const [signatureData, setSignatureData] = useState<string | null>(() =>
+    loadFromStorage<string | null>(`mvl_user_signature_${usernameKey}`, null)
+  );
+
+  useEffect(() => {
+    if (signatureData) {
+      saveToStorage(`mvl_user_signature_${usernameKey}`, signatureData);
+    }
+  }, [signatureData, usernameKey]);
+
+  const [editingQuoteId, setEditingQuoteId] = useState<string | null>(null);
 
   // Quote Template Selector
   const [quoteTemplateType, setQuoteTemplateType] = useState<'preventivo_horas' | 'emergencia_motor' | 'electronico_lcd' | 'libre'>('preventivo_horas');
@@ -644,6 +669,34 @@ export default function SalesQuoteIIModule({
     setItems(prev => prev.filter((_, i) => i !== index).map((it, i) => ({ ...it, partida: i + 1 })));
   };
 
+  const handleEditQuote = (q: Quote) => {
+    setEditingQuoteId(q.id);
+    setFolNumInput(q.folNum);
+    setQuoteConcept(q.concept);
+    setQuoteCurrency(q.currency || 'MXN');
+    setAgentName(q.agentName || loggedUserName);
+    setClientNameInput(q.clientName);
+    setClientRfcInput(q.clientRfc || '');
+    setContactEmailInput(q.contactEmail || '');
+    setPlantName(q.plantName || '');
+    setContactName(q.contactName || '');
+    setDeliveryTimeInput(q.deliveryLeadTime || '');
+    setCommercialTermsInput(q.commercialConditions || '');
+    setScopeNotesInput(q.scopeNotes || '');
+    if (q.itemsTable && q.itemsTable.length > 0) {
+      setItems(q.itemsTable);
+    } else if (q.items && q.items.length > 0) {
+      setItems(q.items);
+    }
+    if (q.issuerPartnerId) {
+      setSelectedPartnerId(q.issuerPartnerId);
+    }
+    if (q.agentSignatureUrl) {
+      setSignatureData(q.agentSignatureUrl);
+    }
+    setActiveView('form');
+  };
+
   // Save & Emit Quote II
   const [successNotice, setSuccessNotice] = useState<string | null>(null);
 
@@ -655,8 +708,8 @@ export default function SalesQuoteIIModule({
     }
 
     const resolvedClientName = clientNameInput.trim() || selectedClient?.name || 'Cliente Industrial';
-    const newQuote: Quote = {
-      id: 'q_ii_' + Date.now(),
+    const quotePayload: Quote = {
+      id: editingQuoteId || ('q_ii_' + Date.now()),
       folNum: folNumInput,
       clientId: selectedClientId || 'manual_client',
       clientName: resolvedClientName,
@@ -677,6 +730,13 @@ export default function SalesQuoteIIModule({
       deliveryLeadTime: deliveryTimeInput,
       commercialConditions: commercialTermsInput,
       scopeNotes: scopeNotesInput,
+      issuerPartnerId: selectedPartner.id,
+      issuerPartnerName: selectedPartner.name,
+      issuerPartnerRfc: selectedPartner.rfc,
+      issuerPartnerBusinessName: selectedPartner.businessName,
+      issuerPartnerAddress: selectedPartner.address,
+      issuerPartnerPhone: selectedPartner.phone,
+      agentSignatureUrl: signatureData || undefined,
       issuerSignatureUrl: signatureData || undefined,
       equipmentDetails: selectedEquipmentObj
         ? {
@@ -698,24 +758,34 @@ export default function SalesQuoteIIModule({
       itemsTable: items
     };
 
-    setQuotes(prev => {
-      const updated = [newQuote, ...prev];
-      saveToStorage('mvl_quotes_ii', updated);
-      return updated;
-    });
+    if (editingQuoteId) {
+      setQuotes(prev => {
+        const updated = prev.map(q => q.id === editingQuoteId ? quotePayload : q);
+        saveToStorage('mvl_quotes_ii', updated);
+        return updated;
+      });
+      setSuccessNotice(`¡Cotización II ${folNumInput} actualizada con éxito!`);
+      setEditingQuoteId(null);
+    } else {
+      setQuotes(prev => {
+        const updated = [quotePayload, ...prev];
+        saveToStorage('mvl_quotes_ii', updated);
+        return updated;
+      });
+      setSuccessNotice(`¡Cotización II ${folNumInput} generada y enviada a Dirección para autorización con éxito!`);
+    }
 
     // Sync to cloud
-    persistQuoteToSupabase(newQuote).catch(err => console.warn('Supabase sync error:', err));
+    persistQuoteToSupabase(quotePayload).catch(err => console.warn('Supabase sync error:', err));
 
     // Trigger Notification with Beep for Admin review
     addNotification({
-      title: 'Nueva Cotización II Creada (Requiere Autorización)',
-      message: `${loggedUserName || agentName} generó la cotización ${folNumInput} (${resolvedClientName}) por $${calculatedTotal.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${quoteCurrency}.`,
+      title: editingQuoteId ? 'Cotización II Actualizada' : 'Nueva Cotización II Creada (Requiere Autorización)',
+      message: `${loggedUserName || agentName} ${editingQuoteId ? 'actualizó' : 'generó'} la cotización ${folNumInput} (${resolvedClientName}) por $${calculatedTotal.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${quoteCurrency}.`,
       type: 'quote_pending',
       targetRole: 'admin'
     });
 
-    setSuccessNotice(`¡Cotización II ${folNumInput} generada y enviada a Dirección para autorización con éxito!`);
     setActiveView('list');
   };
 
@@ -833,6 +903,25 @@ export default function SalesQuoteIIModule({
                 </button>
               ))}
             </div>
+          </div>
+
+          {/* ¿QUÉ SOCIO EMITIRÁ FACTURA? (EMISOR DE LA COTIZACIÓN) */}
+          <div className="bg-sky-50/80 p-4 rounded-2xl border border-sky-200 space-y-2">
+            <label className="text-[11px] font-black text-sky-900 uppercase flex items-center justify-between">
+              <span className="flex items-center gap-1.5"><Shield className="w-4 h-4 text-[#0196C1]" /> ¿Qué Socio Emitirá Factura? (Emisor de la Cotización)</span>
+              <span className="text-[10px] text-slate-500 font-medium">Gestionable en Panel Admin (Expediente Fiscal)</span>
+            </label>
+            <select
+              value={selectedPartnerId}
+              onChange={e => setSelectedPartnerId(e.target.value)}
+              className="w-full text-xs p-2.5 bg-white border border-sky-200 rounded-xl font-bold text-slate-800 outline-none cursor-pointer"
+            >
+              {issuerPartners.map(p => (
+                <option key={p.id} value={p.id}>
+                  {p.name} — RFC: {p.rfc} ({p.businessName})
+                </option>
+              ))}
+            </select>
           </div>
 
           {/* Section 1: Client (Smart Search + Manual), Folio & Currency */}
@@ -1259,6 +1348,13 @@ export default function SalesQuoteIIModule({
                   </div>
 
                   <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleEditQuote(q)}
+                      className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[11px] font-black flex items-center gap-1 cursor-pointer shadow-xs transition-all"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" /> Editar
+                    </button>
                     <button
                       type="button"
                       onClick={() => handleDownloadPdf(q)}

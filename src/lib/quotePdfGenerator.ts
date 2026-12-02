@@ -81,17 +81,30 @@ export async function buildQuotePdf(quote: Quote): Promise<{ doc: jsPDF; fileNam
   // Maximum width for issuer text to guarantee at least 10 mm of clear spacing before the badge
   const maxIssuerWidth = badgeX - headerTextX - 10;
 
-  // Issuer Info Clean
-  doc.setFont('Helvetica', 'bold');
-  doc.setFontSize(9.5);
-  doc.setTextColor(15, 23, 42); // slate-900
-  doc.text('MVL MAQUINARIA Y SERVICIOS INDUSTRIALES S.A. DE C.V.', headerTextX, 12, { maxWidth: maxIssuerWidth });
+  // Issuer Info Clean (Dynamic or Default MVL, preventing overlap)
+  const issuerCompName = quote.issuerPartnerBusinessName || quote.issuerPartnerName || 'MVL MAQUINARIA Y SERVICIOS INDUSTRIALES S.A. DE C.V.';
+  const issuerRfc = quote.issuerPartnerRfc ? `RFC: ${quote.issuerPartnerRfc}` : '';
+  const issuerAddr = quote.issuerPartnerAddress || 'José Pérez Marañón #118 B, San José del Consuelo II, León, Gto.';
+  const issuerPhone = quote.issuerPartnerPhone ? `Tel: ${quote.issuerPartnerPhone}` : 'Tel: (477) 710-9900  |  Correo: contacto@mvlmaquinaria.com';
 
+  doc.setFont('Helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.setTextColor(15, 23, 42); // slate-900
+  const titleLines = doc.splitTextToSize(issuerCompName, maxIssuerWidth);
+  doc.text(titleLines, headerTextX, 11);
+
+  const nextY = 11 + (titleLines.length * 3.8) + 1.5;
   doc.setFont('Helvetica', 'normal');
-  doc.setFontSize(7.5);
+  doc.setFontSize(7.2);
   doc.setTextColor(71, 85, 105); // slate-700
-  doc.text('José Pérez Marañón #118 B, San José del Consuelo II, León, Gto.', headerTextX, 17, { maxWidth: maxIssuerWidth });
-  doc.text('Tel: (477) 710-9900  |  Correo: contacto@mvlmaquinaria.com', headerTextX, 22, { maxWidth: maxIssuerWidth });
+  if (issuerRfc) {
+    doc.text(issuerRfc, headerTextX, nextY);
+    doc.text(issuerAddr, headerTextX, nextY + 4);
+    doc.text(issuerPhone, headerTextX, nextY + 8);
+  } else {
+    doc.text(issuerAddr, headerTextX, nextY);
+    doc.text(issuerPhone, headerTextX, nextY + 4);
+  }
 
   // Draw Right Box: Folio & Date Badge
   doc.setFillColor(240, 249, 255); // sky-50

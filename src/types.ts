@@ -182,6 +182,8 @@ export interface Quote {
   issuerPartnerName?: string;
   issuerPartnerRfc?: string;
   issuerPartnerBusinessName?: string;
+  issuerPartnerAddress?: string;
+  issuerPartnerPhone?: string;
   issuerSignatureName?: string;
   issuerSignatureUrl?: string;
   agentSignatureUrl?: string;
