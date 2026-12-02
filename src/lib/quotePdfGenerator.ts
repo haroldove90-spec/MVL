@@ -425,50 +425,43 @@ export async function buildQuotePdf(quote: Quote): Promise<{ doc: jsPDF; fileNam
     });
 
     // Signatures Area
-    const sigY = termsY + termsH + 6;
+    const sigY = termsY + termsH + 4;
     if (sigY < 255) {
       const sigColW = 80;
 
-      // Left Signature: Asesor MVL / Usuario Emisor
+      // Left Signature: Asesor MVL / Corporate Signature Image (Full size, no line, no text underneath)
       const sigImg = quote.agentSignatureUrl || quote.issuerSignatureUrl;
       if (sigImg) {
         try {
-          // Embed signature image centered above the signature line
-          doc.addImage(sigImg, 'PNG', margin + 10 + 15, sigY - 7, 50, 14);
+          // Render large, legible corporate signature image (72mm width x 28mm height)
+          doc.addImage(sigImg, 'PNG', margin + 2, sigY - 4, 72, 28);
         } catch (e) {
           console.warn('Error embedding signature image in PDF:', e);
         }
+      } else {
+        doc.setFont('Helvetica', 'bold');
+        doc.setFontSize(8);
+        doc.setTextColor(15, 23, 42);
+        const issuerName = quote.agentName || getCurrentUser()?.name || 'Asesor Comercial MVL';
+        doc.text(issuerName, margin + 15, sigY + 10);
       }
-
-      doc.setDrawColor(148, 163, 184);
-      doc.setLineWidth(0.3);
-      doc.line(margin + 10, sigY + 8, margin + 10 + sigColW, sigY + 8);
-
-      doc.setFont('Helvetica', 'bold');
-      doc.setFontSize(7.5);
-      doc.setTextColor(15, 23, 42);
-      const issuerName = quote.agentName || getCurrentUser()?.name || quote.issuerPartnerName || 'Asesor Comercial MVL';
-      doc.text(issuerName, margin + 10 + sigColW / 2, sigY + 11.5, { align: 'center' });
-
-      doc.setFont('Helvetica', 'normal');
-      doc.setFontSize(6.5);
-      doc.setTextColor(100, 116, 139);
-      doc.text('Asesor Técnico Comercial / Emisor Autorizado MVL', margin + 10 + sigColW / 2, sigY + 14.5, { align: 'center' });
 
       // Right Signature: Visto Bueno Cliente
       const sigRightX = pageWidth - margin - sigColW - 10;
-      doc.line(sigRightX, sigY + 8, sigRightX + sigColW, sigY + 8);
+      doc.setDrawColor(148, 163, 184);
+      doc.setLineWidth(0.3);
+      doc.line(sigRightX, sigY + 18, sigRightX + sigColW, sigY + 18);
 
       doc.setFont('Helvetica', 'bold');
       doc.setFontSize(7.5);
       doc.setTextColor(15, 23, 42);
       const clientSigner = quote.contactName ? `${quote.contactName}` : 'Aceptación y Visto Bueno del Cliente';
-      doc.text(clientSigner, sigRightX + sigColW / 2, sigY + 11.5, { align: 'center' });
+      doc.text(clientSigner, sigRightX + sigColW / 2, sigY + 22, { align: 'center' });
 
       doc.setFont('Helvetica', 'normal');
       doc.setFontSize(6.5);
       doc.setTextColor(100, 116, 139);
-      doc.text(quote.contactRole ? `${quote.contactRole} • Firma & Sello OC` : 'Firma, Sello y Orden de Compra (OC)', sigRightX + sigColW / 2, sigY + 14.5, { align: 'center' });
+      doc.text(quote.contactRole ? `${quote.contactRole} • Firma & Sello OC` : 'Firma, Sello y Orden de Compra (OC)', sigRightX + sigColW / 2, sigY + 25, { align: 'center' });
     }
   }
 
