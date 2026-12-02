@@ -13,6 +13,7 @@ import {
   Package, Layers, LayoutGrid, Bell, CheckCheck, FileText, Star, Sparkles, Zap, Building2
 } from 'lucide-react';
 import SalesQuoteModule from './SalesQuoteModule';
+import SalesQuoteIIModule from './SalesQuoteIIModule';
 import { SalesAgendaModule } from './SalesAgendaModule';
 import { NotificationBellModal } from './NotificationBellModal';
 import { getStoredNotifications, markNotificationAsRead, markAllNotificationsAsRead, addNotification } from '../lib/notificationStore';
@@ -20,6 +21,7 @@ import { getStoredNotifications, markNotificationAsRead, markAllNotificationsAsR
 export type CoordinatorFilterType = 
   | 'commercial_panel'
   | 'quotes' 
+  | 'quotes_ii'
   | 'all' 
   | 'agenda' 
   | 'notifications'
@@ -234,6 +236,19 @@ export default function CoordinatorDashboard({
       >
         <LayoutGrid className="w-4 h-4 text-sky-300" />
         <span>2. Historial Cotizaciones</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => setStatusFilter('quotes_ii')}
+        className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+          statusFilter === 'quotes_ii' 
+            ? 'bg-amber-600 text-white shadow-xs' 
+            : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-amber-300/50'
+        }`}
+      >
+        <Sparkles className="w-4 h-4 text-amber-400" />
+        <span>⚡ Cotizaciones II (Industrial)</span>
       </button>
 
       <button
@@ -528,6 +543,23 @@ export default function CoordinatorDashboard({
           workOrders={workOrders}
           setWorkOrders={setWorkOrders}
           mode="form_only"
+        />
+      </div>
+    );
+  }
+
+  if (statusFilter === 'quotes_ii') {
+    return (
+      <div className="space-y-4">
+        <SalesQuoteIIModule
+          clients={clients}
+          setClients={setClients || (() => {})}
+          equipment={equipment}
+          inventory={inventory}
+          staff={staff}
+          workOrders={workOrders}
+          setWorkOrders={setWorkOrders}
+          mode="full"
         />
       </div>
     );
