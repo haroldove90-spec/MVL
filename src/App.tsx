@@ -97,8 +97,8 @@ export default function App() {
     if (saved === 'customer_kits') return 'financial';
     return (saved as any) || 'financial';
   });
-  const [coordFilter, setCoordFilter] = useState<'quotes' | 'customer_kits' | 'catalog' | 'all' | 'pending' | 'in_progress' | 'review' | 'completed' | 'tutorial'>(() =>
-    loadFromStorage<'quotes' | 'customer_kits' | 'catalog' | 'all' | 'pending' | 'in_progress' | 'review' | 'completed' | 'tutorial'>('mvl_coord_filter', 'quotes')
+  const [coordFilter, setCoordFilter] = useState<'quotes' | 'quotes_ii' | 'customer_kits' | 'catalog' | 'all' | 'pending' | 'in_progress' | 'review' | 'completed' | 'agenda' | 'notifications' | 'tutorial'>(() =>
+    loadFromStorage<any>('mvl_coord_filter', 'quotes')
   );
   const [accountingTab, setAccountingTab] = useState<'fiscal_mvl' | 'billing' | 'clients_fiscal' | 'tutorial'>(() =>
     loadFromStorage<'fiscal_mvl' | 'billing' | 'clients_fiscal' | 'tutorial'>('mvl_accounting_tab', 'fiscal_mvl')
@@ -420,6 +420,15 @@ export default function App() {
                     >
                       <LayoutGrid className="w-4 h-4 shrink-0" />
                       <span>Historial Cotizaciones</span>
+                    </button>
+                    <button
+                      onClick={() => setCoordFilter('quotes_ii')}
+                      className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                        coordFilter === 'quotes_ii' ? 'bg-amber-600 text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white border border-amber-400/40'
+                      }`}
+                    >
+                      <Sparkles className="w-4 h-4 shrink-0 text-amber-400" />
+                      <span>⚡ Cotizaciones II (Industrial)</span>
                     </button>
                     <button
                       onClick={() => setCoordFilter('agenda')}
