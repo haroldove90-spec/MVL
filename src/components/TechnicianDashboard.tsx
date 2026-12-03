@@ -11,6 +11,7 @@ import {
   BookOpen, HelpCircle, Lightbulb, PlayCircle, CheckCircle2, ChevronRight, Info, Hammer
 } from 'lucide-react';
 import SignatureCanvas from './SignatureCanvas';
+import { NotificationBellModal } from './NotificationBellModal';
 
 interface TechnicianDashboardProps {
   workOrders: WorkOrder[];
@@ -195,9 +196,14 @@ export default function TechnicianDashboard({
           </select>
         </div>
 
-        <div className="flex items-center gap-2 text-xs bg-[#0196C1]/10 px-3 py-1.5 rounded-lg text-[#0196C1] font-bold w-full sm:w-auto justify-center">
-          <ClipboardList className="w-4 h-4" />
-          Ejecución Técnica en Campo
+        <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-end">
+          <div className="flex items-center gap-2 text-xs bg-[#0196C1]/10 px-3 py-1.5 rounded-lg text-[#0196C1] font-bold">
+            <ClipboardList className="w-4 h-4" />
+            Ejecución Técnica en Campo
+          </div>
+          <div className="bg-[#0196C1] p-1.5 rounded-xl text-white">
+            <NotificationBellModal role="all" />
+          </div>
         </div>
       </div>
 
