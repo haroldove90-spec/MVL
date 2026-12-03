@@ -462,6 +462,24 @@ export default function App() {
                       <span>Agenda de Visitas</span>
                     </button>
                     <button
+                      onClick={() => setCoordFilter('quote_authorizations')}
+                      className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                        coordFilter === 'quote_authorizations' ? 'bg-amber-600 text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white border border-amber-400/40'
+                      }`}
+                    >
+                      <Award className="w-4 h-4 shrink-0 text-amber-400" />
+                      <span>Estatus Autorizaciones</span>
+                    </button>
+                    <button
+                      onClick={() => setCoordFilter('notifications')}
+                      className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                        coordFilter === 'notifications' ? 'bg-[#0196C1] text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                      }`}
+                    >
+                      <Bell className="w-4 h-4 shrink-0 text-cyan-300" />
+                      <span>Notificaciones</span>
+                    </button>
+                    <button
                       onClick={() => setCoordFilter('tutorial')}
                       className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         coordFilter === 'tutorial' ? 'bg-[#0196C1] text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white'

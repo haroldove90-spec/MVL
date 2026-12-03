@@ -11,7 +11,7 @@ import {
   Calendar, Plus, Clock, FileCheck, CheckCircle2, 
   MapPin, UserCheck, AlertCircle, FileEdit, Eye, Check,
   BookOpen, HelpCircle, Lightbulb, PlayCircle, ChevronRight, Wrench, ShieldCheck,
-  Package, Layers, LayoutGrid, Bell, CheckCheck, FileText, Star, Sparkles, Zap, Building2
+  Package, Layers, LayoutGrid, Bell, CheckCheck, FileText, Star, Sparkles, Zap, Building2, Award
 } from 'lucide-react';
 import SalesQuoteModule from './SalesQuoteModule';
 import SalesQuoteIIModule from './SalesQuoteIIModule';
@@ -25,6 +25,7 @@ export type CoordinatorFilterType =
   | 'quotes_ii'
   | 'all' 
   | 'agenda' 
+  | 'quote_authorizations'
   | 'notifications'
   | 'tutorial';
 
@@ -265,6 +266,19 @@ export default function CoordinatorDashboard({
       >
         <Clock className="w-4 h-4 text-amber-400" />
         <span>4. Órdenes de Trabajo OT ({workOrders.length})</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => setStatusFilter('quote_authorizations')}
+        className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+          statusFilter === 'quote_authorizations' 
+            ? 'bg-amber-600 text-white shadow-xs' 
+            : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-amber-300/50'
+        }`}
+      >
+        <Award className="w-4 h-4 text-amber-400" />
+        <span>Autorizaciones</span>
       </button>
 
       <div className="ml-auto flex items-center gap-2">
@@ -527,6 +541,55 @@ export default function CoordinatorDashboard({
                 </div>
               </div>
             ))
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (statusFilter === 'quote_authorizations') {
+    const allQuotes = loadFromStorage<Quote[]>('mvl_quotes_ii', loadFromStorage<Quote[]>('mvl_quotes', []));
+    return (
+      <div className="bg-white p-6 rounded-2xl border border-slate-200/90 shadow-xs space-y-4 text-left">
+        <div className="flex justify-between items-center pb-3 border-b border-slate-100">
+          <div>
+            <span className="text-[10px] font-black uppercase text-amber-600 tracking-wider">Estatus de Autorizaciones</span>
+            <h2 className="text-lg font-black text-slate-800">Cotizaciones Pendientes de Autorización por Dirección</h2>
+            <p className="text-xs text-slate-500">Revisa el estado de aprobación de tus cotizaciones enviadas al Administrador.</p>
+          </div>
+        </div>
+
+        <div className="space-y-3">
+          {allQuotes.length === 0 ? (
+            <div className="p-12 text-center text-slate-400 text-xs italic">
+              No hay cotizaciones registradas.
+            </div>
+          ) : (
+            allQuotes.map(q => {
+              const isPending = q.status === 'pendiente_revision' || !q.status || q.status === 'draft';
+              const isAuthorized = q.status === 'autorizada' || q.status === 'approved';
+              return (
+                <div key={q.id} className={`p-4 rounded-xl border flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 ${
+                  isPending ? 'bg-amber-50/60 border-amber-200' : 'bg-white border-slate-200'
+                }`}>
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-black text-[#0196C1] uppercase bg-sky-100 px-2 py-0.5 rounded">{q.folNum}</span>
+                      <span className="text-xs font-bold text-slate-800">{q.clientName}</span>
+                      {isPending ? (
+                        <span className="text-[9px] font-black uppercase bg-amber-100 text-amber-800 px-2 py-0.5 rounded">⏳ Pendiente de autorización Admin</span>
+                      ) : isAuthorized ? (
+                        <span className="text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded">✅ Autorizada por Admin</span>
+                      ) : (
+                        <span className="text-[9px] font-black uppercase bg-slate-100 text-slate-800 px-2 py-0.5 rounded">{q.status}</span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-600">{q.concept}</p>
+                    <p className="text-[10px] text-slate-500">Total: <strong>${q.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} {q.currency || 'MXN'}</strong> • Asesor: {q.agentName || 'Ventas'}</p>
+                  </div>
+                </div>
+              );
+            })
           )}
         </div>
       </div>
