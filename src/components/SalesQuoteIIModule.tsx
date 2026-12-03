@@ -211,15 +211,25 @@ export default function SalesQuoteIIModule({
   const selectedPartner = issuerPartners.find(p => p.id === selectedPartnerId) || issuerPartners[0] || INITIAL_ISSUER_PARTNERS[0];
 
   const usernameKey = activeLoggedUser?.username || 'default_user';
-  const [signatureData, setSignatureData] = useState<string | null>(() =>
-    loadFromStorage<string | null>(`mvl_user_signature_${usernameKey}`, null)
+  const [corporateSignature, setCorporateSignature] = useState(() =>
+    loadFromStorage(`mvl_corporate_signature_${usernameKey}`, {
+      name: activeLoggedUser?.name || 'Ing. Leonardo Daniel Torres Ojeda',
+      department: 'Departamento de ingeniería / soporte técnico',
+      branch: 'Sucursal León, Gto',
+      address: 'Calle: Chiapas #400 col. Arbide CP. 37360 León, Gto México',
+      mobile: 'cel. 477 404 7421',
+      email: activeLoggedUser?.email || 'ltorres.mvl@gmail.com',
+      phone: '52 (477) 565 13 19',
+      web: 'www.mvl.solutions',
+      facebook: '@MVLCONTROL'
+    })
   );
 
   useEffect(() => {
-    if (signatureData) {
-      saveToStorage(`mvl_user_signature_${usernameKey}`, signatureData);
+    if (corporateSignature) {
+      saveToStorage(`mvl_corporate_signature_${usernameKey}`, corporateSignature);
     }
-  }, [signatureData, usernameKey]);
+  }, [corporateSignature, usernameKey]);
 
   const [editingQuoteId, setEditingQuoteId] = useState<string | null>(null);
 
@@ -760,8 +770,8 @@ export default function SalesQuoteIIModule({
     if (q.issuerPartnerId) {
       setSelectedPartnerId(q.issuerPartnerId);
     }
-    if (q.agentSignatureUrl) {
-      setSignatureData(q.agentSignatureUrl);
+    if (q.corporateSignature) {
+      setCorporateSignature(q.corporateSignature);
     }
     setActiveView('form');
   };
@@ -805,8 +815,7 @@ export default function SalesQuoteIIModule({
       issuerPartnerBusinessName: selectedPartner.businessName,
       issuerPartnerAddress: selectedPartner.address,
       issuerPartnerPhone: selectedPartner.phone,
-      agentSignatureUrl: signatureData || undefined,
-      issuerSignatureUrl: signatureData || undefined,
+      corporateSignature: corporateSignature || undefined,
       equipmentDetails: selectedEquipmentObj
         ? {
             equipmentType: selectedEquipmentObj.type === 'secador' ? 'Secador' : selectedEquipmentObj.type === 'aire_acondicionado' ? 'Aire Acondicionado' : selectedEquipmentObj.type === 'compresor' ? 'Compresor' : 'Otros',
@@ -1358,8 +1367,8 @@ export default function SalesQuoteIIModule({
           {/* Digital Signature Pad */}
           <DigitalSignaturePad
             signerName={agentName || 'Ing. Técnico MVL'}
-            initialSignature={signatureData || undefined}
-            onSignatureChange={setSignatureData}
+            initialSignature={corporateSignature}
+            onSignatureChange={setCorporateSignature}
             title="Firma Digital del Asesor Emisor"
           />
 

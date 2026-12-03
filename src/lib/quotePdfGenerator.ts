@@ -424,36 +424,44 @@ export async function buildQuotePdf(quote: Quote): Promise<{ doc: jsPDF; fileNam
       lineY += 3.5;
     });
 
-    // Signatures Area (Left-aligned corporate signature only, no client signature block)
+    // Signatures Area (Corporate Text Signature Block, Left-Aligned)
     const sigY = termsY + termsH + 4;
     if (sigY < 255) {
-      // Left Signature: Asesor MVL / Corporate Signature Image (Full size, left-aligned, no line, no text underneath)
-      const sigImg = quote.agentSignatureUrl || quote.issuerSignatureUrl;
-      if (sigImg) {
-        try {
-          const imgProps = doc.getImageProperties(sigImg);
-          const natW = imgProps.width || 500;
-          const natH = imgProps.height || 200;
-          const ratio = natW / natH;
+      const sigData = quote.corporateSignature || {
+        name: quote.agentName || getCurrentUser()?.name || 'Ing. Leonardo Daniel Torres Ojeda',
+        department: 'Departamento de ingeniería / soporte técnico',
+        branch: 'Sucursal León, Gto',
+        address: 'Calle: Chiapas #400 col. Arbide CP. 37360 León, Gto México',
+        mobile: 'cel. 477 404 7421',
+        email: 'ltorres.mvl@gmail.com',
+        phone: '52 (477) 565 13 19',
+        web: 'www.mvl.solutions',
+        facebook: '@MVLCONTROL'
+      };
 
-          let renderW = 110; // Optimal large width (110 mm) for high legibility
-          let renderH = renderW / ratio;
-          if (renderH > 48) {
-            renderH = 48;
-            renderW = renderH * ratio;
-          }
+      let currentTextY = sigY;
+      doc.setFont('Helvetica', 'bold');
+      doc.setFontSize(11);
+      doc.setTextColor(1, 150, 193); // Primary Blue #0196C1 for Name
+      doc.text(sigData.name, margin, currentTextY);
 
-          doc.addImage(sigImg, 'PNG', margin, sigY - 4, renderW, renderH);
-        } catch (e) {
-          console.warn('Error embedding signature image in PDF:', e);
-        }
-      } else {
-        doc.setFont('Helvetica', 'bold');
-        doc.setFontSize(8);
-        doc.setTextColor(15, 23, 42);
-        const issuerName = quote.agentName || getCurrentUser()?.name || 'Asesor Comercial MVL';
-        doc.text(issuerName, margin, sigY + 10);
-      }
+      currentTextY += 4;
+      doc.setFont('Helvetica', 'italic');
+      doc.setFontSize(7.5);
+      doc.setTextColor(100, 116, 139); // slate-500
+      doc.text(sigData.department, margin, currentTextY);
+
+      currentTextY += 3.5;
+      doc.setFont('Helvetica', 'normal');
+      doc.setFontSize(7);
+      doc.setTextColor(71, 85, 105); // slate-700
+      doc.text(`${sigData.branch}  •  Dirección: ${sigData.address}`, margin, currentTextY);
+
+      currentTextY += 3.5;
+      doc.text(`Móvil: ${sigData.mobile}  |  email: ${sigData.email}  |  Teléfono: ${sigData.phone}`, margin, currentTextY);
+
+      currentTextY += 3.5;
+      doc.text(`Página Web: ${sigData.web}  |  Síguenos en Facebook: ${sigData.facebook}`, margin, currentTextY);
     }
   }
 

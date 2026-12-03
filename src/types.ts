@@ -199,6 +199,17 @@ export interface Quote {
   monthClosed?: boolean;
   monthClosedPeriod?: string;
   projectExpenses?: { id: string; concept: string; amount: number; category: string; date: string }[];
+  corporateSignature?: {
+    name: string;
+    department: string;
+    branch: string;
+    address: string;
+    mobile: string;
+    email: string;
+    phone: string;
+    web: string;
+    facebook: string;
+  };
 }
 
 export interface CompanyTaxDoc {
