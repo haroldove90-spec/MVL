@@ -842,6 +842,7 @@ export default function SalesQuoteIIModule({
       setQuotes(prev => {
         const updated = prev.map(q => q.id === editingQuoteId ? quotePayload : q);
         saveToStorage('mvl_quotes_ii', updated);
+        saveToStorage('mvl_quotes', updated);
         return updated;
       });
       setSuccessNotice(`¡Cotización II ${folNumInput} actualizada con éxito!`);
@@ -850,6 +851,7 @@ export default function SalesQuoteIIModule({
       setQuotes(prev => {
         const updated = [quotePayload, ...prev];
         saveToStorage('mvl_quotes_ii', updated);
+        saveToStorage('mvl_quotes', updated);
         return updated;
       });
       setSuccessNotice(`¡Cotización II ${folNumInput} generada y enviada a Dirección para autorización con éxito!`);

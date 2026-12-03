@@ -1159,6 +1159,16 @@ export default function AdminDashboard({
 
       {/* --- Tab: Autorización de Cotizaciones --- */}
       {activeTab === 'quote_authorizations' && (
+        (() => {
+          const q1 = loadFromStorage<Quote[]>('mvl_quotes', []);
+          const q2 = loadFromStorage<Quote[]>('mvl_quotes_ii', []);
+          const map = new Map<string, Quote>();
+          q1.forEach(q => map.set(q.id, q));
+          q2.forEach(q => map.set(q.id, q));
+          const allQuotesList = Array.from(map.values());
+          const pendingCount = allQuotesList.filter(q => q.status === 'pendiente_revision' || !q.status || q.status === 'draft').length;
+
+          return (
         <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-6 text-left">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-slate-100 pb-4">
             <div>
@@ -1168,18 +1178,18 @@ export default function AdminDashboard({
             </div>
             <div className="flex items-center gap-2">
               <span className="text-xs font-bold bg-amber-50 text-amber-800 px-3 py-1.5 rounded-xl border border-amber-200">
-                Pendientes: {loadFromStorage<Quote[]>('mvl_quotes', []).filter(q => q.status === 'pendiente_revision' || !q.status || q.status === 'draft').length}
+                Pendientes: {pendingCount}
               </span>
             </div>
           </div>
 
           <div className="space-y-3">
-            {loadFromStorage<Quote[]>('mvl_quotes', []).length === 0 ? (
+            {allQuotesList.length === 0 ? (
               <div className="py-12 text-center text-slate-400 text-xs italic">
                 No hay cotizaciones registradas en el sistema.
               </div>
             ) : (
-              loadFromStorage<Quote[]>('mvl_quotes', []).map(q => {
+              allQuotesList.map(q => {
                 const isPending = q.status === 'pendiente_revision' || !q.status || q.status === 'draft';
                 const isAuthorized = q.status === 'autorizada' || q.status === 'approved';
 
@@ -1211,7 +1221,7 @@ export default function AdminDashboard({
                       <div className="text-[10px] text-slate-500 flex gap-3 flex-wrap">
                         <span>Asesor: <strong>{q.agentName || 'Ventas'}</strong></span>
                         <span>•</span>
-                        <span>Total: <strong className="text-slate-800">${q.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} MXN</strong></span>
+                        <span>Total: <strong className="text-slate-800">${q.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} {q.currency || 'MXN'}</strong></span>
                         <span>•</span>
                         <span>Entrega: <strong>{q.deliveryLeadTime || 'Inmediata'}</strong></span>
                       </div>
@@ -1222,13 +1232,14 @@ export default function AdminDashboard({
                         <button
                           type="button"
                           onClick={() => {
-                            const updated = loadFromStorage<Quote[]>('mvl_quotes', []).map(item => {
-                              if (item.id === q.id) {
-                                return { ...item, status: 'autorizada' as const };
-                              }
-                              return item;
-                            });
-                            saveToStorage('mvl_quotes', updated);
+                            const updateInStorage = (key: string) => {
+                              const list = loadFromStorage<Quote[]>(key, []);
+                              const updated = list.map(item => item.id === q.id ? { ...item, status: 'autorizada' as const } : item);
+                              saveToStorage(key, updated);
+                            };
+                            updateInStorage('mvl_quotes');
+                            updateInStorage('mvl_quotes_ii');
+
                             addNotification({
                               title: 'Cotización Autorizada por Dirección',
                               message: `La cotización ${q.folNum} para ${q.clientName} ha sido AUTORIZADA por el Administrador.`,
@@ -1260,6 +1271,8 @@ export default function AdminDashboard({
             )}
           </div>
         </div>
+          );
+        })()
       )}
 
       {/* --- Tab: Notificaciones --- */}
