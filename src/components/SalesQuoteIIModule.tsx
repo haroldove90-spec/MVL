@@ -240,6 +240,7 @@ export default function SalesQuoteIIModule({
   const [customizeDeliveryInput, setCustomizeDeliveryInput] = useState('');
   const [customizeTermsInput, setCustomizeTermsInput] = useState('');
   const [customizeScopeInput, setCustomizeScopeInput] = useState('');
+  const [customizeItems, setCustomizeItems] = useState<QuoteItem[]>([]);
 
   const handleSaveTemplateCustomization = () => {
     setTemplatePresets(prev => ({
@@ -250,11 +251,12 @@ export default function SalesQuoteIIModule({
         deliveryTime: customizeDeliveryInput,
         terms: customizeTermsInput,
         scope: customizeScopeInput,
-        items: items
+        items: customizeItems
       }
     }));
+    setItems(customizeItems);
     setShowCustomizeModal(false);
-    setSuccessNotice(`¡Plantilla ${quoteTemplateType.replace('_', ' ').toUpperCase()} personalizada y guardada con éxito para futuras cotizaciones!`);
+    setSuccessNotice(`¡Plantilla ${quoteTemplateType.replace('_', ' ').toUpperCase()} y sus partidas personalizadas con éxito!`);
   };
 
   const [templatePresets, setTemplatePresets] = useState<{
@@ -968,6 +970,7 @@ export default function SalesQuoteIIModule({
                   setCustomizeDeliveryInput(currentPreset.deliveryTime);
                   setCustomizeTermsInput(currentPreset.terms);
                   setCustomizeScopeInput(currentPreset.scope);
+                  setCustomizeItems(currentPreset.items ? JSON.parse(JSON.stringify(currentPreset.items)) : items);
                   setShowCustomizeModal(true);
                 }}
                 className="text-[10px] text-[#0196C1] hover:underline font-black cursor-pointer flex items-center gap-1 bg-white px-3 py-1.5 rounded-xl border border-sky-200 shadow-2xs"
@@ -1519,8 +1522,103 @@ export default function SalesQuoteIIModule({
                   className="w-full text-xs p-3 bg-slate-50 border border-slate-200 rounded-xl font-medium text-slate-800 outline-none"
                 />
               </div>
+              {/* Partidas de la Plantilla */}
+              <div className="space-y-2 pt-2 border-t border-slate-100">
+                <div className="flex items-center justify-between">
+                  <label className="text-[11px] font-black text-slate-700 uppercase">Partidas / Conceptos de la Plantilla:</label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomizeItems(prev => [
+                        ...prev,
+                        { partida: prev.length + 1, description: '', brand: 'MVL', quantity: 1, unit: 'PZA', partNumber: '', catalogPrice: 0, total: 0, deliveryTime: 'Inmediata' }
+                      ]);
+                    }}
+                    className="px-3 py-1 bg-[#0196C1]/10 hover:bg-[#0196C1]/20 text-[#0196C1] rounded-lg text-[10px] font-bold cursor-pointer flex items-center gap-1"
+                  >
+                    + Agregar Partida
+                  </button>
+                </div>
+                <div className="max-h-48 overflow-y-auto space-y-2 pr-1">
+                  {customizeItems.map((it, idx) => (
+                    <div key={idx} className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-bold text-slate-500">Partida #{idx + 1}</span>
+                        <button
+                          type="button"
+                          onClick={() => setCustomizeItems(prev => prev.filter((_, i) => i !== idx).map((item, i) => ({ ...item, partida: i + 1 })))}
+                          className="text-rose-600 hover:text-rose-800 text-xs font-bold cursor-pointer"
+                        >
+                          ✕ Eliminar
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        placeholder="Descripción del servicio o refacción"
+                        value={it.description}
+                        onChange={e => {
+                          const val = e.target.value;
+                          setCustomizeItems(prev => {
+                            const copy = [...prev];
+                            copy[idx] = { ...copy[idx], description: val };
+                            return copy;
+                          });
+                        }}
+                        className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg outline-none"
+                      />
+                      <div className="grid grid-cols-3 gap-2">
+                        <input
+                          type="number"
+                          placeholder="Cant."
+                          value={it.quantity}
+                          onChange={e => {
+                            const q = Number(e.target.value);
+                            setCustomizeItems(prev => {
+                              const copy = [...prev];
+                              const price = copy[idx].catalogPrice || 0;
+                              copy[idx] = { ...copy[idx], quantity: q, total: Number((q * price).toFixed(2)) };
+                              return copy;
+                            });
+                          }}
+                          className="text-xs p-1.5 bg-white border border-slate-200 rounded-lg outline-none"
+                        />
+                        <input
+                          type="text"
+                          placeholder="Unidad (PZA/KIT)"
+                          value={it.unit || 'PZA'}
+                          onChange={e => {
+                            const u = e.target.value;
+                            setCustomizeItems(prev => {
+                              const copy = [...prev];
+                              copy[idx] = { ...copy[idx], unit: u };
+                              return copy;
+                            });
+                          }}
+                          className="text-xs p-1.5 bg-white border border-slate-200 rounded-lg outline-none"
+                        />
+                        <input
+                          type="number"
+                          placeholder="Precio Unit."
+                          value={it.catalogPrice}
+                          onChange={e => {
+                            const p = Number(e.target.value);
+                            setCustomizeItems(prev => {
+                              const copy = [...prev];
+                              const q = copy[idx].quantity || 1;
+                              copy[idx] = { ...copy[idx], catalogPrice: p, total: Number((q * p).toFixed(2)) };
+                              return copy;
+                            });
+                          }}
+                          className="text-xs p-1.5 bg-white border border-slate-200 rounded-lg outline-none"
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
               <p className="text-[11px] text-slate-500 font-medium">
-                Nota: Las partidas actualmente listadas en el formulario se guardarán también como las partidas estándar para esta plantilla.
+                Nota: Al guardar la plantilla, tanto el concepto (Oferta Técnica) como estas partidas se actualizarán automáticamente.
               </p>
             </div>
 
