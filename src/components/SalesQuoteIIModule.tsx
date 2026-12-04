@@ -179,6 +179,7 @@ export default function SalesQuoteIIModule({
 
   const [equipmentInput, setEquipmentInput] = useState('');
   const [selectedEquipmentObj, setSelectedEquipmentObj] = useState<Equipment | null>(null);
+  const [serialNumberInput, setSerialNumberInput] = useState('');
 
   const [folNumInput, setFolNumInput] = useState(`COT-${new Date().getFullYear()}-0${quotes.length + 101}`);
   const [quoteConcept, setQuoteConcept] = useState('Servicio preventivo de 6000 horas compresor industrial');
@@ -775,6 +776,9 @@ export default function SalesQuoteIIModule({
     if (q.corporateSignature) {
       setCorporateSignature(q.corporateSignature);
     }
+    if (q.equipmentDetails?.serialNumber) {
+      setSerialNumberInput(q.equipmentDetails.serialNumber);
+    }
     setActiveView('form');
   };
 
@@ -818,23 +822,16 @@ export default function SalesQuoteIIModule({
       issuerPartnerAddress: selectedPartner.address,
       issuerPartnerPhone: selectedPartner.phone,
       corporateSignature: corporateSignature || undefined,
-      equipmentDetails: selectedEquipmentObj
+      equipmentDetails: (selectedEquipmentObj || equipmentInput.trim())
         ? {
-            equipmentType: selectedEquipmentObj.type === 'secador' ? 'Secador' : selectedEquipmentObj.type === 'aire_acondicionado' ? 'Aire Acondicionado' : selectedEquipmentObj.type === 'compresor' ? 'Compresor' : 'Otros',
-            brand: selectedEquipmentObj.brand,
-            model: selectedEquipmentObj.model,
-            serialNumber: selectedEquipmentObj.serialNumber,
-            capacity: selectedEquipmentObj.capacity,
-            voltage: selectedEquipmentObj.voltage
+            equipmentType: selectedEquipmentObj ? (selectedEquipmentObj.type === 'secador' ? 'Secador' : selectedEquipmentObj.type === 'aire_acondicionado' ? 'Aire Acondicionado' : selectedEquipmentObj.type === 'compresor' ? 'Compresor' : 'Otros') : 'Otros',
+            brand: selectedEquipmentObj ? selectedEquipmentObj.brand : equipmentInput.trim(),
+            model: selectedEquipmentObj ? selectedEquipmentObj.model : '',
+            serialNumber: serialNumberInput.trim() || selectedEquipmentObj?.serialNumber || 'N/D',
+            capacity: selectedEquipmentObj?.capacity,
+            voltage: selectedEquipmentObj?.voltage
           }
-        : equipmentInput.trim()
-          ? {
-              equipmentType: 'Otros',
-              brand: equipmentInput.trim(),
-              model: '',
-              serialNumber: ''
-            }
-          : undefined,
+        : undefined,
       itemsTable: items
     };
 
@@ -1102,6 +1099,17 @@ export default function SalesQuoteIIModule({
                 showSearchIcon
                 dropdownMinWidth={320}
                 inputClassName="font-bold text-slate-800 py-2"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1">Número de Serie (SN) del Equipo:</label>
+              <input
+                type="text"
+                value={serialNumberInput}
+                onChange={e => setSerialNumberInput(e.target.value)}
+                placeholder="Ej. CAI-847490 o N/D"
+                className="w-full text-xs p-2.5 bg-white border border-slate-200 rounded-xl font-bold text-slate-800 outline-none focus:border-[#0196C1]"
               />
             </div>
 

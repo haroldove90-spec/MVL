@@ -473,7 +473,7 @@ export async function buildQuotePdf(quote: Quote): Promise<{ doc: jsPDF; fileNam
     doc.setFontSize(6.5);
     doc.setTextColor(148, 163, 184);
     doc.text(
-      'MVL Control y Mantenimiento Industrial  •  Calidad y Servicio Garantizado  •  www.mvlmaquinaria.com',
+      'MVL Control y Mantenimiento Industrial  •  Calidad y Servicio Garantizado  •  www.mvlmaquinaria.com  •  www.mvl.solutions',
       margin,
       pageHeight - 6
     );
