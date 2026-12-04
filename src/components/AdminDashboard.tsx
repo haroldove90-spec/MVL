@@ -71,6 +71,10 @@ export default function AdminDashboard({
   const activeTab = propActiveTab !== undefined ? propActiveTab : localActiveTab;
   const setActiveTab = propSetActiveTab !== undefined ? propSetActiveTab : setLocalActiveTab;
 
+  const [adminEditingQuote, setAdminEditingQuote] = useState<Quote | null>(null);
+  const [adminInspectingQuote, setAdminInspectingQuote] = useState<Quote | null>(null);
+  const [refreshTrigger, setRefreshTrigger] = useState(0);
+
   // Catalog subtab: Sales Catalog vs Quick Brands
   const [catalogSubTab, setCatalogSubTab] = useState<'sales_catalog' | 'brands'>('sales_catalog');
 
@@ -1169,7 +1173,7 @@ export default function AdminDashboard({
           const pendingCount = allQuotesList.filter(q => q.status === 'pendiente_revision' || !q.status || q.status === 'draft').length;
 
           return (
-        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-6 text-left">
+        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-6 text-left" key={refreshTrigger}>
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-slate-100 pb-4">
             <div>
               <span className="text-[10px] font-black uppercase text-amber-600 tracking-wider">Módulo de Dirección</span>
@@ -1227,7 +1231,7 @@ export default function AdminDashboard({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0 self-end md:self-auto">
+                    <div className="flex items-center gap-2 shrink-0 self-end md:self-auto flex-wrap">
                       {isPending && (
                         <button
                           type="button"
@@ -1248,21 +1252,35 @@ export default function AdminDashboard({
                               targetRole: 'coordinator'
                             });
                             playBeepSound();
-                            window.location.reload();
+                            setRefreshTrigger(prev => prev + 1);
                           }}
-                          className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black uppercase rounded-xl shadow-xs cursor-pointer flex items-center gap-1.5 transition-all"
+                          className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black uppercase rounded-xl shadow-xs cursor-pointer flex items-center gap-1 transition-all"
                         >
-                          <CheckCircle2 className="w-4 h-4" /> Autorizar Cotización
+                          <CheckCircle2 className="w-4 h-4" /> Autorizar
                         </button>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => setAdminInspectingQuote(q)}
+                        className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl cursor-pointer flex items-center gap-1"
+                      >
+                        <Eye className="w-3.5 h-3.5" /> Ver
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAdminEditingQuote(q)}
+                        className="px-3 py-2 bg-[#0196C1]/10 hover:bg-[#0196C1]/20 text-[#0196C1] text-xs font-bold rounded-xl cursor-pointer flex items-center gap-1"
+                      >
+                        <Edit2 className="w-3.5 h-3.5" /> Editar
+                      </button>
                       <button
                         type="button"
                         onClick={() => {
                           import('../lib/quotePdfGenerator').then(m => m.downloadQuoteAsPdf(q));
                         }}
-                        className="px-3 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl cursor-pointer flex items-center gap-1.5"
+                        className="px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl cursor-pointer flex items-center gap-1"
                       >
-                        <FileText className="w-4 h-4" /> PDF
+                        <FileText className="w-3.5 h-3.5" /> PDF
                       </button>
                     </div>
                   </div>
@@ -1270,6 +1288,143 @@ export default function AdminDashboard({
               })
             )}
           </div>
+
+          {/* ADMIN EDIT QUOTE MODAL */}
+          {adminEditingQuote && (
+            <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+              <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl space-y-4 text-left">
+                <div className="flex justify-between items-center pb-3 border-b border-slate-100">
+                  <h3 className="text-base font-black text-slate-900">Editar Cotización: {adminEditingQuote.folNum}</h3>
+                  <button onClick={() => setAdminEditingQuote(null)} className="text-slate-400 hover:text-slate-700 font-bold">✕</button>
+                </div>
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-[11px] font-black text-slate-700 uppercase mb-1">Concepto / Oferta Técnica:</label>
+                    <input
+                      type="text"
+                      value={adminEditingQuote.concept}
+                      onChange={e => setAdminEditingQuote({ ...adminEditingQuote, concept: e.target.value })}
+                      className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 outline-none"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-black text-slate-700 uppercase mb-1">Total ($):</label>
+                      <input
+                        type="number"
+                        value={adminEditingQuote.total}
+                        onChange={e => {
+                          const t = Number(e.target.value);
+                          const sub = Number((t / 1.16).toFixed(2));
+                          const tax = Number((t - sub).toFixed(2));
+                          setAdminEditingQuote({ ...adminEditingQuote, total: t, subtotal: sub, tax: tax });
+                        }}
+                        className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-black text-slate-700 uppercase mb-1">Tiempo de Entrega:</label>
+                      <input
+                        type="text"
+                        value={adminEditingQuote.deliveryLeadTime || ''}
+                        onChange={e => setAdminEditingQuote({ ...adminEditingQuote, deliveryLeadTime: e.target.value })}
+                        className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-black text-slate-700 uppercase mb-1">Condiciones Comerciales:</label>
+                    <textarea
+                      rows={3}
+                      value={adminEditingQuote.commercialConditions || ''}
+                      onChange={e => setAdminEditingQuote({ ...adminEditingQuote, commercialConditions: e.target.value })}
+                      className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium text-slate-800 outline-none"
+                    />
+                  </div>
+                </div>
+                <div className="flex justify-end gap-3 pt-3 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setAdminEditingQuote(null)}
+                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const updateInStorage = (key: string) => {
+                        const list = loadFromStorage<Quote[]>(key, []);
+                        const updated = list.map(item => item.id === adminEditingQuote.id ? adminEditingQuote : item);
+                        saveToStorage(key, updated);
+                      };
+                      updateInStorage('mvl_quotes');
+                      updateInStorage('mvl_quotes_ii');
+                      setAdminEditingQuote(null);
+                      setRefreshTrigger(prev => prev + 1);
+                      alert('✅ Cotización actualizada con éxito.');
+                    }}
+                    className="px-5 py-2 bg-[#0196C1] hover:bg-[#017fa4] text-white text-xs font-black uppercase rounded-xl cursor-pointer shadow-md"
+                  >
+                    Guardar Cambios
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ADMIN INSPECT QUOTE MODAL */}
+          {adminInspectingQuote && (
+            <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+              <div className="bg-white rounded-3xl max-w-2xl w-full p-6 shadow-2xl space-y-4 text-left max-h-[85vh] overflow-y-auto">
+                <div className="flex justify-between items-center pb-3 border-b border-slate-100">
+                  <div>
+                    <span className="text-[10px] font-black uppercase text-[#0196C1] bg-sky-50 px-2 py-0.5 rounded">Detalle de Cotización</span>
+                    <h3 className="text-base font-black text-slate-900">{adminInspectingQuote.folNum} - {adminInspectingQuote.clientName}</h3>
+                  </div>
+                  <button onClick={() => setAdminInspectingQuote(null)} className="text-slate-400 hover:text-slate-700 font-bold text-lg">✕</button>
+                </div>
+                <div className="space-y-3 text-xs">
+                  <p><strong>Concepto:</strong> {adminInspectingQuote.concept}</p>
+                  <p><strong>Fecha:</strong> {adminInspectingQuote.date} | <strong>Vigencia:</strong> {adminInspectingQuote.validUntil || '30 días'}</p>
+                  <p><strong>Asesor:</strong> {adminInspectingQuote.agentName || 'Ventas'} | <strong>Planta:</strong> {adminInspectingQuote.plantName || 'Principal'}</p>
+                  <p><strong>Condiciones:</strong> {adminInspectingQuote.commercialConditions || 'N/D'}</p>
+                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1">
+                    <p className="font-black text-slate-800">Partidas ({adminInspectingQuote.itemsTable?.length || adminInspectingQuote.items?.length || 0}):</p>
+                    {(adminInspectingQuote.itemsTable || adminInspectingQuote.items || []).map((it, idx) => (
+                      <div key={idx} className="flex justify-between text-[11px] border-b border-slate-100 pb-1">
+                        <span>{it.partida || idx + 1}. {it.description} ({it.quantity} {it.unit || 'pza'})</span>
+                        <span className="font-bold">${(it.total || 0).toLocaleString('es-MX', { minimumFractionDigits: 2 })}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="text-right space-y-0.5 pt-2">
+                    <p>Subtotal: ${adminInspectingQuote.subtotal.toLocaleString('es-MX', { minimumFractionDigits: 2 })}</p>
+                    <p>IVA (16%): ${adminInspectingQuote.tax.toLocaleString('es-MX', { minimumFractionDigits: 2 })}</p>
+                    <p className="text-sm font-black text-[#0196C1]">TOTAL: ${adminInspectingQuote.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} {adminInspectingQuote.currency || 'MXN'}</p>
+                  </div>
+                </div>
+                <div className="flex justify-end gap-3 pt-3 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      import('../lib/quotePdfGenerator').then(m => m.downloadQuoteAsPdf(adminInspectingQuote));
+                    }}
+                    className="px-4 py-2.5 bg-slate-900 text-white text-xs font-bold rounded-xl cursor-pointer"
+                  >
+                    Descargar PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAdminInspectingQuote(null)}
+                    className="px-5 py-2.5 bg-[#0196C1] text-white text-xs font-black uppercase rounded-xl cursor-pointer"
+                  >
+                    Cerrar
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
           );
         })()
