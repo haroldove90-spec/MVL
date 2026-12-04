@@ -181,6 +181,51 @@ export default function SalesQuoteIIModule({
   const [selectedEquipmentObj, setSelectedEquipmentObj] = useState<Equipment | null>(null);
   const [serialNumberInput, setSerialNumberInput] = useState('');
 
+  // New Client Modal State
+  const [showNewClientModal, setShowNewClientModal] = useState(false);
+  const [newClientName, setNewClientName] = useState('');
+  const [newClientRfc, setNewClientRfc] = useState('');
+  const [newClientEmail, setNewClientEmail] = useState('');
+  const [newClientPhone, setNewClientPhone] = useState('');
+  const [newClientCity, setNewClientCity] = useState('');
+  const [newClientPlant, setNewClientPlant] = useState('');
+  const [newClientContact, setNewClientContact] = useState('');
+
+  const handleCreateNewClient = () => {
+    if (!newClientName.trim()) {
+      alert('Por favor ingrese al menos el nombre del cliente o empresa.');
+      return;
+    }
+    const created: Client = {
+      id: `c_${Date.now()}`,
+      name: newClientName.trim(),
+      companyName: newClientName.trim(),
+      rfc: newClientRfc.trim().toUpperCase() || 'XAXX010101000',
+      email: newClientEmail.trim() || 'contacto@cliente.com',
+      phone: newClientPhone.trim() || '4770000000',
+      city: newClientCity.trim() || 'León, Gto.',
+      plants: [{ id: `p_${Date.now()}`, name: newClientPlant.trim() || 'Planta Principal', address: newClientCity.trim() || 'León, Gto.', city: newClientCity.trim() || 'León, Gto.' }],
+      contacts: [{ name: newClientContact.trim() || 'Gerencia de Mantenimiento', role: 'Gerente', phone: newClientPhone.trim(), email: newClientEmail.trim() }]
+    };
+
+    setClients(prev => [created, ...prev]);
+    setSelectedClientId(created.id);
+    setClientNameInput(created.name);
+    setClientRfcInput(created.rfc);
+    if (created.contacts[0]?.email) setContactEmailInput(created.contacts[0].email);
+    if (created.plants[0]?.name) setPlantName(created.plants[0].name);
+    if (created.contacts[0]?.name) setContactName(created.contacts[0].name);
+
+    setShowNewClientModal(false);
+    setNewClientName('');
+    setNewClientRfc('');
+    setNewClientEmail('');
+    setNewClientPhone('');
+    setNewClientCity('');
+    setNewClientPlant('');
+    setNewClientContact('');
+  };
+
   const [folNumInput, setFolNumInput] = useState(`COT-${new Date().getFullYear()}-0${quotes.length + 101}`);
   const [quoteConcept, setQuoteConcept] = useState('Servicio preventivo de 6000 horas compresor industrial');
   const [quoteCurrency, setQuoteCurrency] = useState<'MXN' | 'USD'>('MXN');
@@ -1025,9 +1070,18 @@ export default function SalesQuoteIIModule({
             <div>
               <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between">
                 <span>Cliente / Empresa:</span>
-                <span className="text-[9px] font-bold text-[#0196C1]">
-                  {selectedClient ? '✓ Catálogo' : '✏️ Manual'}
-                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowNewClientModal(true)}
+                    className="text-[9px] font-black text-white bg-[#0196C1] hover:bg-[#017fa4] px-2 py-0.5 rounded-full flex items-center gap-1 cursor-pointer shadow-sm"
+                  >
+                    + Nuevo Cliente
+                  </button>
+                  <span className="text-[9px] font-bold text-[#0196C1]">
+                    {selectedClient ? '✓ Catálogo' : '✏️ Manual'}
+                  </span>
+                </div>
               </label>
               <SmartCombobox
                 value={clientNameInput}
@@ -1646,6 +1700,121 @@ export default function SalesQuoteIIModule({
                 className="px-5 py-2.5 bg-[#0196C1] hover:bg-[#017fa4] text-white rounded-xl text-xs font-black uppercase tracking-wider cursor-pointer shadow-md"
               >
                 Guardar Plantilla Personalizada
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Registrar Nuevo Cliente al Vuelo */}
+      {showNewClientModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-lg rounded-2xl shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in duration-200">
+            <div className="bg-[#0196C1] p-4 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Users className="w-5 h-5" />
+                <h3 className="text-sm font-black uppercase tracking-wider">Registrar Nuevo Cliente en el Sistema</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowNewClientModal(false)}
+                className="text-white/80 hover:text-white p-1 rounded-lg cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-6 space-y-4 max-h-[75vh] overflow-y-auto">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">Nombre o Razón Social del Cliente / Empresa: *</label>
+                <input
+                  type="text"
+                  placeholder="Ej. Industrial de Aceros SA de CV"
+                  value={newClientName}
+                  onChange={e => setNewClientName(e.target.value)}
+                  className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 outline-none focus:border-[#0196C1]"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">RFC:</label>
+                  <input
+                    type="text"
+                    placeholder="XAXX010101000"
+                    value={newClientRfc}
+                    onChange={e => setNewClientRfc(e.target.value)}
+                    className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold uppercase text-slate-800 outline-none focus:border-[#0196C1]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">Ciudad / Estado:</label>
+                  <input
+                    type="text"
+                    placeholder="León, Gto."
+                    value={newClientCity}
+                    onChange={e => setNewClientCity(e.target.value)}
+                    className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 outline-none focus:border-[#0196C1]"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">Teléfono:</label>
+                  <input
+                    type="text"
+                    placeholder="477 123 4567"
+                    value={newClientPhone}
+                    onChange={e => setNewClientPhone(e.target.value)}
+                    className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 outline-none focus:border-[#0196C1]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">Correo Electrónico:</label>
+                  <input
+                    type="email"
+                    placeholder="contacto@empresa.com"
+                    value={newClientEmail}
+                    onChange={e => setNewClientEmail(e.target.value)}
+                    className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 outline-none focus:border-[#0196C1]"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">Nombre de la Planta / Sucursal:</label>
+                  <input
+                    type="text"
+                    placeholder="Planta Principal / Lerma"
+                    value={newClientPlant}
+                    onChange={e => setNewClientPlant(e.target.value)}
+                    className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 outline-none focus:border-[#0196C1]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">Atención / Contacto:</label>
+                  <input
+                    type="text"
+                    placeholder="Ing. Juan Pérez"
+                    value={newClientContact}
+                    onChange={e => setNewClientContact(e.target.value)}
+                    className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 outline-none focus:border-[#0196C1]"
+                  />
+                </div>
+              </div>
+            </div>
+            <div className="flex justify-end gap-3 p-4 bg-slate-50 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setShowNewClientModal(false)}
+                className="px-4 py-2.5 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleCreateNewClient}
+                className="px-5 py-2.5 bg-[#0196C1] hover:bg-[#017fa4] text-white rounded-xl text-xs font-black uppercase tracking-wider cursor-pointer shadow-md"
+              >
+                Guardar y Seleccionar Cliente
               </button>
             </div>
           </div>
