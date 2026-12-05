@@ -1302,14 +1302,14 @@ export default function SalesQuoteIIModule({
                 <thead className="bg-slate-100 text-slate-700 font-extrabold uppercase text-[9px] border-b border-slate-200">
                   <tr>
                     <th className="p-2.5 text-center w-10">#</th>
-                    <th className="p-2.5 min-w-[260px]">Descripción del Servicio / Refacción</th>
-                    <th className="p-2.5 min-w-[140px]">Marca</th>
-                    <th className="p-2.5 min-w-[200px]">No. de Parte</th>
-                    <th className="p-2.5 text-center min-w-[90px]">Cant.</th>
-                    <th className="p-2.5 text-center min-w-[110px]">Unidad</th>
-                    <th className="p-2.5 min-w-[160px] text-right">P. Unitario ({quoteCurrency})</th>
-                    <th className="p-2.5 min-w-[150px] text-right">Total ({quoteCurrency})</th>
-                    <th className="p-2.5 min-w-[160px]">Tiempo de Entrega</th>
+                    <th className="p-2.5 min-w-[210px]">Descripción del Servicio / Refacción</th>
+                    <th className="p-2.5 min-w-[120px]">Marca</th>
+                    <th className="p-2.5 min-w-[150px]">No. de Parte</th>
+                    <th className="p-2.5 text-center min-w-[75px]">Cant.</th>
+                    <th className="p-2.5 text-center min-w-[85px]">Unidad</th>
+                    <th className="p-2.5 min-w-[125px] text-right">P. Unitario ({quoteCurrency})</th>
+                    <th className="p-2.5 min-w-[115px] text-right">Total ({quoteCurrency})</th>
+                    <th className="p-2.5 min-w-[120px]">Tiempo de Entrega</th>
                     <th className="p-2.5 text-center w-12">Quitar</th>
                   </tr>
                 </thead>
@@ -1358,8 +1358,8 @@ export default function SalesQuoteIIModule({
                       </td>
                       <td className="p-2">
                         <input
-                          type="text"
-                          inputMode="numeric"
+                          type="number"
+                          min="1"
                           value={item.quantity}
                           onChange={e => handleUpdateItem(index, 'quantity', Number(e.target.value) || 0)}
                           className="w-full px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-center font-bold outline-none focus:border-[#0196C1]"
@@ -1378,8 +1378,9 @@ export default function SalesQuoteIIModule({
                       </td>
                       <td className="p-2 text-right">
                         <input
-                          type="text"
-                          inputMode="decimal"
+                          type="number"
+                          step="0.01"
+                          min="0"
                           value={item.catalogPrice}
                           onChange={e => handleUpdateItem(index, 'catalogPrice', Number(e.target.value) || 0)}
                           className="w-full px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-right font-bold outline-none focus:border-[#0196C1]"
@@ -1676,10 +1677,40 @@ export default function SalesQuoteIIModule({
                         }}
                         className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg outline-none"
                       />
-                      <div className="grid grid-cols-3 gap-2">
+                      <div className="grid grid-cols-2 gap-2">
                         <input
                           type="text"
-                          inputMode="numeric"
+                          placeholder="Marca (ej. Atlas Copco, MVL)"
+                          value={it.brand || ''}
+                          onChange={e => {
+                            const val = e.target.value;
+                            setCustomizeItems(prev => {
+                              const copy = [...prev];
+                              copy[idx] = { ...copy[idx], brand: val };
+                              return copy;
+                            });
+                          }}
+                          className="text-xs p-1.5 bg-white border border-slate-200 rounded-lg outline-none"
+                        />
+                        <input
+                          type="text"
+                          placeholder="No. de Parte / Código"
+                          value={it.partNumber || ''}
+                          onChange={e => {
+                            const val = e.target.value;
+                            setCustomizeItems(prev => {
+                              const copy = [...prev];
+                              copy[idx] = { ...copy[idx], partNumber: val };
+                              return copy;
+                            });
+                          }}
+                          className="text-xs p-1.5 bg-white border border-slate-200 rounded-lg outline-none font-mono"
+                        />
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        <input
+                          type="number"
+                          min="1"
                           placeholder="Cant."
                           value={it.quantity}
                           onChange={e => {
@@ -1708,8 +1739,9 @@ export default function SalesQuoteIIModule({
                           className="text-xs p-1.5 bg-white border border-slate-200 rounded-lg outline-none"
                         />
                         <input
-                          type="text"
-                          inputMode="decimal"
+                          type="number"
+                          step="0.01"
+                          min="0"
                           placeholder="Precio Unit."
                           value={it.catalogPrice}
                           onChange={e => {
