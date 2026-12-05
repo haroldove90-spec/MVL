@@ -1302,14 +1302,14 @@ export default function SalesQuoteIIModule({
                 <thead className="bg-slate-100 text-slate-700 font-extrabold uppercase text-[9px] border-b border-slate-200">
                   <tr>
                     <th className="p-2.5 text-center w-10">#</th>
-                    <th className="p-2.5 min-w-[230px]">Descripción del Servicio / Refacción</th>
-                    <th className="p-2.5 min-w-[130px]">Marca</th>
-                    <th className="p-2.5 min-w-[190px]">No. de Parte</th>
-                    <th className="p-2.5 text-center w-16">Cant.</th>
-                    <th className="p-2.5 text-center min-w-[90px]">Unidad</th>
-                    <th className="p-2.5 w-40 text-right">P. Unitario ({quoteCurrency})</th>
-                    <th className="p-2.5 w-40 text-right">Total ({quoteCurrency})</th>
-                    <th className="p-2.5 min-w-[140px]">Tiempo de Entrega</th>
+                    <th className="p-2.5 min-w-[260px]">Descripción del Servicio / Refacción</th>
+                    <th className="p-2.5 min-w-[140px]">Marca</th>
+                    <th className="p-2.5 min-w-[200px]">No. de Parte</th>
+                    <th className="p-2.5 text-center min-w-[90px]">Cant.</th>
+                    <th className="p-2.5 text-center min-w-[110px]">Unidad</th>
+                    <th className="p-2.5 min-w-[160px] text-right">P. Unitario ({quoteCurrency})</th>
+                    <th className="p-2.5 min-w-[150px] text-right">Total ({quoteCurrency})</th>
+                    <th className="p-2.5 min-w-[160px]">Tiempo de Entrega</th>
                     <th className="p-2.5 text-center w-12">Quitar</th>
                   </tr>
                 </thead>
@@ -1358,10 +1358,10 @@ export default function SalesQuoteIIModule({
                       </td>
                       <td className="p-2">
                         <input
-                          type="number"
-                          min="1"
+                          type="text"
+                          inputMode="numeric"
                           value={item.quantity}
-                          onChange={e => handleUpdateItem(index, 'quantity', Number(e.target.value))}
+                          onChange={e => handleUpdateItem(index, 'quantity', Number(e.target.value) || 0)}
                           className="w-full px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-center font-bold outline-none focus:border-[#0196C1]"
                         />
                       </td>
@@ -1378,11 +1378,10 @@ export default function SalesQuoteIIModule({
                       </td>
                       <td className="p-2 text-right">
                         <input
-                          type="number"
-                          step="0.01"
-                          min="0"
+                          type="text"
+                          inputMode="decimal"
                           value={item.catalogPrice}
-                          onChange={e => handleUpdateItem(index, 'catalogPrice', Number(e.target.value))}
+                          onChange={e => handleUpdateItem(index, 'catalogPrice', Number(e.target.value) || 0)}
                           className="w-full px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-right font-bold outline-none focus:border-[#0196C1]"
                         />
                       </td>
@@ -1576,16 +1575,23 @@ export default function SalesQuoteIIModule({
       {/* TEMPLATE CUSTOMIZATION MODAL */}
       {showCustomizeModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-xl w-full p-6 shadow-2xl space-y-5 border border-slate-200">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div className="bg-white rounded-3xl max-w-xl w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[85vh]">
+            <div className="bg-white px-6 pt-6 pb-3 flex items-center justify-between border-b border-slate-100 sticky top-0 z-10">
               <div>
                 <span className="text-[10px] font-black uppercase text-[#0196C1] bg-sky-50 px-2 py-0.5 rounded">Configuración de Plantilla</span>
                 <h3 className="text-base font-black text-slate-900">Personalizar: {quoteTemplateType.replace('_', ' ').toUpperCase()}</h3>
               </div>
-              <button onClick={() => setShowCustomizeModal(false)} className="text-slate-400 hover:text-slate-700 cursor-pointer text-lg font-bold">✕</button>
+              <button
+                type="button"
+                onClick={() => setShowCustomizeModal(false)}
+                className="w-8 h-8 flex items-center justify-center rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer transition-colors"
+                title="Cerrar"
+              >
+                ✕
+              </button>
             </div>
 
-            <div className="space-y-4">
+            <div className="p-6 space-y-4 overflow-y-auto flex-1">
               <div>
                 <label className="block text-[11px] font-black text-slate-700 uppercase mb-1">Concepto Predeterminado:</label>
                 <input
@@ -1672,11 +1678,12 @@ export default function SalesQuoteIIModule({
                       />
                       <div className="grid grid-cols-3 gap-2">
                         <input
-                          type="number"
+                          type="text"
+                          inputMode="numeric"
                           placeholder="Cant."
                           value={it.quantity}
                           onChange={e => {
-                            const q = Number(e.target.value);
+                            const q = Number(e.target.value) || 0;
                             setCustomizeItems(prev => {
                               const copy = [...prev];
                               const price = copy[idx].catalogPrice || 0;
@@ -1701,11 +1708,12 @@ export default function SalesQuoteIIModule({
                           className="text-xs p-1.5 bg-white border border-slate-200 rounded-lg outline-none"
                         />
                         <input
-                          type="number"
+                          type="text"
+                          inputMode="decimal"
                           placeholder="Precio Unit."
                           value={it.catalogPrice}
                           onChange={e => {
-                            const p = Number(e.target.value);
+                            const p = Number(e.target.value) || 0;
                             setCustomizeItems(prev => {
                               const copy = [...prev];
                               const q = copy[idx].quantity || 1;
@@ -1726,11 +1734,11 @@ export default function SalesQuoteIIModule({
               </p>
             </div>
 
-            <div className="flex justify-end gap-3 pt-3 border-t border-slate-100">
+            <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex justify-end gap-3 sticky bottom-0 z-10">
               <button
                 type="button"
                 onClick={() => setShowCustomizeModal(false)}
-                className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer"
+                className="px-4 py-2.5 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-xl text-xs font-bold cursor-pointer"
               >
                 Cancelar
               </button>
