@@ -240,7 +240,7 @@ export default function App() {
         <div className="min-h-screen flex flex-col lg:flex-row bg-[#F8FAFB]">
           
           {/* UNIVERSAL TOP HEADER (Visible on Mobile, Tablet, and Fullscreen Desktop) */}
-          <header className="w-full bg-[#282829] text-white px-4 py-3 shadow-md flex justify-between items-center sticky top-0 z-40 border-b-3 border-[#0196C1]">
+          <header className="w-full bg-[#282829] text-white px-4 py-3 shadow-md flex justify-between items-center sticky top-0 z-40 border-b-[3px] border-[#0196C1]">
             <div className="flex items-center gap-3">
               <button
                 onClick={() => setSidebarOpen(true)}
@@ -295,7 +295,7 @@ export default function App() {
           {/* SIDEBAR DRAWER (Hidden by default in all sizes, opens via menu toggle button) */}
           {sidebarOpen && (
             <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex">
-              <aside className="w-64 bg-[#282829] text-white flex-col justify-between shrink-0 h-screen overflow-y-auto border-r-3 border-[#0196C1] shadow-2xl animate-in slide-in-from-left duration-200 flex relative z-50">
+              <aside className="w-64 bg-[#282829] text-white flex-col justify-between shrink-0 h-screen overflow-y-auto border-r-[3px] border-[#0196C1] shadow-2xl animate-in slide-in-from-left duration-200 flex relative z-50">
                 <div className="absolute top-4 right-4 z-10">
                   <button
                     onClick={() => setSidebarOpen(false)}
@@ -799,7 +799,7 @@ export default function App() {
           {/* MOBILE / TABLET FIXED BOTTOM NAVIGATION BAR (100% SYNCHRONIZED WITH ACTIVE ROLE MODULES) */}
           <nav
             aria-label="Navegación de módulos móvil y tablet"
-            className="lg:hidden fixed bottom-0 left-0 right-0 bg-[#282829] border-t-3 border-[#0196C1] shadow-[0_-8px_30px_rgb(0,0,0,0.3)] z-50 overflow-x-auto"
+            className="lg:hidden fixed bottom-0 left-0 right-0 bg-[#282829] border-t-[3px] border-[#0196C1] shadow-[0_-8px_30px_rgb(0,0,0,0.3)] z-50 overflow-x-auto"
           >
             <div className="flex items-stretch justify-around min-w-full w-max h-16 px-1">
               {effectiveRole === 'admin' && (
