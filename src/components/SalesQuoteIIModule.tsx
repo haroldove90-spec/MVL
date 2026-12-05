@@ -34,7 +34,7 @@ interface SalesQuoteIIModuleProps {
 }
 
 export default function SalesQuoteIIModule({
-  clients,
+  clients: propsClients,
   setClients,
   equipment,
   inventory,
@@ -47,6 +47,27 @@ export default function SalesQuoteIIModule({
   const activeLoggedUser = currentUser || getCurrentUser();
   const loggedUserName = activeLoggedUser?.name || 'Asesor MVL';
   const [activeView, setActiveView] = useState<'form' | 'list'>(mode === 'list_only' ? 'list' : 'form');
+
+  const [clients, setAllClients] = useState<Client[]>(() => {
+    const stored = loadFromStorage<Client[]>('mvl_clients', propsClients);
+    return stored.length > 0 ? stored : propsClients;
+  });
+
+  useEffect(() => {
+    const handleSync = () => {
+      const stored = loadFromStorage<Client[]>('mvl_clients', propsClients);
+      if (stored && stored.length > 0) {
+        setAllClients(stored);
+      }
+    };
+    handleSync();
+    window.addEventListener('storage', handleSync);
+    const interval = setInterval(handleSync, 1500);
+    return () => {
+      window.removeEventListener('storage', handleSync);
+      clearInterval(interval);
+    };
+  }, [propsClients]);
 
   // Quotes state
   const [quotes, setQuotes] = useState<Quote[]>(() => 
@@ -215,7 +236,10 @@ export default function SalesQuoteIIModule({
       contacts: [{ name: newClientContact.trim() || 'Gerencia de Mantenimiento', role: 'Gerente', phone: newClientPhone.trim(), email: newClientEmail.trim() }]
     };
 
-    setClients(prev => [created, ...prev]);
+    const updatedClients = [created, ...clients];
+    setAllClients(updatedClients);
+    saveToStorage('mvl_clients', updatedClients);
+    setClients(updatedClients);
     setSelectedClientId(created.id);
     setClientNameInput(created.name);
     setClientRfcInput(created.rfc);
