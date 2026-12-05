@@ -266,6 +266,12 @@ export default function SalesQuoteIIModule({
   );
   const selectedPartner = issuerPartners.find(p => p.id === selectedPartnerId) || issuerPartners[0] || INITIAL_ISSUER_PARTNERS[0];
 
+  useEffect(() => {
+    if (selectedPartner) {
+      setAgentName(selectedPartner.name);
+    }
+  }, [selectedPartnerId]);
+
   const usernameKey = activeLoggedUser?.username || 'default_user';
   const [corporateSignature, setCorporateSignature] = useState(() =>
     loadFromStorage(`mvl_corporate_signature_${usernameKey}`, {
@@ -862,7 +868,7 @@ export default function SalesQuoteIIModule({
       currency: quoteCurrency,
       status: 'pendiente_revision', // Requires admin review
       quoteCategory: 'personalizado',
-      agentName: loggedUserName || agentName,
+      agentName: agentName || selectedPartner?.name || loggedUserName,
       plantName: plantName,
       clientRfc: clientRfcInput.trim() || selectedClient?.rfc || 'XAXX010101000',
       contactName: contactName,
@@ -1274,11 +1280,11 @@ export default function SalesQuoteIIModule({
                     <th className="p-2.5 text-center w-10">#</th>
                     <th className="p-2.5 min-w-[230px]">Descripción del Servicio / Refacción</th>
                     <th className="p-2.5 min-w-[130px]">Marca</th>
-                    <th className="p-2.5 min-w-[130px]">No. de Parte</th>
+                    <th className="p-2.5 min-w-[190px]">No. de Parte</th>
                     <th className="p-2.5 text-center w-16">Cant.</th>
                     <th className="p-2.5 text-center min-w-[90px]">Unidad</th>
-                    <th className="p-2.5 w-32 text-right">P. Unitario ({quoteCurrency})</th>
-                    <th className="p-2.5 w-32 text-right">Total ({quoteCurrency})</th>
+                    <th className="p-2.5 w-40 text-right">P. Unitario ({quoteCurrency})</th>
+                    <th className="p-2.5 w-40 text-right">Total ({quoteCurrency})</th>
                     <th className="p-2.5 min-w-[140px]">Tiempo de Entrega</th>
                     <th className="p-2.5 text-center w-12">Quitar</th>
                   </tr>
