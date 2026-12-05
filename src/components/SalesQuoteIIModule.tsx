@@ -188,6 +188,9 @@ export default function SalesQuoteIIModule({
   const [newClientEmail, setNewClientEmail] = useState('');
   const [newClientPhone, setNewClientPhone] = useState('');
   const [newClientCity, setNewClientCity] = useState('');
+  const [newClientAddress, setNewClientAddress] = useState('');
+  const [newClientPostalCode, setNewClientPostalCode] = useState('');
+  const [newClientIndustry, setNewClientIndustry] = useState('');
   const [newClientPlant, setNewClientPlant] = useState('');
   const [newClientContact, setNewClientContact] = useState('');
 
@@ -204,7 +207,11 @@ export default function SalesQuoteIIModule({
       email: newClientEmail.trim() || 'contacto@cliente.com',
       phone: newClientPhone.trim() || '4770000000',
       city: newClientCity.trim() || 'León, Gto.',
-      plants: [{ id: `p_${Date.now()}`, name: newClientPlant.trim() || 'Planta Principal', address: newClientCity.trim() || 'León, Gto.', city: newClientCity.trim() || 'León, Gto.' }],
+      address: newClientAddress.trim() || '',
+      postalCode: newClientPostalCode.trim() || '',
+      industryGiro: newClientIndustry.trim() || 'Industrial',
+      giro: newClientIndustry.trim() || 'Industrial',
+      plants: [{ id: `p_${Date.now()}`, name: newClientPlant.trim() || 'Planta Principal', address: newClientAddress.trim() || newClientCity.trim() || 'León, Gto.', city: newClientCity.trim() || 'León, Gto.' }],
       contacts: [{ name: newClientContact.trim() || 'Gerencia de Mantenimiento', role: 'Gerente', phone: newClientPhone.trim(), email: newClientEmail.trim() }]
     };
 
@@ -222,6 +229,9 @@ export default function SalesQuoteIIModule({
     setNewClientEmail('');
     setNewClientPhone('');
     setNewClientCity('');
+    setNewClientAddress('');
+    setNewClientPostalCode('');
+    setNewClientIndustry('');
     setNewClientPlant('');
     setNewClientContact('');
   };
@@ -1743,6 +1753,38 @@ export default function SalesQuoteIIModule({
                     value={newClientRfc}
                     onChange={e => setNewClientRfc(e.target.value)}
                     className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold uppercase text-slate-800 outline-none focus:border-[#0196C1]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">Giro Industrial / Sector:</label>
+                  <input
+                    type="text"
+                    placeholder="Automotriz, Manufactura, etc."
+                    value={newClientIndustry}
+                    onChange={e => setNewClientIndustry(e.target.value)}
+                    className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 outline-none focus:border-[#0196C1]"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">Dirección (Calle y Número):</label>
+                <input
+                  type="text"
+                  placeholder="Blvd. Industrial #123, Col. Parque Industrial"
+                  value={newClientAddress}
+                  onChange={e => setNewClientAddress(e.target.value)}
+                  className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 outline-none focus:border-[#0196C1]"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">Código Postal (C.P.):</label>
+                  <input
+                    type="text"
+                    placeholder="37000"
+                    value={newClientPostalCode}
+                    onChange={e => setNewClientPostalCode(e.target.value)}
+                    className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 outline-none focus:border-[#0196C1]"
                   />
                 </div>
                 <div>

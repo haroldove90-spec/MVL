@@ -493,7 +493,9 @@ CREATE TABLE IF NOT EXISTS public.clients (
   phone TEXT,
   whatsapp TEXT,
   address TEXT,
+  postal_code TEXT,
   city TEXT,
+  industry_giro TEXT,
   plants JSONB DEFAULT '[]'::jsonb,
   contacts JSONB DEFAULT '[]'::jsonb,
   created_at TIMESTAMPTZ DEFAULT NOW()

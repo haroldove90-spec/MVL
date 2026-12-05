@@ -255,6 +255,7 @@ export interface Client {
   giro?: string;
   city?: string;
   address?: string;
+  postalCode?: string;
 }
 
 export interface Equipment {
