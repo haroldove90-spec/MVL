@@ -290,11 +290,7 @@ export default function SalesQuoteIIModule({
   );
   const selectedPartner = issuerPartners.find(p => p.id === selectedPartnerId) || issuerPartners[0] || INITIAL_ISSUER_PARTNERS[0];
 
-  useEffect(() => {
-    if (selectedPartner) {
-      setAgentName(selectedPartner.name);
-    }
-  }, [selectedPartnerId]);
+
 
   const usernameKey = activeLoggedUser?.username || 'default_user';
   const [corporateSignature, setCorporateSignature] = useState(() =>
@@ -341,6 +337,7 @@ export default function SalesQuoteIIModule({
       }
     }));
     setItems(customizeItems);
+    setScopeNotesInput(customizeScopeInput);
     setShowCustomizeModal(false);
     setSuccessNotice(`¡Plantilla ${quoteTemplateType.replace('_', ' ').toUpperCase()} y sus partidas personalizadas con éxito!`);
   };
@@ -906,7 +903,7 @@ export default function SalesQuoteIIModule({
       issuerPartnerBusinessName: selectedPartner.businessName,
       issuerPartnerAddress: selectedPartner.address,
       issuerPartnerPhone: selectedPartner.phone,
-      corporateSignature: corporateSignature || undefined,
+      corporateSignature: corporateSignature || loadFromStorage(`mvl_corporate_signature_${usernameKey}`, undefined),
       equipmentDetails: (selectedEquipmentObj || equipmentInput.trim())
         ? {
             equipmentType: selectedEquipmentObj ? (selectedEquipmentObj.type === 'secador' ? 'Secador' : selectedEquipmentObj.type === 'aire_acondicionado' ? 'Aire Acondicionado' : selectedEquipmentObj.type === 'compresor' ? 'Compresor' : 'Otros') : 'Otros',

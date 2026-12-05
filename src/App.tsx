@@ -10,7 +10,7 @@ import {
   ArrowLeft, LogOut, Check, Sparkles, AlertCircle, RefreshCw,
   LayoutGrid, DollarSign, Users, Layers, Package, Clock,
   FileText, Calendar, AlertOctagon, BookOpen, FileCheck, ShieldCheck, ChevronRight, Wrench,
-  Compass, UserCheck, Award, Bell
+  Compass, UserCheck, Award, Bell, Menu, X
 } from 'lucide-react';
 
 // Data models & Storage helpers
@@ -57,6 +57,8 @@ export default function App() {
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>(() => 
     loadFromStorage<PurchaseOrder[]>('mvl_purchase_orders', INITIAL_PURCHASE_ORDERS)
   );
+
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   // Sync to local storage
   useEffect(() => { saveToStorage('mvl_clients', clients); }, [clients]);
@@ -234,39 +236,48 @@ export default function App() {
         // ==================== REAL AUTHENTICATION / LOGIN SCREEN ====================
         <LoginScreen onLoginSuccess={handleLoginSuccess} />
       ) : (
-        // ==================== FULLSCREEN APP WITH LEFT SIDEBAR + BOTTOM BAR ====================
+        // ==================== FULLSCREEN APP WITH UNIVERSAL HEADER & SIDEBAR DRAWER ====================
         <div className="min-h-screen flex flex-col lg:flex-row bg-[#F8FAFB]">
           
-          {/* MOBILE/TABLET HEADER */}
-          <header className="lg:hidden bg-[#282829] text-white px-4 py-3 shadow-md flex justify-between items-center sticky top-0 z-40 border-b-3 border-[#0196C1]">
-            <div className="flex items-center gap-2.5">
-              <img src="https://appdesignproyectos.com/mvl.png" alt="MVL Logo" className="h-7 object-contain bg-white/5 p-1 rounded-lg" />
-              <div>
-                {isAdminAccount ? (
-                  <select
-                    value={effectiveRole}
-                    onChange={(e) => handleSelectRole(e.target.value as UserRole)}
-                    className="text-[11px] text-amber-300 font-bold bg-[#1e1e1f] border border-amber-400/50 rounded px-1.5 py-0.5 leading-none focus:outline-hidden"
-                  >
-                    <option value="admin">👑 Socios / Admin</option>
-                    <option value="coordinator">💼 Ventas / Coordinador</option>
-                    <option value="accounting">📊 Contabilidad</option>
-                    <option value="technician">🛠️ Técnico</option>
-                    <option value="client">🏢 Cliente</option>
-                  </select>
-                ) : (
-                  <span className="text-[11px] text-slate-300 font-bold block leading-none">
-                    {effectiveRole === 'admin' ? '👑 1. Socios / Dirección' :
-                     effectiveRole === 'coordinator' ? '💼 2. Ventas / Coordinador' :
-                     effectiveRole === 'accounting' ? '📊 3. Contabilidad & SAT' :
-                     effectiveRole === 'technician' ? '🛠️ 4. Técnico / Campo' : '🏢 5. Cliente Industrial'}
-                  </span>
-                )}
-                <span className="text-[9px] text-[#0196C1] font-bold block mt-0.5">Panel Activo</span>
+          {/* UNIVERSAL TOP HEADER (Visible on Mobile, Tablet, and Fullscreen Desktop) */}
+          <header className="w-full bg-[#282829] text-white px-4 py-3 shadow-md flex justify-between items-center sticky top-0 z-40 border-b-[3px] border-[#0196C1]">
+            <div className="flex items-center gap-3">
+              <button
+                onClick={() => setSidebarOpen(true)}
+                className="p-2 bg-[#0196C1]/20 hover:bg-[#0196C1]/30 text-white rounded-xl flex items-center justify-center cursor-pointer transition-colors border border-[#0196C1]/40"
+                title="Abrir Menú Lateral"
+              >
+                <Menu className="w-5 h-5 text-[#0196C1]" />
+              </button>
+              <div className="flex items-center gap-2.5">
+                <img src="https://appdesignproyectos.com/mvl.png" alt="MVL Logo" className="h-7 object-contain bg-white/5 p-1 rounded-lg" />
+                <div>
+                  {isAdminAccount ? (
+                    <select
+                      value={effectiveRole}
+                      onChange={(e) => handleSelectRole(e.target.value as UserRole)}
+                      className="text-[11px] text-amber-300 font-bold bg-[#1e1e1f] border border-amber-400/50 rounded px-1.5 py-0.5 leading-none focus:outline-hidden cursor-pointer"
+                    >
+                      <option value="admin">👑 Socios / Admin</option>
+                      <option value="coordinator">💼 Ventas / Coordinador</option>
+                      <option value="accounting">📊 Contabilidad</option>
+                      <option value="technician">🛠️ Técnico</option>
+                      <option value="client">🏢 Cliente</option>
+                    </select>
+                  ) : (
+                    <span className="text-[11px] text-slate-300 font-bold block leading-none">
+                      {effectiveRole === 'admin' ? '👑 1. Socios / Dirección' :
+                       effectiveRole === 'coordinator' ? '💼 2. Ventas / Coordinador' :
+                       effectiveRole === 'accounting' ? '📊 3. Contabilidad & SAT' :
+                       effectiveRole === 'technician' ? '🛠️ 4. Técnico / Campo' : '🏢 5. Cliente Industrial'}
+                    </span>
+                  )}
+                  <span className="text-[9px] text-[#0196C1] font-bold block mt-0.5">Panel Activo</span>
+                </div>
               </div>
             </div>
             <div className="flex items-center gap-2">
-              <span className="text-[10px] text-[#0196C1] font-mono font-bold bg-[#0196C1]/10 px-2 py-1 rounded">
+              <span className="text-[10px] text-[#0196C1] font-mono font-bold bg-[#0196C1]/10 px-2 py-1 rounded hidden sm:inline-block">
                 @{currentUser?.username || 'admin'}
               </span>
               <button
@@ -280,47 +291,58 @@ export default function App() {
             </div>
           </header>
 
-          {/* DESKTOP FULLSCREEN LEFT SIDEBAR */}
-          <aside className="hidden lg:flex w-64 bg-[#282829] text-white flex-col justify-between shrink-0 sticky top-0 h-screen overflow-y-auto border-r-3 border-[#0196C1] z-40 shadow-xl">
-            <div className="p-5 space-y-6">
-              
-              {/* Branding Header */}
-              <div className="space-y-3 pb-4 border-b border-slate-700/80">
-                <div className="flex items-center justify-between">
-                  <img src="https://appdesignproyectos.com/mvl.png" alt="MVL Logo" className="h-9 object-contain bg-white/5 p-1 rounded-xl" />
-                  <span className="text-[9px] font-black uppercase text-[#0196C1] bg-[#0196C1]/10 px-2 py-0.5 rounded border border-[#0196C1]/30">v2.5 PRO</span>
+          {/* SIDEBAR DRAWER (Hidden by default in all sizes, opens via hamburger menu toggle button) */}
+          {sidebarOpen && (
+            <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex">
+              <aside className="w-64 bg-[#282829] text-white flex-col justify-between shrink-0 h-screen overflow-y-auto border-r-[3px] border-[#0196C1] shadow-2xl animate-in slide-in-from-left duration-200 flex relative z-50">
+                <div className="absolute top-4 right-4 z-10">
+                  <button
+                    onClick={() => setSidebarOpen(false)}
+                    className="w-8 h-8 flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold cursor-pointer transition-colors"
+                    title="Cerrar Menú"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
                 </div>
-                <div>
-                  <h1 className="text-xs font-black uppercase tracking-wider text-slate-300">
-                    {effectiveRole === 'admin' ? '👑 Socios / Dirección' :
-                     effectiveRole === 'coordinator' ? '💼 Ventas / Coordinador' :
-                     effectiveRole === 'accounting' ? '📊 Contabilidad & SAT' :
-                     effectiveRole === 'technician' ? '🛠️ Técnico / Campo' : '🏢 Cliente Industrial'}
-                  </h1>
-                  <p className="text-[10px] text-[#0196C1] font-semibold mt-0.5">Control de Compresores</p>
-                </div>
+                <div className="p-5 space-y-6">
+                  
+                  {/* Branding Header */}
+                  <div className="space-y-3 pb-4 border-b border-slate-700/80">
+                    <div className="flex items-center justify-between">
+                      <img src="https://appdesignproyectos.com/mvl.png" alt="MVL Logo" className="h-9 object-contain bg-white/5 p-1 rounded-xl" />
+                      <span className="text-[9px] font-black uppercase text-[#0196C1] bg-[#0196C1]/10 px-2 py-0.5 rounded border border-[#0196C1]/30">v2.5 PRO</span>
+                    </div>
+                    <div>
+                      <h1 className="text-xs font-black uppercase tracking-wider text-slate-300">
+                        {effectiveRole === 'admin' ? '👑 Socios / Dirección' :
+                         effectiveRole === 'coordinator' ? '💼 Ventas / Coordinador' :
+                         effectiveRole === 'accounting' ? '📊 Contabilidad & SAT' :
+                         effectiveRole === 'technician' ? '🛠️ Técnico / Campo' : '🏢 Cliente Industrial'}
+                      </h1>
+                      <p className="text-[10px] text-[#0196C1] font-semibold mt-0.5">Control de Compresores</p>
+                    </div>
 
-                {/* ADMIN ONLY ROLE SELECTOR / SWITCHER IN SIDEBAR */}
-                {isAdminAccount && (
-                  <div className="pt-2 border-t border-slate-700/50">
-                    <label className="text-[9px] font-black uppercase tracking-wider text-amber-400 block mb-1.5 flex items-center gap-1">
-                      <Compass className="w-3 h-3 text-amber-400" />
-                      <span>Navegar Roles (Admin)</span>
-                    </label>
-                    <select
-                      value={effectiveRole}
-                      onChange={(e) => handleSelectRole(e.target.value as UserRole)}
-                      className="w-full bg-[#1e1e1f] border border-amber-400/40 text-amber-200 text-xs font-bold rounded-lg px-2.5 py-1.5 focus:outline-hidden focus:border-amber-400 transition-all cursor-pointer shadow-inner"
-                    >
-                      <option value="admin">👑 1. Socios / Dirección</option>
-                      <option value="coordinator">💼 2. Ventas / Coordinador</option>
-                      <option value="accounting">📊 3. Contabilidad & SAT</option>
-                      <option value="technician">🛠️ 4. Técnico / Campo</option>
-                      <option value="client">🏢 5. Cliente Industrial</option>
-                    </select>
+                    {/* ADMIN ONLY ROLE SELECTOR / SWITCHER IN SIDEBAR */}
+                    {isAdminAccount && (
+                      <div className="pt-2 border-t border-slate-700/50">
+                        <label className="text-[9px] font-black uppercase tracking-wider text-amber-400 block mb-1.5 flex items-center gap-1">
+                          <Compass className="w-3 h-3 text-amber-400" />
+                          <span>Navegar Roles (Admin)</span>
+                        </label>
+                        <select
+                          value={effectiveRole}
+                          onChange={(e) => handleSelectRole(e.target.value as UserRole)}
+                          className="w-full bg-[#1e1e1f] border border-amber-400/40 text-amber-200 text-xs font-bold rounded-lg px-2.5 py-1.5 focus:outline-hidden focus:border-amber-400 transition-all cursor-pointer shadow-inner"
+                        >
+                          <option value="admin">👑 1. Socios / Dirección</option>
+                          <option value="coordinator">💼 2. Ventas / Coordinador</option>
+                          <option value="accounting">📊 3. Contabilidad & SAT</option>
+                          <option value="technician">🛠️ 4. Técnico / Campo</option>
+                          <option value="client">🏢 5. Cliente Industrial</option>
+                        </select>
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
 
               {/* Navigation Menu Links */}
               <nav className="space-y-1.5">
@@ -637,6 +659,9 @@ export default function App() {
               </div>
             </div>
           </aside>
+          <div className="flex-1" onClick={() => setSidebarOpen(false)} />
+        </div>
+      )}
 
           {/* MAIN CONTENT AREA */}
           <main className="flex-1 min-w-0 p-4 sm:p-6 md:p-8 lg:p-8 pb-24 lg:pb-8">
