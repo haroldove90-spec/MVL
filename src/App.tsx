@@ -10,7 +10,7 @@ import {
   ArrowLeft, LogOut, Check, Sparkles, AlertCircle, RefreshCw,
   LayoutGrid, DollarSign, Users, Layers, Package, Clock,
   FileText, Calendar, AlertOctagon, BookOpen, FileCheck, ShieldCheck, ChevronRight, Wrench,
-  Compass, UserCheck, Award, Bell, Menu, X
+  Compass, UserCheck, Award, Bell
 } from 'lucide-react';
 
 // Data models & Storage helpers
@@ -57,8 +57,6 @@ export default function App() {
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>(() => 
     loadFromStorage<PurchaseOrder[]>('mvl_purchase_orders', INITIAL_PURCHASE_ORDERS)
   );
-
-  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   // Sync to local storage
   useEffect(() => { saveToStorage('mvl_clients', clients); }, [clients]);
@@ -239,45 +237,36 @@ export default function App() {
         // ==================== FULLSCREEN APP WITH LEFT SIDEBAR + BOTTOM BAR ====================
         <div className="min-h-screen flex flex-col lg:flex-row bg-[#F8FAFB]">
           
-          {/* UNIVERSAL TOP HEADER (Visible on Mobile, Tablet, and Fullscreen Desktop) */}
-          <header className="w-full bg-[#282829] text-white px-4 py-3 shadow-md flex justify-between items-center sticky top-0 z-40 border-b-[3px] border-[#0196C1]">
-            <div className="flex items-center gap-3">
-              <button
-                onClick={() => setSidebarOpen(true)}
-                className="p-2 bg-[#0196C1]/20 hover:bg-[#0196C1]/30 text-white rounded-xl flex items-center justify-center cursor-pointer transition-colors border border-[#0196C1]/40"
-                title="Abrir Menú Lateral"
-              >
-                <Menu className="w-5 h-5 text-[#0196C1]" />
-              </button>
-              <div className="flex items-center gap-2.5">
-                <img src="https://appdesignproyectos.com/mvl.png" alt="MVL Logo" className="h-7 object-contain bg-white/5 p-1 rounded-lg" />
-                <div>
-                  {isAdminAccount ? (
-                    <select
-                      value={effectiveRole}
-                      onChange={(e) => handleSelectRole(e.target.value as UserRole)}
-                      className="text-[11px] text-amber-300 font-bold bg-[#1e1e1f] border border-amber-400/50 rounded px-1.5 py-0.5 leading-none focus:outline-hidden cursor-pointer"
-                    >
-                      <option value="admin">👑 Socios / Admin</option>
-                      <option value="coordinator">💼 Ventas / Coordinador</option>
-                      <option value="accounting">📊 Contabilidad</option>
-                      <option value="technician">🛠️ Técnico</option>
-                      <option value="client">🏢 Cliente</option>
-                    </select>
-                  ) : (
-                    <span className="text-[11px] text-slate-300 font-bold block leading-none">
-                      {effectiveRole === 'admin' ? '👑 1. Socios / Dirección' :
-                       effectiveRole === 'coordinator' ? '💼 2. Ventas / Coordinador' :
-                       effectiveRole === 'accounting' ? '📊 3. Contabilidad & SAT' :
-                       effectiveRole === 'technician' ? '🛠️ 4. Técnico / Campo' : '🏢 5. Cliente Industrial'}
-                    </span>
-                  )}
-                  <span className="text-[9px] text-[#0196C1] font-bold block mt-0.5">Panel Activo</span>
-                </div>
+          {/* MOBILE/TABLET HEADER */}
+          <header className="lg:hidden bg-[#282829] text-white px-4 py-3 shadow-md flex justify-between items-center sticky top-0 z-40 border-b-3 border-[#0196C1]">
+            <div className="flex items-center gap-2.5">
+              <img src="https://appdesignproyectos.com/mvl.png" alt="MVL Logo" className="h-7 object-contain bg-white/5 p-1 rounded-lg" />
+              <div>
+                {isAdminAccount ? (
+                  <select
+                    value={effectiveRole}
+                    onChange={(e) => handleSelectRole(e.target.value as UserRole)}
+                    className="text-[11px] text-amber-300 font-bold bg-[#1e1e1f] border border-amber-400/50 rounded px-1.5 py-0.5 leading-none focus:outline-hidden"
+                  >
+                    <option value="admin">👑 Socios / Admin</option>
+                    <option value="coordinator">💼 Ventas / Coordinador</option>
+                    <option value="accounting">📊 Contabilidad</option>
+                    <option value="technician">🛠️ Técnico</option>
+                    <option value="client">🏢 Cliente</option>
+                  </select>
+                ) : (
+                  <span className="text-[11px] text-slate-300 font-bold block leading-none">
+                    {effectiveRole === 'admin' ? '👑 1. Socios / Dirección' :
+                     effectiveRole === 'coordinator' ? '💼 2. Ventas / Coordinador' :
+                     effectiveRole === 'accounting' ? '📊 3. Contabilidad & SAT' :
+                     effectiveRole === 'technician' ? '🛠️ 4. Técnico / Campo' : '🏢 5. Cliente Industrial'}
+                  </span>
+                )}
+                <span className="text-[9px] text-[#0196C1] font-bold block mt-0.5">Panel Activo</span>
               </div>
             </div>
             <div className="flex items-center gap-2">
-              <span className="text-[10px] text-[#0196C1] font-mono font-bold bg-[#0196C1]/10 px-2 py-1 rounded hidden sm:inline-block">
+              <span className="text-[10px] text-[#0196C1] font-mono font-bold bg-[#0196C1]/10 px-2 py-1 rounded">
                 @{currentUser?.username || 'admin'}
               </span>
               <button
@@ -292,19 +281,7 @@ export default function App() {
           </header>
 
           {/* DESKTOP FULLSCREEN LEFT SIDEBAR */}
-          {/* SIDEBAR DRAWER (Hidden by default in all sizes, opens via menu toggle button) */}
-          {sidebarOpen && (
-            <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex">
-              <aside className="w-64 bg-[#282829] text-white flex-col justify-between shrink-0 h-screen overflow-y-auto border-r-[3px] border-[#0196C1] shadow-2xl animate-in slide-in-from-left duration-200 flex relative z-50">
-                <div className="absolute top-4 right-4 z-10">
-                  <button
-                    onClick={() => setSidebarOpen(false)}
-                    className="w-8 h-8 flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold cursor-pointer transition-colors"
-                    title="Cerrar Menú"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
+          <aside className="hidden lg:flex w-64 bg-[#282829] text-white flex-col justify-between shrink-0 sticky top-0 h-screen overflow-y-auto border-r-3 border-[#0196C1] z-40 shadow-xl">
             <div className="p-5 space-y-6">
               
               {/* Branding Header */}
@@ -660,9 +637,6 @@ export default function App() {
               </div>
             </div>
           </aside>
-          <div className="flex-1" onClick={() => setSidebarOpen(false)} />
-        </div>
-      )}
 
           {/* MAIN CONTENT AREA */}
           <main className="flex-1 min-w-0 p-4 sm:p-6 md:p-8 lg:p-8 pb-24 lg:pb-8">
@@ -799,7 +773,7 @@ export default function App() {
           {/* MOBILE / TABLET FIXED BOTTOM NAVIGATION BAR (100% SYNCHRONIZED WITH ACTIVE ROLE MODULES) */}
           <nav
             aria-label="Navegación de módulos móvil y tablet"
-            className="lg:hidden fixed bottom-0 left-0 right-0 bg-[#282829] border-t-[3px] border-[#0196C1] shadow-[0_-8px_30px_rgb(0,0,0,0.3)] z-50 overflow-x-auto"
+            className="lg:hidden fixed bottom-0 left-0 right-0 bg-[#282829] border-t-3 border-[#0196C1] shadow-[0_-8px_30px_rgb(0,0,0,0.3)] z-50 overflow-x-auto"
           >
             <div className="flex items-stretch justify-around min-w-full w-max h-16 px-1">
               {effectiveRole === 'admin' && (
