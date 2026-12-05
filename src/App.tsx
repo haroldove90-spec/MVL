@@ -237,7 +237,7 @@ export default function App() {
         <LoginScreen onLoginSuccess={handleLoginSuccess} />
       ) : (
         // ==================== FULLSCREEN APP WITH UNIVERSAL HEADER & SIDEBAR DRAWER ====================
-        <div className="min-h-screen flex flex-col lg:flex-row bg-[#F8FAFB]">
+        <div className="min-h-screen flex flex-col bg-[#F8FAFB]">
           
           {/* UNIVERSAL TOP HEADER (Visible on Mobile, Tablet, and Fullscreen Desktop) */}
           <header className="w-full bg-[#282829] text-white px-4 py-3 shadow-md flex justify-between items-center sticky top-0 z-40 border-b-[3px] border-[#0196C1]">
@@ -664,7 +664,7 @@ export default function App() {
       )}
 
           {/* MAIN CONTENT AREA */}
-          <main className="flex-1 min-w-0 p-4 sm:p-6 md:p-8 lg:p-8 pb-24 lg:pb-8">
+          <main className="flex-1 min-w-0 p-4 sm:p-6 md:p-8 lg:p-8">
             
             {/* RETURN TO ADMIN BANNER - Visible only when currentUser is Admin and viewing another role */}
             {isAdminAccount && effectiveRole !== 'admin' && (
