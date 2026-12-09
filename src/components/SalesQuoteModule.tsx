@@ -6,14 +6,24 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { Client, Equipment, InventoryItem, Quote, QuoteItem, Staff, WorkOrder, IssuerPartner, CustomerKitItem, UserAccount } from '../types';
 import { INITIAL_QUOTES, INITIAL_ISSUER_PARTNERS, INITIAL_CUSTOMER_KITS, loadFromStorage, saveToStorage } from '../mockData';
-import { persistClientToSupabase, persistEquipmentToSupabase, persistQuoteToSupabase, fetchQuotesFromSupabase } from '../lib/dataSyncService';
+import {
+  persistClientToSupabase,
+  persistEquipmentToSupabase,
+  persistQuoteToSupabase,
+  fetchQuotesFromSupabase,
+  loadLocalUserSignature,
+  saveLocalUserSignature,
+  fetchUserSignatureFromSupabase,
+  persistUserSignatureToSupabase
+} from '../lib/dataSyncService';
+import { FACEBOOK_LOGO_URL } from '../lib/supabase';
 import { getCurrentUser } from './../lib/authService';
 import { addNotification } from '../lib/notificationStore';
 import jsPDF from 'jspdf';
 import { downloadQuoteAsPdf } from '../lib/quotePdfGenerator';
 import { TechnicalDocViewerModal, TechnicalDocViewerModalProps } from './TechnicalDocViewerModal';
 import { SendQuoteEmailModal } from './SendQuoteEmailModal';
-import { DigitalSignaturePad } from './DigitalSignaturePad';
+import { DigitalSignaturePad, CorporateSignatureData } from './DigitalSignaturePad';
 import { SmartCombobox, SmartComboboxOption } from './SmartCombobox';
 import { 
   FileText, Plus, UserPlus, Send, CheckCircle2, Clock, XCircle, 
@@ -451,7 +461,33 @@ export default function SalesQuoteModule({
       setAgentName(loggedUserName);
     }
   }, [editingQuoteId, loggedUserName]);
-  const [agentSignatureData, setAgentSignatureData] = useState<string | null>(null);
+  const usernameKey = activeLoggedUser?.username || activeLoggedUser?.email || 'default_user';
+  const [corporateSignature, setCorporateSignature] = useState<CorporateSignatureData>(() =>
+    loadLocalUserSignature(usernameKey, activeLoggedUser)
+  );
+
+  useEffect(() => {
+    const localSig = loadLocalUserSignature(usernameKey, activeLoggedUser);
+    setCorporateSignature(localSig);
+    fetchUserSignatureFromSupabase(usernameKey)
+      .then(cloudSig => {
+        if (cloudSig && cloudSig.name) {
+          setCorporateSignature(cloudSig);
+        }
+      })
+      .catch(() => {});
+  }, [usernameKey]);
+
+  const handleCorporateSignatureChange = (sig: CorporateSignatureData) => {
+    setCorporateSignature(sig);
+    saveLocalUserSignature(usernameKey, sig);
+  };
+
+  const handleSaveCorporateSignature = async (sig: CorporateSignatureData) => {
+    setCorporateSignature(sig);
+    return persistUserSignatureToSupabase(usernameKey, sig);
+  };
+
   const [discountPercent, setDiscountPercent] = useState(0);
 
   // Service Type Definition & Horometers (2k, 4k, 6k, 8k, 16k, 24k)
@@ -1623,7 +1659,11 @@ export default function SalesQuoteModule({
     if (q.equipmentManualPdfUrl) {
       setManualPdfUrl(q.equipmentManualPdfUrl);
     }
-    setAgentSignatureData(q.agentSignatureUrl || q.issuerSignatureUrl || null);
+    if (q.corporateSignature && typeof q.corporateSignature === 'object') {
+      setCorporateSignature(q.corporateSignature);
+    } else {
+      setCorporateSignature(loadLocalUserSignature(usernameKey, activeLoggedUser));
+    }
 
     setActiveView('new_quote');
   };
@@ -1978,7 +2018,7 @@ export default function SalesQuoteModule({
     if (q.equipmentManualPdfUrl) {
       setManualPdfUrl(q.equipmentManualPdfUrl);
     }
-    setAgentSignatureData(q.agentSignatureUrl || q.issuerSignatureUrl || null);
+    setCorporateSignature(loadLocalUserSignature(usernameKey, activeLoggedUser));
 
     setActiveView('new_quote');
   };
@@ -2066,11 +2106,12 @@ export default function SalesQuoteModule({
             issuerPartnerName: selectedPartner.name,
             issuerPartnerRfc: selectedPartner.rfc,
             issuerPartnerBusinessName: selectedPartner.businessName,
+            issuerPartnerAddress: selectedPartner.address,
+            issuerPartnerPhone: selectedPartner.phone,
             issuerSignatureName: selectedPartner.roleDescription,
-            agentSignatureUrl: agentSignatureData || undefined,
-            issuerSignatureUrl: agentSignatureData || undefined,
-            signedByAgent: Boolean(agentSignatureData),
-            signedDate: agentSignatureData ? (existing.signedDate || new Date().toISOString()) : undefined,
+            corporateSignature: { ...corporateSignature },
+            signedByAgent: true,
+            signedDate: existing.signedDate || new Date().toISOString(),
             serviceHours: serviceTypeCategory === 'preventivo' ? serviceHours : undefined,
             currency: quoteCurrency,
             equipmentPlatePhotoUrl: dataPlatePhotoUrl || undefined,
@@ -2133,6 +2174,7 @@ export default function SalesQuoteModule({
       if (targetQ) {
         persistQuoteToSupabase(targetQ).catch(err => console.warn('Error syncing updated quote to cloud:', err));
       }
+      persistUserSignatureToSupabase(usernameKey, corporateSignature).catch(() => {});
 
       if (isDraftOrPendingInventory) {
         setDraftSavedNotice(`Borrador de la cotización ${targetQ?.folNum || ''} guardado con éxito. Puedes seguir editando.`);
@@ -2177,11 +2219,12 @@ export default function SalesQuoteModule({
       issuerPartnerName: selectedPartner.name,
       issuerPartnerRfc: selectedPartner.rfc,
       issuerPartnerBusinessName: selectedPartner.businessName,
+      issuerPartnerAddress: selectedPartner.address,
+      issuerPartnerPhone: selectedPartner.phone,
       issuerSignatureName: selectedPartner.roleDescription,
-      agentSignatureUrl: agentSignatureData || undefined,
-      issuerSignatureUrl: agentSignatureData || undefined,
-      signedByAgent: Boolean(agentSignatureData),
-      signedDate: agentSignatureData ? new Date().toISOString() : undefined,
+      corporateSignature: { ...corporateSignature },
+      signedByAgent: true,
+      signedDate: new Date().toISOString(),
       serviceHours: serviceTypeCategory === 'preventivo' ? serviceHours : undefined,
       equipmentPlatePhotoUrl: dataPlatePhotoUrl || undefined,
       equipmentManualPdfUrl: manualPdfUrl || undefined,
@@ -2270,6 +2313,7 @@ export default function SalesQuoteModule({
     setQuotes(updated);
     saveToStorage('mvl_quotes', updated);
     persistQuoteToSupabase(newQ).catch(err => console.warn('Error syncing new quote to cloud:', err));
+    persistUserSignatureToSupabase(usernameKey, corporateSignature).catch(() => {});
 
     if (!isDraftOrPendingInventory) {
       addNotification({
@@ -4798,10 +4842,12 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
 
           {/* FIRMA DIGITAL DEL ASESOR / USUARIO EMISOR */}
           <DigitalSignaturePad
-            signerName={agentName || 'Ing. Responsable MVL'}
-            initialSignature={agentSignatureData || undefined}
-            onSignatureChange={setAgentSignatureData}
-            title="Firma Digital del Asesor / Usuario Emisor"
+            signerName={agentName || loggedUserName || 'Asesor Comercial MVL'}
+            usernameKey={usernameKey}
+            initialSignature={corporateSignature}
+            onSignatureChange={handleCorporateSignatureChange}
+            onSaveSignature={handleSaveCorporateSignature}
+            title="Firma Corporativa del Asesor / Usuario Emisor"
           />
 
           {/* BOTONES DE ACCIÓN: GUARDAR COTIZACIÓN & GUARDAR COMO BORRADOR/PENDIENTE DE INVENTARIO */}
@@ -5786,34 +5832,78 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
                 </div>
               </div>
 
-              {/* SIGNATURE AREA WITH DIGITAL SIGNATURE DINÁMICA DEL SOCIO EMISOR */}
-              <div className="pt-6 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-6 text-center">
-                {/* Asesor / Usuario Emisor Firma */}
-                <div className="flex flex-col items-center justify-center space-y-1">
-                  {selectedQuoteForPreview.agentSignatureUrl || selectedQuoteForPreview.issuerSignatureUrl ? (
-                    <img
-                      src={selectedQuoteForPreview.agentSignatureUrl || selectedQuoteForPreview.issuerSignatureUrl}
-                      alt="Firma del Asesor Emisor"
-                      className="h-16 max-w-[200px] object-contain border-b border-slate-300 pb-1"
-                    />
-                  ) : (
-                    <div className="font-serif italic text-base text-slate-700 font-bold border-b border-slate-300 pb-1 px-8 min-w-[200px]">
-                      {selectedQuoteForPreview.agentName || loggedUserName || 'Asesor Comercial MVL'}
+              {/* SIGNATURE AREA WITH CORPORATE SIGNATURE BLOCK */}
+              <div className="pt-6 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-6 items-start">
+                {/* Asesor / Usuario Emisor Firma Corporativa */}
+                {(() => {
+                  const previewSig = selectedQuoteForPreview.corporateSignature || corporateSignature;
+                  return (
+                    <div className="text-left space-y-1 text-[11px] text-slate-700 bg-slate-50/70 p-4 rounded-xl border border-slate-200">
+                      <img
+                        src="/mvl.png"
+                        alt="Logo MVL"
+                        onError={e => {
+                          const img = e.currentTarget;
+                          if (!img.src.includes('appdesignproyectos.com')) {
+                            img.src = 'https://appdesignproyectos.com/mvl.png';
+                          } else {
+                            img.style.display = 'none';
+                          }
+                        }}
+                        className="h-10 w-auto object-contain mb-1.5"
+                      />
+                      <p className="text-xs font-bold text-slate-900 leading-tight">
+                        {previewSig?.name || selectedQuoteForPreview.agentName || loggedUserName || 'Asesor Comercial MVL'}
+                      </p>
+                      {previewSig?.department && (
+                        <p className="text-[11px] font-bold italic text-slate-800 leading-tight">
+                          {previewSig.department}
+                        </p>
+                      )}
+                      {previewSig?.branch && (
+                        <p className="text-[10px] text-slate-700 leading-tight">{previewSig.branch}</p>
+                      )}
+                      {previewSig?.address && (
+                        <p className="text-[10px] text-slate-700 leading-snug">
+                          <span className="font-bold italic">Dirección: </span>
+                          {previewSig.address}
+                        </p>
+                      )}
+                      <p className="text-[10px] text-slate-700 leading-snug">
+                        {previewSig?.mobile && (
+                          <>
+                            <span className="font-bold italic">Móvil: </span>
+                            {previewSig.mobile}{' '}
+                          </>
+                        )}
+                        {previewSig?.email && (
+                          <>
+                            <span className="font-bold italic">email: </span>
+                            <span className="text-[#0196C1]">{previewSig.email}</span>
+                          </>
+                        )}
+                      </p>
+                      {previewSig?.web && (
+                        <p className="text-[10px] text-slate-700">
+                          <span className="font-bold italic">Página Web: </span>
+                          <span className="text-[#0196C1]">{previewSig.web}</span>
+                        </p>
+                      )}
+                      <div className="pt-1 space-y-1">
+                        <p className="text-[10px] text-slate-700">Síguenos en Facebook</p>
+                        <img
+                          src={FACEBOOK_LOGO_URL}
+                          alt="Facebook"
+                          onError={e => { e.currentTarget.style.display = 'none'; }}
+                          className="w-7 h-7 object-contain rounded-xs"
+                        />
+                        <p className="text-[10px] font-medium text-[#0196C1]">
+                          {previewSig?.facebook || '@MVLCONTROL'}
+                        </p>
+                      </div>
                     </div>
-                  )}
-                  <p className="text-xs font-black text-slate-800 mt-1">
-                    {selectedQuoteForPreview.agentName || loggedUserName || 'Asesor Comercial MVL'}
-                  </p>
-                  <p className="text-[10px] text-slate-600 font-bold">
-                    Asesor Técnico Comercial • MVL Maquinaria
-                  </p>
-                  <p className="text-[9px] text-slate-400">
-                    {selectedQuoteForPreview.issuerPartnerBusinessName || 'MVL Control y Mantenimiento'} | RFC: {selectedQuoteForPreview.issuerPartnerRfc || 'RABV891002TF6'}
-                  </p>
-                  <span className="text-[9px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full font-bold inline-flex items-center gap-1 mt-0.5">
-                    ✓ Firma Digital Registrada
-                  </span>
-                </div>
+                  );
+                })()}
 
                 {/* Aceptación y Visto Bueno del Cliente */}
                 <div className="flex flex-col items-center justify-center space-y-1">

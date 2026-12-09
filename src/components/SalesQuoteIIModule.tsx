@@ -6,10 +6,16 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { Client, Equipment, InventoryItem, Quote, QuoteItem, Staff, WorkOrder, IssuerPartner, UserAccount, CustomerKitItem } from '../types';
 import { INITIAL_ISSUER_PARTNERS, INITIAL_CUSTOMER_KITS, loadFromStorage, saveToStorage } from '../mockData';
-import { persistQuoteIIToSupabase } from '../lib/dataSyncService';
+import {
+  persistQuoteIIToSupabase,
+  loadLocalUserSignature,
+  saveLocalUserSignature,
+  fetchUserSignatureFromSupabase,
+  persistUserSignatureToSupabase
+} from '../lib/dataSyncService';
 import { getCurrentUser } from '../lib/authService';
 import { addNotification } from '../lib/notificationStore';
-import { DigitalSignaturePad } from './DigitalSignaturePad';
+import { DigitalSignaturePad, CorporateSignatureData } from './DigitalSignaturePad';
 import { downloadQuoteAsPdf } from '../lib/quotePdfGenerator';
 import { SmartCombobox, SmartComboboxOption } from './SmartCombobox';
 import { 
@@ -292,26 +298,32 @@ export default function SalesQuoteIIModule({
 
 
 
-  const usernameKey = activeLoggedUser?.username || 'default_user';
-  const [corporateSignature, setCorporateSignature] = useState(() =>
-    loadFromStorage(`mvl_corporate_signature_${usernameKey}`, {
-      name: activeLoggedUser?.name || 'Ing. Leonardo Daniel Torres Ojeda',
-      department: 'Departamento de ingeniería / soporte técnico',
-      branch: 'Sucursal León, Gto',
-      address: 'Calle: Chiapas #400 col. Arbide CP. 37360 León, Gto México',
-      mobile: 'cel. 477 404 7421',
-      email: activeLoggedUser?.email || 'ltorres.mvl@gmail.com',
-      phone: '52 (477) 565 13 19',
-      web: 'www.mvl.solutions',
-      facebook: '@MVLCONTROL'
-    })
+  const usernameKey = activeLoggedUser?.username || activeLoggedUser?.email || 'default_user';
+  const [corporateSignature, setCorporateSignature] = useState<CorporateSignatureData>(() =>
+    loadLocalUserSignature(usernameKey, activeLoggedUser)
   );
 
   useEffect(() => {
-    if (corporateSignature) {
-      saveToStorage(`mvl_corporate_signature_${usernameKey}`, corporateSignature);
-    }
-  }, [corporateSignature, usernameKey]);
+    const localSig = loadLocalUserSignature(usernameKey, activeLoggedUser);
+    setCorporateSignature(localSig);
+    fetchUserSignatureFromSupabase(usernameKey)
+      .then(cloudSig => {
+        if (cloudSig && cloudSig.name) {
+          setCorporateSignature(cloudSig);
+        }
+      })
+      .catch(() => {});
+  }, [usernameKey]);
+
+  const handleCorporateSignatureChange = (sig: CorporateSignatureData) => {
+    setCorporateSignature(sig);
+    saveLocalUserSignature(usernameKey, sig);
+  };
+
+  const handleSaveCorporateSignature = async (sig: CorporateSignatureData) => {
+    setCorporateSignature(sig);
+    return persistUserSignatureToSupabase(usernameKey, sig);
+  };
 
   const [editingQuoteId, setEditingQuoteId] = useState<string | null>(null);
 
@@ -938,6 +950,7 @@ export default function SalesQuoteIIModule({
 
     // Sync to cloud
     persistQuoteIIToSupabase(quotePayload).catch(err => console.warn('Supabase sync error:', err));
+    persistUserSignatureToSupabase(usernameKey, corporateSignature).catch(() => {});
 
     // Trigger Notification with Beep for Admin review
     addNotification({
@@ -1470,10 +1483,12 @@ export default function SalesQuoteIIModule({
 
           {/* Digital Signature Pad */}
           <DigitalSignaturePad
-            signerName={agentName || 'Ing. Técnico MVL'}
+            signerName={agentName || loggedUserName || 'Asesor Comercial MVL'}
+            usernameKey={usernameKey}
             initialSignature={corporateSignature}
-            onSignatureChange={setCorporateSignature}
-            title="Firma Digital del Asesor Emisor"
+            onSignatureChange={handleCorporateSignatureChange}
+            onSaveSignature={handleSaveCorporateSignature}
+            title="Firma Corporativa del Asesor Emisor"
           />
 
           {/* Submit Action */}

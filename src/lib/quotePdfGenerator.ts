@@ -7,18 +7,18 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { Quote } from '../types';
 import { getCurrentUser } from './authService';
+import { FACEBOOK_LOGO_URL } from './supabase';
+import { loadLocalUserSignature, getDefaultCorporateSignature, CorporateSignatureRecord } from './dataSyncService';
 
 let cachedLogoBase64: string | null = null;
+let cachedFacebookLogoBase64: string | null = null;
 
-// Helper to fetch and convert /mvl.png to base64
-async function getLogoBase64(): Promise<string | null> {
-  if (cachedLogoBase64) return cachedLogoBase64;
-  const candidates = ['/mvl.png', 'https://appdesignproyectos.com/mvl.png'];
-  for (const url of candidates) {
+async function fetchImageAsDataUrl(urls: string[]): Promise<string | null> {
+  for (const url of urls) {
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 2500);
-      const res = await fetch(url, { signal: controller.signal });
+      const timeoutId = setTimeout(() => controller.abort(), 3000);
+      const res = await fetch(url, { signal: controller.signal, mode: 'cors' });
       clearTimeout(timeoutId);
       if (!res.ok) continue;
       const blob = await res.blob();
@@ -28,8 +28,7 @@ async function getLogoBase64(): Promise<string | null> {
         reader.onerror = reject;
         reader.readAsDataURL(blob);
       });
-      if (base64) {
-        cachedLogoBase64 = base64;
+      if (base64 && base64.startsWith('data:image')) {
         return base64;
       }
     } catch {
@@ -37,6 +36,68 @@ async function getLogoBase64(): Promise<string | null> {
     }
   }
   return null;
+}
+
+// Helper to fetch and convert /mvl.png to base64
+async function getLogoBase64(): Promise<string | null> {
+  if (cachedLogoBase64) return cachedLogoBase64;
+  const result = await fetchImageAsDataUrl(['/mvl.png', 'https://appdesignproyectos.com/mvl.png']);
+  if (result) cachedLogoBase64 = result;
+  return result;
+}
+
+// Helper to fetch Facebook logo from user's Supabase Storage bucket `face/facebook.png`
+async function getFacebookLogoBase64(): Promise<string | null> {
+  if (cachedFacebookLogoBase64) return cachedFacebookLogoBase64;
+  const result = await fetchImageAsDataUrl([FACEBOOK_LOGO_URL]);
+  if (result) cachedFacebookLogoBase64 = result;
+  return result;
+}
+
+function getImageFormat(dataUrl: string): 'PNG' | 'JPEG' {
+  if (dataUrl.startsWith('data:image/jpeg') || dataUrl.startsWith('data:image/jpg')) {
+    return 'JPEG';
+  }
+  return 'PNG';
+}
+
+function drawFacebookFallbackIcon(doc: jsPDF, x: number, y: number, size: number) {
+  doc.setFillColor(24, 119, 242); // Facebook Blue #1877F2
+  doc.roundedRect(x, y, size, size, 1.4, 1.4, 'F');
+  doc.setFont('Helvetica', 'bold');
+  doc.setFontSize(size * 2.1);
+  doc.setTextColor(255, 255, 255);
+  doc.text('f', x + size * 0.54, y + size * 0.84, { align: 'center' });
+}
+
+function resolveQuoteSignature(quote: Quote): CorporateSignatureRecord {
+  if (quote.corporateSignature && typeof quote.corporateSignature === 'object' && quote.corporateSignature.name) {
+    return {
+      name: quote.corporateSignature.name,
+      department: quote.corporateSignature.department || '',
+      branch: quote.corporateSignature.branch || 'Sucursal León, Gto',
+      address: quote.corporateSignature.address || 'Calle Jose Perez Marañon 118 col. San Jose del Consuelo II CP 37217',
+      mobile: quote.corporateSignature.mobile || '',
+      email: quote.corporateSignature.email || '',
+      phone: quote.corporateSignature.phone || '',
+      web: quote.corporateSignature.web || 'www.mvl.solutions',
+      facebook: quote.corporateSignature.facebook || '@MVLCONTROL'
+    };
+  }
+
+  const loggedUser = getCurrentUser();
+  const usernameKey = loggedUser?.username || loggedUser?.email || 'default_user';
+  const savedForLogged = loadLocalUserSignature(usernameKey, loggedUser);
+
+  // If the quote has no explicit agentName or belongs to the current logged-in user, use their saved signature
+  const quoteAgentLower = (quote.agentName || '').trim().toLowerCase();
+  const loggedNameLower = (loggedUser?.name || '').trim().toLowerCase();
+  if (!quoteAgentLower || !loggedNameLower || quoteAgentLower === loggedNameLower) {
+    return savedForLogged;
+  }
+
+  // Otherwise build clean MVL defaults for the quote's advisor (never leaking another user's private info)
+  return getDefaultCorporateSignature({ name: quote.agentName });
 }
 
 /**
@@ -60,12 +121,16 @@ export async function buildQuotePdf(quote: Quote): Promise<{ doc: jsPDF; fileNam
   doc.setFillColor(1, 150, 193);
   doc.rect(0, 0, pageWidth, 4, 'F');
 
-  // Insert Logo if available
-  const logoData = await getLogoBase64();
+  // Load MVL logo and Facebook logo in parallel
+  const [logoData, fbLogoData] = await Promise.all([
+    getLogoBase64(),
+    getFacebookLogoBase64()
+  ]);
+
   let headerTextX = margin;
   if (logoData) {
     try {
-      doc.addImage(logoData, 'PNG', margin, 7.5, 31, 13.5);
+      doc.addImage(logoData, getImageFormat(logoData), margin, 7.5, 31, 13.5);
       headerTextX = margin + 33;
     } catch {
       headerTextX = margin;
@@ -312,16 +377,19 @@ export async function buildQuotePdf(quote: Quote): Promise<{ doc: jsPDF; fileNam
     margin: { left: margin, right: margin }
   });
 
+  const addContinuedPage = () => {
+    doc.addPage();
+    doc.setFillColor(1, 150, 193);
+    doc.rect(0, 0, pageWidth, 3, 'F');
+    return 14;
+  };
+
   const finalY = (doc as any).lastAutoTable.finalY || currentY + 30;
   let sectionY = finalY + 4;
 
-  // If running out of room on current page, add new page
-  if (sectionY > 215) {
-    doc.addPage();
-    // Top cyan bar on second page too
-    doc.setFillColor(1, 150, 193);
-    doc.rect(0, 0, pageWidth, 3, 'F');
-    sectionY = 14;
+  // If running out of room for totals box, move to next page
+  if (sectionY > 230) {
+    sectionY = addContinuedPage();
   }
 
   // Totals Box (Right aligned)
@@ -370,11 +438,19 @@ export async function buildQuotePdf(quote: Quote): Promise<{ doc: jsPDF; fileNam
   doc.setFontSize(9.5);
   doc.text(`$${quote.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${currencyCode}`, totalsX + totalsW - 4, sectionY + curTotalOffset + 1, { align: 'right' });
 
-  // Commercial Terms & Bank Box (Left of totals or full width below)
+  // Commercial Terms & Scope Box
   let termsY = sectionY + totalsH + 4;
 
   if (quote.scopeNotes && quote.scopeNotes.trim() !== '') {
-    const scopeH = 18;
+    doc.setFont('Helvetica', 'normal');
+    doc.setFontSize(6.8);
+    const scopeLines = doc.splitTextToSize(quote.scopeNotes.trim(), contentWidth - 6);
+    const scopeH = Math.max(15, 7 + scopeLines.length * 3.4);
+
+    if (termsY + scopeH > pageHeight - 16) {
+      termsY = addContinuedPage();
+    }
+
     doc.setFillColor(240, 249, 255); // sky-50
     doc.setDrawColor(1, 150, 193);
     doc.setLineWidth(0.2);
@@ -386,84 +462,245 @@ export async function buildQuotePdf(quote: Quote): Promise<{ doc: jsPDF; fileNam
     doc.text('ALCANCES Y OBSERVACIONES DEL PROYECTO:', margin + 3, termsY + 4);
 
     doc.setFont('Helvetica', 'normal');
-    doc.setFontSize(6.5);
+    doc.setFontSize(6.8);
     doc.setTextColor(51, 65, 85);
-    const scopeLines = doc.splitTextToSize(quote.scopeNotes, contentWidth - 6);
-    doc.text(scopeLines.slice(0, 3), margin + 3, termsY + 8);
+    doc.text(scopeLines, margin + 3, termsY + 8);
 
     termsY += scopeH + 3;
   }
 
-  if (termsY < 235) {
-    const termsH = 22;
-    doc.setFillColor(250, 250, 250);
-    doc.setDrawColor(226, 232, 240);
-    doc.setLineWidth(0.2);
-    doc.roundedRect(margin, termsY, contentWidth, termsH, 1, 1, 'FD');
+  // Commercial Conditions Box (Always rendered, auto-paginates if needed)
+  const conditionsText = quote.commercialConditions ||
+    `- Tiempo de Entrega: ${quote.deliveryLeadTime || 'Inmediata'}\n` +
+    `- Moneda: ${currencyName} con IVA del 16% incluido.\n` +
+    `- Garantía: 3 a 6 meses en refacciones originales y mano de obra técnica certificada.\n` +
+    `- Transferencias a: BBVA Bancomer | Beneficiario: Víctor Pedro Ramírez Barrios / MVL | CLABE: 012 225 01548962314 8`;
 
-    const conditionsText = quote.commercialConditions || 
-      `• Tiempo de Entrega: ${quote.deliveryLeadTime || 'Inmediata'}\n` +
-      `• Moneda: ${currencyName} con IVA del 16% incluido.\n` +
-      `• Garantía: 3 a 6 meses en refacciones originales y mano de obra técnica certificada.\n` +
-      `• Transferencias a: BBVA Bancomer | Beneficiario: Víctor Pedro Ramírez Barrios / MVL | CLABE: 012 225 01548962314 8`;
-    
-    const lines = conditionsText.split('\n').filter(l => l.trim() !== '');
+  doc.setFont('Helvetica', 'normal');
+  doc.setFontSize(6.5);
+  const rawCondLines = conditionsText.split('\n').filter(l => l.trim() !== '');
+  const wrappedCondLines: string[] = [];
+  rawCondLines.forEach(line => {
+    const cleanLine = line.replace(/•/g, '-');
+    wrappedCondLines.push(...doc.splitTextToSize(cleanLine, contentWidth - 6));
+  });
+  const termsH = Math.max(18, 8 + wrappedCondLines.length * 3.4);
 
-    doc.setFont('Helvetica', 'bold');
-    doc.setFontSize(6.5);
-    doc.setTextColor(15, 23, 42);
-    doc.text('CONDICIONES COMERCIALES DE VENTA Y PAGO:', margin + 3, termsY + 4);
-    
+  if (termsY + termsH > pageHeight - 16) {
+    termsY = addContinuedPage();
+  }
+
+  doc.setFillColor(250, 250, 250);
+  doc.setDrawColor(226, 232, 240);
+  doc.setLineWidth(0.2);
+  doc.roundedRect(margin, termsY, contentWidth, termsH, 1, 1, 'FD');
+
+  doc.setFont('Helvetica', 'bold');
+  doc.setFontSize(6.5);
+  doc.setTextColor(15, 23, 42);
+  doc.text('CONDICIONES COMERCIALES DE VENTA Y PAGO:', margin + 3, termsY + 4);
+
+  doc.setFont('Helvetica', 'normal');
+  doc.setFontSize(6.5);
+  doc.setTextColor(71, 85, 105);
+  let lineY = termsY + 8;
+  wrappedCondLines.forEach(line => {
+    doc.text(line, margin + 3, lineY);
+    lineY += 3.4;
+  });
+
+  // =========================================================================
+  // CORPORATE SIGNATURE BLOCK (Official MVL Layout with MVL & Facebook Logos)
+  // =========================================================================
+  const sigData = resolveQuoteSignature(quote);
+  const sigBlockHeight = 62; // Safe height for logo + details + Facebook icon + handle
+  let sigY = termsY + termsH + 6;
+
+  // Never drop the signature: if remaining page space is insufficient, move cleanly to next page
+  if (sigY + sigBlockHeight > pageHeight - 12) {
+    sigY = addContinuedPage() + 2;
+  }
+
+  const sigX = margin + 2;
+  const sigMaxW = 112; // Clean compact corporate signature column width
+  let cursorY = sigY;
+
+  // 1. MVL System Logo at the top of the signature block
+  if (logoData) {
+    try {
+      doc.addImage(logoData, getImageFormat(logoData), sigX + 6, cursorY, 27, 11.8);
+      cursorY += 15.5;
+    } catch {
+      cursorY += 2;
+    }
+  } else {
+    cursorY += 2;
+  }
+
+  // 2. Full Name (Bold, dark charcoal)
+  doc.setFont('Helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(15, 23, 42);
+  doc.text(sigData.name || 'Asesor Comercial MVL', sigX, cursorY);
+  cursorY += 4.2;
+
+  // 3. Department (Bold Italic, dark slate)
+  if (sigData.department) {
+    doc.setFont('Helvetica', 'bolditalic');
+    doc.setFontSize(8.5);
+    doc.setTextColor(30, 41, 59);
+    doc.text(sigData.department, sigX, cursorY);
+    cursorY += 3.8;
+  }
+
+  // 4. Branch (Regular)
+  if (sigData.branch) {
     doc.setFont('Helvetica', 'normal');
-    doc.setFontSize(6.5);
-    doc.setTextColor(71, 85, 105);
+    doc.setFontSize(8);
+    doc.setTextColor(51, 65, 85);
+    doc.text(sigData.branch, sigX, cursorY);
+    cursorY += 3.8;
+  }
 
-    let lineY = termsY + 8;
-    lines.forEach(line => {
-      doc.text(line, margin + 3, lineY);
-      lineY += 3.5;
-    });
+  // 5. Dirección: (Bold Italic label + Regular wrapped address)
+  if (sigData.address) {
+    const dirLabel = 'Dirección: ';
+    doc.setFont('Helvetica', 'bolditalic');
+    doc.setFontSize(8);
+    doc.setTextColor(30, 41, 59);
+    const dirLabelW = doc.getTextWidth(dirLabel);
+    doc.text(dirLabel, sigX, cursorY);
 
-    // Signatures Area (Corporate Text Signature Block, Left-Aligned)
-    const sigY = termsY + termsH + 4;
-    if (sigY < 255) {
-      const sigData = quote.corporateSignature || {
-        name: quote.agentName || getCurrentUser()?.name || 'Ing. Leonardo Daniel Torres Ojeda',
-        department: 'Departamento de ingeniería / soporte técnico',
-        branch: 'Sucursal León, Gto',
-        address: 'Calle: Chiapas #400 col. Arbide CP. 37360 León, Gto México',
-        mobile: 'cel. 477 404 7421',
-        email: 'ltorres.mvl@gmail.com',
-        phone: '52 (477) 565 13 19',
-        web: 'www.mvl.solutions',
-        facebook: '@MVLCONTROL'
-      };
+    doc.setFont('Helvetica', 'normal');
+    doc.setTextColor(51, 65, 85);
+    const firstLineMaxW = Math.max(40, sigMaxW - dirLabelW);
+    const addrWords = sigData.address.split(' ');
+    let firstLine = '';
+    let restStartIndex = addrWords.length;
+    for (let i = 0; i < addrWords.length; i++) {
+      const candidate = firstLine ? `${firstLine} ${addrWords[i]}` : addrWords[i];
+      if (doc.getTextWidth(candidate) <= firstLineMaxW) {
+        firstLine = candidate;
+      } else {
+        restStartIndex = i;
+        break;
+      }
+    }
+    doc.text(firstLine, sigX + dirLabelW, cursorY);
+    cursorY += 3.7;
 
-      let currentTextY = sigY;
-      doc.setFont('Helvetica', 'bold');
-      doc.setFontSize(11);
-      doc.setTextColor(1, 150, 193); // Primary Blue #0196C1 for Name
-      doc.text(sigData.name, margin, currentTextY);
-
-      currentTextY += 4;
-      doc.setFont('Helvetica', 'italic');
-      doc.setFontSize(7.5);
-      doc.setTextColor(100, 116, 139); // slate-500
-      doc.text(sigData.department, margin, currentTextY);
-
-      currentTextY += 3.5;
-      doc.setFont('Helvetica', 'normal');
-      doc.setFontSize(7);
-      doc.setTextColor(71, 85, 105); // slate-700
-      doc.text(`${sigData.branch}  •  Dirección: ${sigData.address}`, margin, currentTextY);
-
-      currentTextY += 3.5;
-      doc.text(`Móvil: ${sigData.mobile}  |  email: ${sigData.email}  |  Teléfono: ${sigData.phone}`, margin, currentTextY);
-
-      currentTextY += 3.5;
-      doc.text(`Página Web: ${sigData.web}  |  Síguenos en Facebook: ${sigData.facebook}`, margin, currentTextY);
+    if (restStartIndex < addrWords.length) {
+      const remainingAddr = addrWords.slice(restStartIndex).join(' ');
+      const restLines = doc.splitTextToSize(remainingAddr, sigMaxW);
+      doc.text(restLines, sigX, cursorY);
+      cursorY += restLines.length * 3.7;
     }
   }
+
+  // 6. Móvil: + value + email: + blue email (+ optional Tel:)
+  if (sigData.mobile || sigData.email || sigData.phone) {
+    let inlineX = sigX;
+    doc.setFontSize(8);
+
+    if (sigData.mobile) {
+      const movLabel = 'Móvil: ';
+      doc.setFont('Helvetica', 'bolditalic');
+      doc.setTextColor(30, 41, 59);
+      doc.text(movLabel, inlineX, cursorY);
+      inlineX += doc.getTextWidth(movLabel);
+
+      doc.setFont('Helvetica', 'normal');
+      doc.setTextColor(51, 65, 85);
+      doc.text(sigData.mobile, inlineX, cursorY);
+      inlineX += doc.getTextWidth(sigData.mobile) + 3.5;
+    }
+
+    if (sigData.email) {
+      const emailLabel = 'email: ';
+      doc.setFont('Helvetica', 'bolditalic');
+      doc.setTextColor(30, 41, 59);
+      const emailLabelW = doc.getTextWidth(emailLabel);
+      doc.setFont('Helvetica', 'normal');
+      const emailValW = doc.getTextWidth(sigData.email);
+
+      // Wrap cleanly if label+email would overflow compact column
+      if (inlineX > sigX && inlineX + emailLabelW + emailValW > sigX + sigMaxW) {
+        doc.setFont('Helvetica', 'bolditalic');
+        doc.setTextColor(30, 41, 59);
+        doc.text(emailLabel, inlineX, cursorY);
+        cursorY += 3.7;
+        inlineX = sigX + 1.5;
+        doc.setFont('Helvetica', 'normal');
+        doc.setTextColor(1, 150, 193);
+        doc.text(sigData.email, inlineX, cursorY);
+        inlineX += emailValW + 3.5;
+      } else {
+        doc.setFont('Helvetica', 'bolditalic');
+        doc.setTextColor(30, 41, 59);
+        doc.text(emailLabel, inlineX, cursorY);
+        inlineX += emailLabelW;
+        doc.setFont('Helvetica', 'normal');
+        doc.setTextColor(1, 150, 193);
+        doc.text(sigData.email, inlineX, cursorY);
+        inlineX += emailValW + 3.5;
+      }
+    }
+
+    cursorY += 3.8;
+
+    if (sigData.phone && sigData.phone.trim() !== '') {
+      const telLabel = 'Teléfono: ';
+      doc.setFont('Helvetica', 'bolditalic');
+      doc.setTextColor(30, 41, 59);
+      doc.text(telLabel, sigX, cursorY);
+      const telW = doc.getTextWidth(telLabel);
+      doc.setFont('Helvetica', 'normal');
+      doc.setTextColor(51, 65, 85);
+      doc.text(sigData.phone, sigX + telW, cursorY);
+      cursorY += 3.7;
+    }
+  }
+
+  // 7. Página Web: (Bold Italic label + MVL blue URL)
+  if (sigData.web) {
+    const webLabel = 'Página Web: ';
+    doc.setFont('Helvetica', 'bolditalic');
+    doc.setFontSize(8);
+    doc.setTextColor(30, 41, 59);
+    doc.text(webLabel, sigX, cursorY);
+    const webLabelW = doc.getTextWidth(webLabel);
+
+    doc.setFont('Helvetica', 'normal');
+    doc.setTextColor(1, 150, 193);
+    doc.text(sigData.web, sigX + webLabelW, cursorY);
+    cursorY += 3.9;
+  }
+
+  // 8. Síguenos en Facebook
+  doc.setFont('Helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(51, 65, 85);
+  doc.text('Síguenos en Facebook', sigX, cursorY);
+  cursorY += 1.6;
+
+  // 9. Facebook Square Logo (from Supabase bucket `face/facebook.png` with clean vector fallback)
+  const fbSize = 9;
+  if (fbLogoData) {
+    try {
+      doc.addImage(fbLogoData, getImageFormat(fbLogoData), sigX + 4, cursorY, fbSize, fbSize);
+    } catch {
+      drawFacebookFallbackIcon(doc, sigX + 4, cursorY, fbSize);
+    }
+  } else {
+    drawFacebookFallbackIcon(doc, sigX + 4, cursorY, fbSize);
+  }
+  cursorY += fbSize + 3.6;
+
+  // 10. Facebook Handle (@MVLCONTROL)
+  doc.setFont('Helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(1, 150, 193);
+  doc.text(sigData.facebook || '@MVLCONTROL', sigX + 1, cursorY);
 
   // Page Numbers and Corporate Footer on all pages
   const totalPages = doc.getNumberOfPages();

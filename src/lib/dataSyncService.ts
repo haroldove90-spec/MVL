@@ -442,6 +442,196 @@ export async function fetchCustomerKitsFromSupabase(): Promise<CustomerKitItem[]
 }
 
 // ==========================================
+// 4B. FIRMAS CORPORATIVAS POR USUARIO (LOCAL + SUPABASE)
+// ==========================================
+export interface CorporateSignatureRecord {
+  name: string;
+  department: string;
+  branch: string;
+  address: string;
+  mobile: string;
+  email: string;
+  phone: string;
+  web: string;
+  facebook: string;
+}
+
+export function getUserSignatureStorageKey(usernameKey: string): string {
+  const clean = (usernameKey || 'default_user').toLowerCase().trim();
+  return `mvl_corporate_signature_${clean}`;
+}
+
+export function getDefaultCorporateSignature(
+  user?: {
+    name?: string;
+    email?: string;
+    phone?: string;
+    whatsapp?: string;
+    customJobTitle?: string;
+    role?: string;
+  } | null
+): CorporateSignatureRecord {
+  const rawPhone = (user?.whatsapp || user?.phone || '').trim();
+  const formattedMobile = rawPhone
+    ? (rawPhone.toLowerCase().startsWith('cel') ? rawPhone : `cel. ${rawPhone}`)
+    : '';
+  const defaultDept =
+    user?.customJobTitle?.trim() ||
+    (user?.role === 'coordinator'
+      ? 'Departamento ventas'
+      : user?.role === 'admin'
+      ? 'Dirección General'
+      : 'Departamento de ingeniería / ventas');
+
+  return {
+    name: user?.name?.trim() || 'Asesor Comercial MVL',
+    department: defaultDept,
+    branch: 'Sucursal León, Gto',
+    address: 'Calle Jose Perez Marañon 118 col. San Jose del Consuelo II CP 37217',
+    mobile: formattedMobile,
+    email: user?.email?.trim() || '',
+    phone: '',
+    web: 'www.mvl.solutions',
+    facebook: '@MVLCONTROL'
+  };
+}
+
+export function loadLocalUserSignature(
+  usernameKey: string,
+  user?: {
+    name?: string;
+    email?: string;
+    phone?: string;
+    whatsapp?: string;
+    customJobTitle?: string;
+    role?: string;
+  } | null
+): CorporateSignatureRecord {
+  const fallback = getDefaultCorporateSignature(user);
+  const stored = loadFromStorage<CorporateSignatureRecord | null>(
+    getUserSignatureStorageKey(usernameKey),
+    null
+  );
+
+  if (!stored || typeof stored !== 'object' || !stored.name) {
+    return fallback;
+  }
+
+  // Auto-heal polluted cache where another user inherited the old hardcoded Leonardo Torres default
+  const userNameLower = (user?.name || '').toLowerCase();
+  const userEmailLower = (user?.email || '').toLowerCase();
+  const isActuallyLeonardo =
+    userNameLower.includes('leonardo') || userEmailLower.includes('ltorres');
+
+  if (
+    !isActuallyLeonardo &&
+    (stored.email || '').toLowerCase().trim() === 'ltorres.mvl@gmail.com' &&
+    (stored.name || '').toLowerCase().includes('leonardo')
+  ) {
+    return fallback;
+  }
+
+  return {
+    name: stored.name || fallback.name,
+    department: stored.department ?? fallback.department,
+    branch: stored.branch ?? fallback.branch,
+    address: stored.address ?? fallback.address,
+    mobile: stored.mobile ?? fallback.mobile,
+    email: stored.email ?? fallback.email,
+    phone: stored.phone ?? fallback.phone,
+    web: stored.web || fallback.web,
+    facebook: stored.facebook || fallback.facebook
+  };
+}
+
+export function saveLocalUserSignature(
+  usernameKey: string,
+  sig: CorporateSignatureRecord
+): void {
+  saveToStorage(getUserSignatureStorageKey(usernameKey), sig);
+}
+
+export async function fetchUserSignatureFromSupabase(
+  usernameKey: string
+): Promise<CorporateSignatureRecord | null> {
+  const cleanKey = (usernameKey || '').toLowerCase().trim();
+  if (!cleanKey || cleanKey === 'default_user') return null;
+
+  try {
+    const { data, error } = await supabase
+      .from('user_signatures')
+      .select('*')
+      .eq('username', cleanKey)
+      .maybeSingle();
+
+    if (error || !data) {
+      return null;
+    }
+
+    const mapped: CorporateSignatureRecord = {
+      name: data.name || '',
+      department: data.department || '',
+      branch: data.branch || 'Sucursal León, Gto',
+      address: data.address || 'Calle Jose Perez Marañon 118 col. San Jose del Consuelo II CP 37217',
+      mobile: data.mobile || '',
+      email: data.email || '',
+      phone: data.phone || '',
+      web: data.web || 'www.mvl.solutions',
+      facebook: data.facebook || '@MVLCONTROL'
+    };
+
+    if (mapped.name) {
+      saveLocalUserSignature(cleanKey, mapped);
+      return mapped;
+    }
+    return null;
+  } catch (err) {
+    console.warn('[dataSync] Exception fetching user signature:', err);
+    return null;
+  }
+}
+
+export async function persistUserSignatureToSupabase(
+  usernameKey: string,
+  sig: CorporateSignatureRecord
+): Promise<boolean> {
+  const cleanKey = (usernameKey || 'default_user').toLowerCase().trim();
+  saveLocalUserSignature(cleanKey, sig);
+
+  if (cleanKey === 'default_user') return true;
+
+  try {
+    const { error } = await supabase
+      .from('user_signatures')
+      .upsert(
+        {
+          username: cleanKey,
+          name: sig.name || '',
+          department: sig.department || '',
+          branch: sig.branch || '',
+          address: sig.address || '',
+          mobile: sig.mobile || '',
+          email: sig.email || '',
+          phone: sig.phone || '',
+          web: sig.web || 'www.mvl.solutions',
+          facebook: sig.facebook || '@MVLCONTROL',
+          updated_at: new Date().toISOString()
+        },
+        { onConflict: 'username' }
+      );
+
+    if (error) {
+      console.warn('[dataSync] Failed to upsert user signature to Supabase:', error.message);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn('[dataSync] Exception persisting user signature:', err);
+    return false;
+  }
+}
+
+// ==========================================
 // 5. COTIZACIONES Y FORMATOS
 // ==========================================
 export async function fetchQuotesFromSupabase(): Promise<Quote[]> {
@@ -458,18 +648,22 @@ export async function fetchQuotesFromSupabase(): Promise<Quote[]> {
 
     if (data && data.length > 0) {
       const mapped: Quote[] = data.map(row => {
-        const parsedItems = Array.isArray(row.items) ? row.items : [];
+        const parsedItems = Array.isArray(row.items_table) && row.items_table.length > 0
+          ? row.items_table
+          : (Array.isArray(row.items) ? row.items : []);
         return {
           id: row.id,
           folNum: row.fol_num || row.id,
           clientId: row.client_id || '',
           clientName: row.client_name || '',
+          clientRfc: row.client_rfc || '',
           date: row.date || new Date().toISOString().split('T')[0],
           validUntil: row.valid_until || '',
           concept: row.concept || 'Cotización de Servicio y Refacciones',
           subtotal: Number(row.subtotal) || 0,
-          tax: Number(row.vat) || 0,
+          tax: Number(row.tax ?? row.vat) || 0,
           total: Number(row.total) || 0,
+          currency: (row.currency as any) || 'MXN',
           status: (row.status as any) || 'draft',
           itemsTable: parsedItems,
           items: parsedItems,
@@ -478,12 +672,23 @@ export async function fetchQuotesFromSupabase(): Promise<Quote[]> {
           plantAddress: row.plant_address || '',
           contactName: row.contact_name || '',
           contactRole: row.contact_role || '',
+          contactEmail: row.contact_email || '',
           whatsapp: row.whatsapp || '',
           issuerPartnerId: row.issuer_partner_id || 'partner_1',
           issuerPartnerBusinessName: row.issuer_partner_business_name || '',
           issuerPartnerName: row.issuer_partner_name || '',
           issuerPartnerRfc: row.issuer_partner_rfc || '',
+          issuerPartnerAddress: row.issuer_partner_address || '',
+          issuerPartnerPhone: row.issuer_partner_phone || '',
           deliveryLeadTime: row.delivery_lead_time || 'Inmediata',
+          commercialConditions: row.commercial_conditions || undefined,
+          scopeNotes: row.scope_notes || undefined,
+          corporateSignature: row.corporate_signature && typeof row.corporate_signature === 'object'
+            ? row.corporate_signature
+            : undefined,
+          equipmentDetails: row.equipment_details && typeof row.equipment_details === 'object' && Object.keys(row.equipment_details).length > 0
+            ? row.equipment_details
+            : undefined,
           quoteCategory: row.quote_category || 'standard'
         } as Quote;
       });
@@ -500,26 +705,70 @@ export async function fetchQuotesFromSupabase(): Promise<Quote[]> {
 
 export async function persistQuoteToSupabase(q: Quote): Promise<boolean> {
   try {
-    const dbPayload = {
+    const itemsList = q.itemsTable || (q as any).items || [];
+    const fullPayload = {
       id: q.id,
       fol_num: q.folNum,
       client_id: q.clientId || null,
       client_name: q.clientName,
+      client_rfc: q.clientRfc || null,
+      plant_name: q.plantName || null,
+      plant_address: q.plantAddress || null,
+      contact_name: q.contactName || null,
+      contact_role: q.contactRole || null,
+      contact_email: q.contactEmail || null,
+      whatsapp: q.whatsapp || null,
       date: q.date || new Date().toISOString().split('T')[0],
-      items: q.itemsTable || (q as any).items || [],
+      valid_until: q.validUntil || null,
+      concept: q.concept || 'Cotización de Servicio y Refacciones',
+      items: itemsList,
+      items_table: itemsList,
       subtotal: q.subtotal,
       vat: q.tax,
+      tax: q.tax,
       total: q.total,
-      status: q.status
+      currency: q.currency || 'MXN',
+      status: q.status,
+      quote_category: q.quoteCategory || 'standard',
+      agent_name: q.agentName || null,
+      delivery_lead_time: q.deliveryLeadTime || null,
+      commercial_conditions: q.commercialConditions || null,
+      scope_notes: q.scopeNotes || null,
+      issuer_partner_id: q.issuerPartnerId || null,
+      issuer_partner_name: q.issuerPartnerName || null,
+      issuer_partner_rfc: q.issuerPartnerRfc || null,
+      issuer_partner_business_name: q.issuerPartnerBusinessName || null,
+      issuer_partner_address: q.issuerPartnerAddress || null,
+      issuer_partner_phone: q.issuerPartnerPhone || null,
+      corporate_signature: q.corporateSignature || null,
+      equipment_details: q.equipmentDetails || null
     };
 
     const { error } = await supabase
       .from('quotes')
-      .upsert(dbPayload, { onConflict: 'id' });
+      .upsert(fullPayload, { onConflict: 'id' });
 
     if (error) {
-      console.warn('[dataSync] Error saving quote to Supabase:', error.message);
-      return false;
+      console.warn('[dataSync] Full quote upsert failed, trying base payload fallback:', error.message);
+      const basePayload = {
+        id: q.id,
+        fol_num: q.folNum,
+        client_id: q.clientId || null,
+        client_name: q.clientName,
+        date: q.date || new Date().toISOString().split('T')[0],
+        items: itemsList,
+        subtotal: q.subtotal,
+        vat: q.tax,
+        total: q.total,
+        status: q.status
+      };
+      const { error: fallbackError } = await supabase
+        .from('quotes')
+        .upsert(basePayload, { onConflict: 'id' });
+      if (fallbackError) {
+        console.warn('[dataSync] Error saving quote to Supabase:', fallbackError.message);
+        return false;
+      }
     }
     return true;
   } catch (err) {
@@ -560,6 +809,8 @@ export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
       issuer_partner_phone: q.issuerPartnerPhone || null,
       agent_signature_url: q.agentSignatureUrl || null,
       issuer_signature_url: q.issuerSignatureUrl || null,
+      corporate_signature: q.corporateSignature || null,
+      equipment_details: q.equipmentDetails || null,
       items_table: q.itemsTable || q.items || []
     };
 
@@ -569,9 +820,7 @@ export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
 
     if (error) {
       console.warn('[dataSync] Error saving Quote II to Supabase quotes_ii:', error.message);
-      try {
-        await supabase.from('quotes').upsert(dbPayload, { onConflict: 'id' });
-      } catch {}
+      await persistQuoteToSupabase(q);
       return false;
     }
     return true;
@@ -612,3 +861,4 @@ export function subscribeToAllChanges(
     return () => {};
   }
 }
+

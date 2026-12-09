@@ -1,10 +1,13 @@
 import { createClient } from '@supabase/supabase-js';
 
+const NEW_PROJECT_URL = 'https://ublmbkaqfrlmhvzvlndo.supabase.co';
+const NEW_PROJECT_KEY = 'sb_publishable_twC5eRij7X4vyV8-6yFdTA_l60Kmm9E';
+
 function sanitizeSupabaseUrl(url?: string): string {
   let cleaned = (url || '').trim();
-  if (!cleaned) return 'https://vquibpskgoxtzaiphkac.supabase.co';
+  if (!cleaned || cleaned.includes('vquibpskgoxtzaiphkac')) return NEW_PROJECT_URL;
 
-  // If user pasted dashboard project URL (e.g. https://supabase.com/dashboard/project/vquibpskgoxtzaiphkac)
+  // If user pasted dashboard project URL (e.g. https://supabase.com/dashboard/project/ublmbkaqfrlmhvzvlndo)
   const projectMatch = cleaned.match(/project\/([a-z0-9]+)/i);
   if (projectMatch && projectMatch[1]) {
     return `https://${projectMatch[1]}.supabase.co`;
@@ -15,14 +18,18 @@ function sanitizeSupabaseUrl(url?: string): string {
   // Remove any trailing slashes
   cleaned = cleaned.replace(/\/+$/, '');
 
-  return cleaned || 'https://vquibpskgoxtzaiphkac.supabase.co';
+  return cleaned || NEW_PROJECT_URL;
 }
 
 const rawUrl = (import.meta as any).env?.VITE_SUPABASE_URL;
 const rawKey = (import.meta as any).env?.VITE_SUPABASE_ANON_KEY;
 
-const SUPABASE_URL = sanitizeSupabaseUrl(rawUrl);
-const SUPABASE_ANON_KEY = (rawKey || '').trim() || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZxdWlicHNrZ294dHphaXBoa2FjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ2NDExNzcsImV4cCI6MjEwMDIxNzE3N30.rDZ2fprxgExOfQ0irX9lX_fP2A0ePYR_UD_efBETTfk';
+export const SUPABASE_URL = sanitizeSupabaseUrl(rawUrl);
+const isOldKey = typeof rawKey === 'string' && rawKey.includes('dnF1aWJwc2tnb3h0emFpcGhrYWM');
+const SUPABASE_ANON_KEY = (!isOldKey && (rawKey || '').trim()) || NEW_PROJECT_KEY;
+
+export const FACEBOOK_LOGO_URL = `${SUPABASE_URL}/storage/v1/object/public/face/facebook.png`;
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
 

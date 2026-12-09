@@ -394,19 +394,21 @@ _Haz clic en el enlace ${url} para ingresar con tu usuario o correo electrónico
 /**
  * Complete Supabase SQL Script to create all tables, RLS policies, and seed users
  */
-export const SUPABASE_SETUP_SQL = `-- =========================================================================
--- MVL CONTROL Y MANTENIMIENTO INDUSTRIAL - ESQUEMA SUPABASE COMPLETO
--- Ejecuta este script en el SQL Editor de tu proyecto de Supabase
--- =========================================================================
+export const SUPABASE_SETUP_SQL = `-- ============================================================================
+-- MVL CONTROL Y MANTENIMIENTO INDUSTRIAL - ESQUEMA COMPLETO PARA SUPABASE
+-- Proyecto: mvl@appdesignsoftware.com's Project (ublmbkaqfrlmhvzvlndo)
+-- ============================================================================
 
--- 1. TABLA DE USUARIOS Y ROLES (Para inicio de sesión y gestión de empleados)
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+
+-- 1. USUARIOS Y CUENTAS DE ACCESO
 CREATE TABLE IF NOT EXISTS public.user_accounts (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   username TEXT UNIQUE NOT NULL,
   email TEXT NOT NULL,
   password TEXT NOT NULL DEFAULT 'Chevropar#1970',
-  role TEXT NOT NULL DEFAULT 'technician', -- 'admin', 'coordinator', 'accounting', 'technician', 'client'
+  role TEXT NOT NULL DEFAULT 'technician',
   custom_job_title TEXT,
   phone TEXT,
   whatsapp TEXT,
@@ -414,56 +416,255 @@ CREATE TABLE IF NOT EXISTS public.user_accounts (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Habilitar RLS y Políticas permisivas para la app
-ALTER TABLE public.user_accounts ENABLE ROW LEVEL SECURITY;
-
-DROP POLICY IF EXISTS "Permitir acceso a usuarios autenticados" ON public.user_accounts;
-DROP POLICY IF EXISTS "Permitir lectura publica de user_accounts" ON public.user_accounts;
-DROP POLICY IF EXISTS "Permitir insercion y actualizacion de user_accounts" ON public.user_accounts;
-DROP POLICY IF EXISTS "Permitir todo en user_accounts" ON public.user_accounts;
-CREATE POLICY "Permitir todo en user_accounts" ON public.user_accounts FOR ALL USING (true);
-
--- Insertar credenciales de Administrador Maestro y Harold Anguiano Morales
 INSERT INTO public.user_accounts (id, name, username, email, password, role, custom_job_title, phone, whatsapp, active)
-VALUES 
+VALUES
   ('usr_master', 'Administrador Maestro MVL', 'admin_master', 'admin@mvlmaquinaria.com', 'Chevropar#1970', 'admin', 'Administrador Maestro', '5624222449', '5624222449', true),
   ('usr_haroldo', 'Harold Anguiano Morales', 'haroldo90', 'haroldo90@hotmail.com', 'Chevropar#1970', 'admin', 'Administrador General', '5624222449', '5624222449', true)
-ON CONFLICT (username) DO UPDATE 
-SET 
-  password = EXCLUDED.password,
-  role = EXCLUDED.role,
-  name = EXCLUDED.name,
-  email = EXCLUDED.email,
-  whatsapp = EXCLUDED.whatsapp;
+ON CONFLICT (username) DO UPDATE
+SET password = EXCLUDED.password, role = EXCLUDED.role, name = EXCLUDED.name, email = EXCLUDED.email, whatsapp = EXCLUDED.whatsapp;
 
--- 2. TABLA DE CONTROL DE GASTOS
+-- 2. FIRMAS CORPORATIVAS POR USUARIO
+CREATE TABLE IF NOT EXISTS public.user_signatures (
+  username TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  department TEXT DEFAULT 'Departamento ventas',
+  branch TEXT DEFAULT 'Sucursal León, Gto',
+  address TEXT DEFAULT 'Calle Jose Perez Marañon 118 col. San Jose del Consuelo II CP 37217',
+  mobile TEXT DEFAULT '',
+  email TEXT DEFAULT '',
+  phone TEXT DEFAULT '',
+  web TEXT DEFAULT 'www.mvl.solutions',
+  facebook TEXT DEFAULT '@MVLCONTROL',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 3. PERSONAL / STAFF
+CREATE TABLE IF NOT EXISTS public.staff (
+  id TEXT PRIMARY KEY DEFAULT ('stf_' || uuid_generate_v4()),
+  name TEXT NOT NULL,
+  username TEXT UNIQUE,
+  password TEXT DEFAULT 'Chevropar#1970',
+  email TEXT NOT NULL DEFAULT '',
+  phone TEXT,
+  whatsapp TEXT,
+  role TEXT NOT NULL DEFAULT 'technician',
+  custom_job_title TEXT,
+  active BOOLEAN NOT NULL DEFAULT true,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 4. CLIENTES, PLANTAS Y CONTACTOS
+CREATE TABLE IF NOT EXISTS public.clients (
+  id TEXT PRIMARY KEY DEFAULT ('cli_' || uuid_generate_v4()),
+  name TEXT NOT NULL,
+  company_name TEXT,
+  rfc TEXT,
+  email TEXT,
+  phone TEXT,
+  whatsapp TEXT,
+  address TEXT,
+  postal_code TEXT,
+  city TEXT,
+  giro TEXT,
+  industry_giro TEXT,
+  is_independent BOOLEAN DEFAULT false,
+  plants JSONB DEFAULT '[]'::jsonb,
+  contacts JSONB DEFAULT '[]'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 5. EQUIPOS Y MAQUINARIA
+CREATE TABLE IF NOT EXISTS public.equipment (
+  id TEXT PRIMARY KEY DEFAULT ('eq_' || uuid_generate_v4()),
+  client_id TEXT,
+  plant_id TEXT,
+  name TEXT NOT NULL,
+  brand TEXT NOT NULL DEFAULT '',
+  model TEXT DEFAULT '',
+  serial_number TEXT,
+  capacity TEXT,
+  voltage TEXT,
+  oil_type TEXT,
+  filters_required TEXT,
+  type TEXT DEFAULT 'compresor',
+  mode TEXT DEFAULT 'venta',
+  status TEXT DEFAULT 'active',
+  last_maintenance TEXT,
+  next_maintenance TEXT,
+  engine_hours NUMERIC DEFAULT 0,
+  data_plate_photo_url TEXT,
+  manual_pdf_url TEXT,
+  telemetry JSONB DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 6. INVENTARIO Y REFACCIONES
+CREATE TABLE IF NOT EXISTS public.inventory (
+  id TEXT PRIMARY KEY DEFAULT ('inv_' || uuid_generate_v4()),
+  code TEXT UNIQUE NOT NULL,
+  name TEXT NOT NULL,
+  category TEXT DEFAULT 'General',
+  brand TEXT,
+  part_number TEXT,
+  stock NUMERIC DEFAULT 0,
+  min_stock NUMERIC DEFAULT 1,
+  price NUMERIC(14,2) DEFAULT 0,
+  currency TEXT DEFAULT 'MXN',
+  unit TEXT DEFAULT 'pza',
+  compatible_codes JSONB DEFAULT '[]'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 7. ÓRDENES DE TRABAJO (OT)
+CREATE TABLE IF NOT EXISTS public.work_orders (
+  id TEXT PRIMARY KEY DEFAULT ('wo_' || uuid_generate_v4()),
+  code TEXT UNIQUE NOT NULL,
+  equipment_id TEXT,
+  client_id TEXT,
+  plant_id TEXT,
+  type TEXT DEFAULT 'preventive',
+  status TEXT DEFAULT 'pending',
+  scheduled_date TEXT,
+  engine_hours NUMERIC DEFAULT 0,
+  assigned_technician_id TEXT,
+  assigned_technician_name TEXT,
+  checklist JSONB DEFAULT '[]'::jsonb,
+  observations TEXT,
+  parts_used JSONB DEFAULT '[]'::jsonb,
+  signature TEXT,
+  signature_name TEXT,
+  date_completed TIMESTAMPTZ,
+  labor_hours NUMERIC DEFAULT 0,
+  labor_cost NUMERIC(14,2) DEFAULT 0,
+  approved_by_coordinator BOOLEAN DEFAULT false,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 8. COTIZACIONES PRINCIPALES
+CREATE TABLE IF NOT EXISTS public.quotes (
+  id TEXT PRIMARY KEY DEFAULT ('q_' || uuid_generate_v4()),
+  fol_num TEXT UNIQUE NOT NULL,
+  client_id TEXT,
+  client_name TEXT NOT NULL DEFAULT '',
+  client_rfc TEXT,
+  plant_name TEXT,
+  plant_address TEXT,
+  contact_name TEXT,
+  contact_role TEXT,
+  contact_email TEXT,
+  whatsapp TEXT,
+  date TEXT,
+  valid_until TEXT,
+  concept TEXT DEFAULT 'Cotización de Servicio y Refacciones',
+  items JSONB DEFAULT '[]'::jsonb,
+  items_table JSONB DEFAULT '[]'::jsonb,
+  subtotal NUMERIC(14,2) DEFAULT 0,
+  vat NUMERIC(14,2) DEFAULT 0,
+  tax NUMERIC(14,2) DEFAULT 0,
+  total NUMERIC(14,2) DEFAULT 0,
+  currency TEXT DEFAULT 'MXN',
+  status TEXT DEFAULT 'draft',
+  quote_category TEXT DEFAULT 'standard',
+  agent_name TEXT,
+  delivery_lead_time TEXT,
+  commercial_conditions TEXT,
+  scope_notes TEXT,
+  issuer_partner_id TEXT,
+  issuer_partner_name TEXT,
+  issuer_partner_rfc TEXT,
+  issuer_partner_business_name TEXT,
+  issuer_partner_address TEXT,
+  issuer_partner_phone TEXT,
+  agent_signature_url TEXT,
+  issuer_signature_url TEXT,
+  corporate_signature JSONB,
+  equipment_details JSONB DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 9. COTIZACIONES II / INDUSTRIALES
+CREATE TABLE IF NOT EXISTS public.quotes_ii (
+  id TEXT PRIMARY KEY DEFAULT ('q_ii_' || uuid_generate_v4()),
+  fol_num TEXT UNIQUE NOT NULL,
+  client_id TEXT,
+  client_name TEXT NOT NULL DEFAULT '',
+  client_rfc TEXT,
+  plant_name TEXT,
+  contact_name TEXT,
+  contact_email TEXT,
+  date TEXT,
+  valid_until TEXT,
+  concept TEXT NOT NULL DEFAULT '',
+  subtotal NUMERIC(14,2) DEFAULT 0,
+  tax NUMERIC(14,2) DEFAULT 0,
+  total NUMERIC(14,2) DEFAULT 0,
+  currency TEXT DEFAULT 'MXN',
+  status TEXT DEFAULT 'pendiente_revision',
+  quote_category TEXT DEFAULT 'personalizado',
+  agent_name TEXT,
+  delivery_lead_time TEXT,
+  commercial_conditions TEXT,
+  scope_notes TEXT,
+  issuer_partner_id TEXT,
+  issuer_partner_name TEXT,
+  issuer_partner_rfc TEXT,
+  issuer_partner_business_name TEXT,
+  issuer_partner_address TEXT,
+  issuer_partner_phone TEXT,
+  agent_signature_url TEXT,
+  issuer_signature_url TEXT,
+  corporate_signature JSONB,
+  equipment_details JSONB DEFAULT '{}'::jsonb,
+  items_table JSONB DEFAULT '[]'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 10. KITS DE CLIENTES
+CREATE TABLE IF NOT EXISTS public.customer_kits (
+  id TEXT PRIMARY KEY DEFAULT ('kit_' || uuid_generate_v4()),
+  client_id TEXT,
+  client_name TEXT NOT NULL DEFAULT '',
+  plant_name TEXT DEFAULT '',
+  equipment_model TEXT DEFAULT '',
+  serial_number TEXT DEFAULT '',
+  brand TEXT DEFAULT '',
+  description TEXT NOT NULL DEFAULT '',
+  part_number TEXT DEFAULT '',
+  price NUMERIC(14,2) DEFAULT 0,
+  currency TEXT DEFAULT 'MXN',
+  unit TEXT DEFAULT 'pza',
+  lead_time TEXT DEFAULT 'Inmediata',
+  in_stock BOOLEAN DEFAULT true,
+  stock_qty NUMERIC DEFAULT 0,
+  kit_category TEXT DEFAULT 'preventivo_2k',
+  is_active BOOLEAN DEFAULT true,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 11. CONTROL DE GASTOS
 CREATE TABLE IF NOT EXISTS public.expense_control (
   id TEXT PRIMARY KEY,
   project_description TEXT NOT NULL,
   client_name TEXT NOT NULL,
   agent_name TEXT NOT NULL,
-  invoice_date DATE,
+  invoice_date TEXT,
   invoice_number TEXT,
-  payment_date DATE,
+  payment_date TEXT,
   tax NUMERIC(14,2) DEFAULT 0,
   subtotal NUMERIC(14,2) DEFAULT 0,
   client_payment NUMERIC(14,2) DEFAULT 0,
   expenses NUMERIC(14,2) DEFAULT 0,
   utility NUMERIC(14,2) DEFAULT 0,
   savings NUMERIC(14,2) DEFAULT 0,
-  created_at TIMESTAMPTZ DEFAULT NOW()
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-ALTER TABLE public.expense_control ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Permitir todo en expense_control" ON public.expense_control;
-CREATE POLICY "Permitir todo en expense_control" ON public.expense_control FOR ALL USING (true);
-
--- 3. TABLA DE ÓRDENES DE COMPRA
+-- 12. ÓRDENES DE COMPRA
 CREATE TABLE IF NOT EXISTS public.purchase_orders (
   id TEXT PRIMARY KEY,
   order_number TEXT,
   code TEXT NOT NULL,
-  date DATE NOT NULL,
+  date TEXT NOT NULL,
   concept TEXT NOT NULL,
   utility NUMERIC(14,2) DEFAULT 0,
   savings NUMERIC(14,2) DEFAULT 0,
@@ -476,127 +677,10 @@ CREATE TABLE IF NOT EXISTS public.purchase_orders (
   victor_amount NUMERIC(14,2) DEFAULT 0,
   leo_amount NUMERIC(14,2) DEFAULT 0,
   riky_amount NUMERIC(14,2) DEFAULT 0,
-  created_at TIMESTAMPTZ DEFAULT NOW()
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-ALTER TABLE public.purchase_orders ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Permitir todo en purchase_orders" ON public.purchase_orders;
-CREATE POLICY "Permitir todo en purchase_orders" ON public.purchase_orders FOR ALL USING (true);
-
--- 4. TABLA DE CLIENTES Y PLANTAS
-CREATE TABLE IF NOT EXISTS public.clients (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  company_name TEXT NOT NULL,
-  rfc TEXT,
-  email TEXT,
-  phone TEXT,
-  whatsapp TEXT,
-  address TEXT,
-  postal_code TEXT,
-  city TEXT,
-  industry_giro TEXT,
-  plants JSONB DEFAULT '[]'::jsonb,
-  contacts JSONB DEFAULT '[]'::jsonb,
-  created_at TIMESTAMPTZ DEFAULT NOW()
-);
-
-ALTER TABLE public.clients ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Permitir todo en clients" ON public.clients;
-CREATE POLICY "Permitir todo en clients" ON public.clients FOR ALL USING (true);
-
--- 5. TABLA DE EQUIPOS
-CREATE TABLE IF NOT EXISTS public.equipment (
-  id TEXT PRIMARY KEY,
-  client_id TEXT,
-  plant_id TEXT,
-  name TEXT NOT NULL,
-  brand TEXT NOT NULL,
-  model TEXT,
-  serial_number TEXT,
-  oil_type TEXT,
-  capacity TEXT,
-  filters_required TEXT,
-  status TEXT DEFAULT 'active',
-  last_maintenance DATE,
-  next_maintenance DATE,
-  engine_hours NUMERIC DEFAULT 0,
-  telemetry JSONB DEFAULT '{}'::jsonb,
-  created_at TIMESTAMPTZ DEFAULT NOW()
-);
-
-ALTER TABLE public.equipment ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Permitir todo en equipment" ON public.equipment;
-CREATE POLICY "Permitir todo en equipment" ON public.equipment FOR ALL USING (true);
-
--- 6. TABLA DE ÓRDENES DE TRABAJO (OT)
-CREATE TABLE IF NOT EXISTS public.work_orders (
-  id TEXT PRIMARY KEY,
-  code TEXT NOT NULL,
-  equipment_id TEXT,
-  client_id TEXT,
-  plant_id TEXT,
-  type TEXT DEFAULT 'preventive',
-  status TEXT DEFAULT 'pending',
-  scheduled_date DATE,
-  engine_hours NUMERIC DEFAULT 0,
-  assigned_technician_id TEXT,
-  assigned_technician_name TEXT,
-  checklist JSONB DEFAULT '[]'::jsonb,
-  observations TEXT,
-  parts_used JSONB DEFAULT '[]'::jsonb,
-  signature TEXT,
-  date_completed TIMESTAMPTZ,
-  labor_hours NUMERIC DEFAULT 0,
-  labor_cost NUMERIC DEFAULT 0,
-  created_at TIMESTAMPTZ DEFAULT NOW()
-);
-
-ALTER TABLE public.work_orders ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Permitir todo en work_orders" ON public.work_orders;
-CREATE POLICY "Permitir todo en work_orders" ON public.work_orders FOR ALL USING (true);
-
--- 7. TABLA DE INVENTARIO Y REFACCIONES
-CREATE TABLE IF NOT EXISTS public.inventory (
-  id TEXT PRIMARY KEY,
-  code TEXT UNIQUE NOT NULL,
-  name TEXT NOT NULL,
-  brand TEXT,
-  category TEXT,
-  stock NUMERIC DEFAULT 0,
-  min_stock NUMERIC DEFAULT 0,
-  price NUMERIC(14,2) DEFAULT 0,
-  unit TEXT DEFAULT 'pza',
-  compatible_codes JSONB DEFAULT '[]'::jsonb,
-  created_at TIMESTAMPTZ DEFAULT NOW()
-);
-
-ALTER TABLE public.inventory ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Permitir todo en inventory" ON public.inventory;
-CREATE POLICY "Permitir todo en inventory" ON public.inventory FOR ALL USING (true);
-
--- 8. TABLA DE COTIZACIONES
-CREATE TABLE IF NOT EXISTS public.quotes (
-  id TEXT PRIMARY KEY,
-  fol_num TEXT UNIQUE NOT NULL,
-  client_id TEXT,
-  client_name TEXT,
-  date DATE,
-  items JSONB DEFAULT '[]'::jsonb,
-  subtotal NUMERIC(14,2) DEFAULT 0,
-  vat NUMERIC(14,2) DEFAULT 0,
-  total NUMERIC(14,2) DEFAULT 0,
-  status TEXT DEFAULT 'draft',
-  created_at TIMESTAMPTZ DEFAULT NOW()
-);
-
-ALTER TABLE public.quotes ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Permitir todo en quotes" ON public.quotes;
-CREATE POLICY "Permitir todo en quotes" ON public.quotes FOR ALL USING (true);
-
--- 9. TABLAS DE CATÁLOGO MAESTRO (Equipos, Refacciones y Categorías de Ventas)
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
-
+-- 13. CATÁLOGO MAESTRO
 CREATE TABLE IF NOT EXISTS public.catalog_categories (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   scope VARCHAR(50) NOT NULL,
@@ -616,7 +700,7 @@ CREATE TABLE IF NOT EXISTS public.catalog_items (
   brand VARCHAR(100) DEFAULT 'Multimarca',
   category VARCHAR(255) DEFAULT 'General',
   subcategory VARCHAR(255),
-  price NUMERIC(14, 2) DEFAULT 0.00 NOT NULL,
+  price NUMERIC(14,2) DEFAULT 0.00 NOT NULL,
   currency VARCHAR(10) DEFAULT 'MXN' NOT NULL,
   stock INTEGER DEFAULT 0 NOT NULL,
   min_stock INTEGER DEFAULT 1 NOT NULL,
@@ -634,28 +718,47 @@ CREATE TABLE IF NOT EXISTS public.catalog_items (
   updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 
--- Habilitar RLS en catálogo
-ALTER TABLE public.catalog_categories ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.catalog_items ENABLE ROW LEVEL SECURITY;
+-- 14. RLS Y POLÍTICAS EN TODAS LAS TABLAS
+DO $$
+DECLARE
+  t TEXT;
+  tables TEXT[] := ARRAY[
+    'user_accounts', 'user_signatures', 'staff', 'clients', 'equipment',
+    'inventory', 'work_orders', 'quotes', 'quotes_ii', 'customer_kits',
+    'expense_control', 'purchase_orders', 'catalog_categories', 'catalog_items'
+  ];
+BEGIN
+  FOREACH t IN ARRAY tables LOOP
+    EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY;', t);
+    EXECUTE format('DROP POLICY IF EXISTS "Permitir todo en %I" ON public.%I;', t, t);
+    EXECUTE format('CREATE POLICY "Permitir todo en %I" ON public.%I FOR ALL USING (true) WITH CHECK (true);', t, t);
+  END LOOP;
+END $$;
 
--- ELIMINAR CUALQUIER POLÍTICA PREVIA PARA EVITAR EL ERROR 42710 (policy already exists)
-DROP POLICY IF EXISTS "Lectura catalogo_items" ON public.catalog_items;
-DROP POLICY IF EXISTS "Escritura catalogo_items" ON public.catalog_items;
-DROP POLICY IF EXISTS "Permitir lectura del catálogo a usuarios autenticados" ON public.catalog_items;
-DROP POLICY IF EXISTS "Permitir inserción de catálogo" ON public.catalog_items;
-DROP POLICY IF EXISTS "Permitir actualización de catálogo" ON public.catalog_items;
-DROP POLICY IF EXISTS "Permitir borrado de catálogo" ON public.catalog_items;
-DROP POLICY IF EXISTS "Permitir todo en catalog_items" ON public.catalog_items;
+-- 15. BUCKET PÚBLICO PARA LOGO DE FACEBOOK (face/facebook.png)
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('face', 'face', true)
+ON CONFLICT (id) DO UPDATE SET public = true;
 
-DROP POLICY IF EXISTS "Lectura catalogo_categories" ON public.catalog_categories;
-DROP POLICY IF EXISTS "Escritura catalogo_categories" ON public.catalog_categories;
-DROP POLICY IF EXISTS "Permitir lectura de categorías a usuarios autenticados" ON public.catalog_categories;
-DROP POLICY IF EXISTS "Permitir gestión de categorías" ON public.catalog_categories;
-DROP POLICY IF EXISTS "Permitir todo en catalog_categories" ON public.catalog_categories;
+DROP POLICY IF EXISTS "Lectura publica bucket face" ON storage.objects;
+CREATE POLICY "Lectura publica bucket face"
+ON storage.objects FOR SELECT
+USING (bucket_id = 'face');
 
--- CREAR POLÍTICAS LIMPIAS
-CREATE POLICY "Permitir todo en catalog_items" ON public.catalog_items FOR ALL USING (true);
-CREATE POLICY "Permitir todo en catalog_categories" ON public.catalog_categories FOR ALL USING (true);
-
--- ¡LISTO! Tu base de datos Supabase está completamente configurada y lista para producción.
+-- 16. REALTIME EN TABLAS CLAVE
+DO $$
+DECLARE
+  t TEXT;
+  rt_tables TEXT[] := ARRAY['clients', 'equipment', 'staff', 'user_accounts', 'user_signatures', 'quotes', 'quotes_ii'];
+BEGIN
+  FOREACH t IN ARRAY rt_tables LOOP
+    BEGIN
+      EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I;', t);
+    EXCEPTION
+      WHEN duplicate_object THEN NULL;
+      WHEN undefined_object THEN NULL;
+    END;
+  END LOOP;
+END $$;
 `;
+
