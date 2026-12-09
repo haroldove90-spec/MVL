@@ -7,16 +7,17 @@ import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import { 
   Lock, User, Mail, Eye, EyeOff, ShieldCheck, 
-  AlertCircle, CheckCircle2, ArrowRight, KeyRound, Sparkles
+  AlertCircle, CheckCircle2, ArrowRight, KeyRound, Sparkles, FileText
 } from 'lucide-react';
 import { authenticateUser } from '../lib/authService';
 import { UserAccount } from '../types';
 
 interface LoginScreenProps {
   onLoginSuccess: (user: UserAccount) => void;
+  onOpenPresentation?: () => void;
 }
 
-export default function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
+export default function LoginScreen({ onLoginSuccess, onOpenPresentation }: LoginScreenProps) {
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -156,19 +157,31 @@ export default function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
           </button>
         </form>
 
-        {/* Footer Support */}
-        <div className="text-center pt-1 border-t border-slate-100">
-          <p className="text-[11px] text-slate-500 font-medium">
-            ¿Requieres dar de alta un empleado o recuperar acceso?
-          </p>
-          <a
-            href="https://wa.me/525624222449?text=Hola%2C%20necesito%20soporte%20o%20alta%20de%20usuario%20en%20MVL%20Control%20Industrial"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-[11px] text-[#0196C1] hover:underline font-bold inline-block mt-0.5"
-          >
-            Contactar al Administrador vía WhatsApp: 56-2422-2449
-          </a>
+        {/* Footer Support & Client Presentation PDF */}
+        <div className="text-center pt-3 border-t border-slate-100 space-y-3">
+          {onOpenPresentation && (
+            <button
+              type="button"
+              onClick={onOpenPresentation}
+              className="w-full py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+            >
+              <FileText className="w-4 h-4 text-[#0196C1]" />
+              <span>Presentación Ejecutiva y Manual de Usuario (PDF — 80%)</span>
+            </button>
+          )}
+          <div>
+            <p className="text-[11px] text-slate-500 font-medium">
+              ¿Requieres dar de alta un empleado o recuperar acceso?
+            </p>
+            <a
+              href="https://wa.me/525624222449?text=Hola%2C%20necesito%20soporte%20o%20alta%20de%20usuario%20en%20MVL%20Control%20Industrial"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[11px] text-[#0196C1] hover:underline font-bold inline-block mt-0.5"
+            >
+              Contactar al Administrador vía WhatsApp: 56-2422-2449
+            </a>
+          </div>
         </div>
       </motion.div>
     </div>

@@ -36,6 +36,7 @@ import AccountingDashboard from './components/AccountingDashboard';
 import PDFReportView from './components/PDFReportView';
 import PWAInstallBtn from './components/PWAInstallBtn';
 import LoginScreen from './components/LoginScreen';
+import SystemPresentationModal from './components/SystemPresentationModal';
 
 export default function App() {
   // --- Persistent core states ---
@@ -59,6 +60,7 @@ export default function App() {
   );
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [showPresentationModal, setShowPresentationModal] = useState(false);
 
   // Sync to local storage
   useEffect(() => { saveToStorage('mvl_clients', clients); }, [clients]);
@@ -232,9 +234,18 @@ export default function App() {
         />
       )}
 
+      {/* Executive Presentation & User Manual PDF Modal */}
+      <SystemPresentationModal
+        isOpen={showPresentationModal}
+        onClose={() => setShowPresentationModal(false)}
+      />
+
       {!currentUser ? (
         // ==================== REAL AUTHENTICATION / LOGIN SCREEN ====================
-        <LoginScreen onLoginSuccess={handleLoginSuccess} />
+        <LoginScreen
+          onLoginSuccess={handleLoginSuccess}
+          onOpenPresentation={() => setShowPresentationModal(true)}
+        />
       ) : (
         // ==================== FULLSCREEN APP WITH UNIVERSAL HEADER & SIDEBAR DRAWER ====================
         <div className="min-h-screen flex flex-col bg-[#F8FAFB]">
@@ -277,6 +288,16 @@ export default function App() {
               </div>
             </div>
             <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowPresentationModal(true)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#0196C1] hover:bg-[#017fa4] text-white text-[11px] font-bold rounded-lg shadow-sm cursor-pointer transition-colors"
+                title="Ver Presentación Ejecutiva y Descargar Manual en PDF"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">Manual y Avance PDF</span>
+                <span className="md:hidden">PDF</span>
+              </button>
               <span className="text-[10px] text-[#0196C1] font-mono font-bold bg-[#0196C1]/10 px-2 py-1 rounded hidden sm:inline-block">
                 @{currentUser?.username || 'admin'}
               </span>
@@ -646,6 +667,18 @@ export default function App() {
                   <p className="text-[9px] text-[#0196C1] font-mono truncate">@{currentUser?.username || 'usuario'}</p>
                 </div>
               </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setSidebarOpen(false);
+                  setShowPresentationModal(true);
+                }}
+                className="w-full py-2 px-3 bg-[#0196C1]/20 hover:bg-[#0196C1]/30 text-sky-300 border border-[#0196C1]/40 text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center justify-center gap-2 active:scale-98"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>Presentación y Manual PDF</span>
+              </button>
 
               <button
                 onClick={handleLogout}

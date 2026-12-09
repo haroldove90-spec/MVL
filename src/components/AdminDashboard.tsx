@@ -18,8 +18,9 @@ import {
   ShieldCheck, AlertTriangle, Building, Activity, FileText, Search, Edit2, Edit, X, Eye, RefreshCw,
   BookOpen, HelpCircle, Lightbulb, PlayCircle, CheckCircle2, ChevronRight, Info, Building2,
   Power, PowerOff, Copy, Send, Key, Database, LogOut, Check, Sparkles,
-  Compass, UserCheck, Wrench, FileCheck, ArrowRight, LayoutGrid, CheckCheck
+  Compass, UserCheck, Wrench, FileCheck, ArrowRight, LayoutGrid, CheckCheck, Download
 } from 'lucide-react';
+import { downloadSystemManualPdf } from '../lib/systemManualPdfGenerator';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts';
 import SalesCatalogModule from './SalesCatalogModule';
 import { Quote } from '../types';
@@ -1511,6 +1512,15 @@ export default function AdminDashboard({
               </p>
             </div>
             <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
+              <button
+                type="button"
+                onClick={() => downloadSystemManualPdf({ includeFullManual: true, progressPercent: 80 })}
+                className="inline-flex items-center gap-2 px-3.5 py-2 bg-[#0196C1] hover:bg-[#017fa4] text-white text-xs font-bold rounded-xl shadow-sm transition-all cursor-pointer"
+                title="Descargar Presentación Ejecutiva (80%) y Manual de Usuario en PDF"
+              >
+                <Download className="w-4 h-4" />
+                <span>Descargar Presentación y Manual PDF</span>
+              </button>
               <button
                 onClick={() => {
                   if (confirm('¿Desea vaciar la memoria caché del sistema y recargar la aplicación? Esto actualizará todos los módulos y listas con los datos frescos.')) {
