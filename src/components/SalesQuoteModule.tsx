@@ -16,7 +16,7 @@ import {
   fetchUserSignatureFromSupabase,
   persistUserSignatureToSupabase
 } from '../lib/dataSyncService';
-import { FACEBOOK_LOGO_URL } from '../lib/supabase';
+import { FACEBOOK_LOGO_URL, FACEBOOK_LOGO_FALLBACK_URL } from '../lib/supabase';
 import { getCurrentUser } from './../lib/authService';
 import { addNotification } from '../lib/notificationStore';
 import jsPDF from 'jspdf';
@@ -5894,7 +5894,14 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
                         <img
                           src={FACEBOOK_LOGO_URL}
                           alt="Facebook"
-                          onError={e => { e.currentTarget.style.display = 'none'; }}
+                          onError={e => {
+                            const img = e.currentTarget;
+                            if (img.src !== FACEBOOK_LOGO_FALLBACK_URL) {
+                              img.src = FACEBOOK_LOGO_FALLBACK_URL;
+                            } else {
+                              img.style.display = 'none';
+                            }
+                          }}
                           className="w-7 h-7 object-contain rounded-xs"
                         />
                         <p className="text-[10px] font-medium text-[#0196C1]">

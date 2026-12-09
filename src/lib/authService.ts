@@ -396,7 +396,7 @@ _Haz clic en el enlace ${url} para ingresar con tu usuario o correo electrónico
  */
 export const SUPABASE_SETUP_SQL = `-- ============================================================================
 -- MVL CONTROL Y MANTENIMIENTO INDUSTRIAL - ESQUEMA COMPLETO PARA SUPABASE
--- Proyecto: mvl@appdesignsoftware.com's Project (ublmbkaqfrlmhvzvlndo)
+-- Proyecto: mvl@appdesignproyectos.com's Project (vquibpskgoxtzaiphkac)
 -- ============================================================================
 
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
@@ -420,8 +420,7 @@ INSERT INTO public.user_accounts (id, name, username, email, password, role, cus
 VALUES
   ('usr_master', 'Administrador Maestro MVL', 'admin_master', 'admin@mvlmaquinaria.com', 'Chevropar#1970', 'admin', 'Administrador Maestro', '5624222449', '5624222449', true),
   ('usr_haroldo', 'Harold Anguiano Morales', 'haroldo90', 'haroldo90@hotmail.com', 'Chevropar#1970', 'admin', 'Administrador General', '5624222449', '5624222449', true)
-ON CONFLICT (username) DO UPDATE
-SET password = EXCLUDED.password, role = EXCLUDED.role, name = EXCLUDED.name, email = EXCLUDED.email, whatsapp = EXCLUDED.whatsapp;
+ON CONFLICT (username) DO NOTHING;
 
 -- 2. FIRMAS CORPORATIVAS POR USUARIO
 CREATE TABLE IF NOT EXISTS public.user_signatures (
@@ -735,15 +734,13 @@ BEGIN
   END LOOP;
 END $$;
 
--- 15. BUCKET PÚBLICO PARA LOGO DE FACEBOOK (face/facebook.png)
+-- 15. BUCKET PÚBLICO PARA LOGO DE FACEBOOK (face/logoface.png)
+-- Al ser bucket público, no requiere política SELECT de listado.
 INSERT INTO storage.buckets (id, name, public)
 VALUES ('face', 'face', true)
 ON CONFLICT (id) DO UPDATE SET public = true;
 
 DROP POLICY IF EXISTS "Lectura publica bucket face" ON storage.objects;
-CREATE POLICY "Lectura publica bucket face"
-ON storage.objects FOR SELECT
-USING (bucket_id = 'face');
 
 -- 16. REALTIME EN TABLAS CLAVE
 DO $$

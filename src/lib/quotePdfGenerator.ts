@@ -7,7 +7,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { Quote } from '../types';
 import { getCurrentUser } from './authService';
-import { FACEBOOK_LOGO_URL } from './supabase';
+import { FACEBOOK_LOGO_URL, FACEBOOK_LOGO_FALLBACK_URL } from './supabase';
 import { loadLocalUserSignature, getDefaultCorporateSignature, CorporateSignatureRecord } from './dataSyncService';
 
 let cachedLogoBase64: string | null = null;
@@ -46,10 +46,10 @@ async function getLogoBase64(): Promise<string | null> {
   return result;
 }
 
-// Helper to fetch Facebook logo from user's Supabase Storage bucket `face/facebook.png`
+// Helper to fetch Facebook logo from Supabase Storage bucket `face/facebook.png`
 async function getFacebookLogoBase64(): Promise<string | null> {
   if (cachedFacebookLogoBase64) return cachedFacebookLogoBase64;
-  const result = await fetchImageAsDataUrl([FACEBOOK_LOGO_URL]);
+  const result = await fetchImageAsDataUrl([FACEBOOK_LOGO_URL, FACEBOOK_LOGO_FALLBACK_URL]);
   if (result) cachedFacebookLogoBase64 = result;
   return result;
 }

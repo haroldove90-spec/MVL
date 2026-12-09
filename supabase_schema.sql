@@ -1,6 +1,6 @@
 -- ============================================================================
 -- MVL CONTROL Y MANTENIMIENTO INDUSTRIAL - ESQUEMA COMPLETO PARA SUPABASE
--- Proyecto: mvl@appdesignsoftware.com's Project (ublmbkaqfrlmhvzvlndo)
+-- Proyecto: mvl@appdesignproyectos.com's Project (vquibpskgoxtzaiphkac)
 -- ============================================================================
 -- Ejecuta este script completo en el SQL Editor de Supabase.
 -- Es 100% idempotente: puedes ejecutarlo en una base nueva o existente sin errores.
@@ -29,13 +29,7 @@ INSERT INTO public.user_accounts (id, name, username, email, password, role, cus
 VALUES
   ('usr_master', 'Administrador Maestro MVL', 'admin_master', 'admin@mvlmaquinaria.com', 'Chevropar#1970', 'admin', 'Administrador Maestro', '5624222449', '5624222449', true),
   ('usr_haroldo', 'Harold Anguiano Morales', 'haroldo90', 'haroldo90@hotmail.com', 'Chevropar#1970', 'admin', 'Administrador General', '5624222449', '5624222449', true)
-ON CONFLICT (username) DO UPDATE
-SET
-  password = EXCLUDED.password,
-  role = EXCLUDED.role,
-  name = EXCLUDED.name,
-  email = EXCLUDED.email,
-  whatsapp = EXCLUDED.whatsapp;
+ON CONFLICT (username) DO NOTHING;
 
 -- 3. TABLA DE FIRMAS CORPORATIVAS POR USUARIO (user_signatures)
 CREATE TABLE IF NOT EXISTS public.user_signatures (
@@ -411,15 +405,13 @@ BEGIN
   END LOOP;
 END $$;
 
--- 16. STORAGE BUCKET PÚBLICO PARA LOGO DE FACEBOOK (bucket: face -> facebook.png)
+-- 16. STORAGE BUCKET PÚBLICO PARA LOGO DE FACEBOOK (bucket: face -> logoface.png)
+-- Nota: Al ser bucket público, los archivos se sirven por URL directa sin necesitar política SELECT de listado.
 INSERT INTO storage.buckets (id, name, public)
 VALUES ('face', 'face', true)
 ON CONFLICT (id) DO UPDATE SET public = true;
 
 DROP POLICY IF EXISTS "Lectura publica bucket face" ON storage.objects;
-CREATE POLICY "Lectura publica bucket face"
-ON storage.objects FOR SELECT
-USING (bucket_id = 'face');
 
 -- 17. HABILITAR REALTIME EN TABLAS CLAVE (SEGURO / IDEMPOTENTE)
 DO $$

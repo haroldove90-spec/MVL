@@ -5,7 +5,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { UserCheck, ShieldCheck, Save, CheckCircle2, Cloud } from 'lucide-react';
-import { FACEBOOK_LOGO_URL } from '../lib/supabase';
+import { FACEBOOK_LOGO_URL, FACEBOOK_LOGO_FALLBACK_URL } from '../lib/supabase';
 
 export interface CorporateSignatureData {
   name: string;
@@ -241,7 +241,14 @@ export const DigitalSignaturePad: React.FC<DigitalSignaturePadProps> = ({
               <img
                 src={FACEBOOK_LOGO_URL}
                 alt="Facebook MVL"
-                onError={() => setFbLogoFailed(true)}
+                onError={e => {
+                  const img = e.currentTarget;
+                  if (img.src !== FACEBOOK_LOGO_FALLBACK_URL) {
+                    img.src = FACEBOOK_LOGO_FALLBACK_URL;
+                  } else {
+                    setFbLogoFailed(true);
+                  }
+                }}
                 className="w-8 h-8 object-contain rounded-sm"
               />
             ) : (
