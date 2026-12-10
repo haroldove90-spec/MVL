@@ -8,6 +8,7 @@ import { Client, Equipment, InventoryItem, Quote, QuoteItem, Staff, WorkOrder, I
 import { INITIAL_ISSUER_PARTNERS, INITIAL_CUSTOMER_KITS, loadFromStorage, saveToStorage } from '../mockData';
 import {
   persistQuoteIIToSupabase,
+  fetchQuotesIIFromSupabase,
   loadLocalUserSignature,
   saveLocalUserSignature,
   fetchUserSignatureFromSupabase,
@@ -18,13 +19,14 @@ import { addNotification } from '../lib/notificationStore';
 import { DigitalSignaturePad, CorporateSignatureData } from './DigitalSignaturePad';
 import { downloadQuoteAsPdf } from '../lib/quotePdfGenerator';
 import { SmartCombobox, SmartComboboxOption } from './SmartCombobox';
+import { QuoteFullDetailModal, isQuoteAuthorizedStatus } from './QuoteFullDetailModal';
 import { 
   FileText, Plus, Send, CheckCircle2, Clock, XCircle, 
   AlertTriangle, Phone, Mail, Building2, Upload, 
   FileCheck, Shield, DollarSign, Wrench, ChevronRight, Eye, Printer, X, Sparkles,
   Copy, Search, Filter, Check, RefreshCw, Cpu, Zap, ShoppingCart,
   Camera, FileDown, Layers, Award, BookmarkPlus, Hash, Edit3, Trash2,
-  SlidersHorizontal, Download, Settings, Box, Users
+  SlidersHorizontal, Download, Settings, Box, Users, Lock, MessageSquare
 } from 'lucide-react';
 
 interface SalesQuoteIIModuleProps {
@@ -52,7 +54,12 @@ export default function SalesQuoteIIModule({
 }: SalesQuoteIIModuleProps) {
   const activeLoggedUser = currentUser || getCurrentUser();
   const loggedUserName = activeLoggedUser?.name || 'Asesor MVL';
+  const activeRole = activeLoggedUser?.role || 'coordinator';
+  const isAdminUser = activeRole === 'admin';
   const [activeView, setActiveView] = useState<'form' | 'list'>(mode === 'list_only' ? 'list' : 'form');
+  const [selectedQuoteForPreview, setSelectedQuoteForPreview] = useState<Quote | null>(null);
+  const [isRefreshingQuotes, setIsRefreshingQuotes] = useState(false);
+  const [authLockNotice, setAuthLockNotice] = useState<string | null>(null);
 
   const [clients, setAllClients] = useState<Client[]>(() => {
     const stored = loadFromStorage<Client[]>('mvl_clients', propsClients);
@@ -192,17 +199,51 @@ export default function SalesQuoteIIModule({
     saveToStorage('mvl_quotes_ii', quotes);
   }, [quotes]);
 
+  const handleRefreshQuotesFromCloud = async () => {
+    setIsRefreshingQuotes(true);
+    try {
+      const cloudQuotes = await fetchQuotesIIFromSupabase();
+      if (cloudQuotes && cloudQuotes.length > 0) {
+        setQuotes(prev => {
+          const map = new Map<string, Quote>();
+          prev.forEach(q => map.set(q.id, q));
+          for (const cq of cloudQuotes) {
+            const existing = map.get(cq.id);
+            map.set(cq.id, existing ? {
+              ...existing,
+              ...cq,
+              itemsTable: cq.itemsTable && cq.itemsTable.length > 0 ? cq.itemsTable : existing.itemsTable,
+              equipmentDetails: cq.equipmentDetails || existing.equipmentDetails,
+              corporateSignature: cq.corporateSignature || existing.corporateSignature
+            } : cq);
+          }
+          const merged = Array.from(map.values()).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+          saveToStorage('mvl_quotes_ii', merged);
+          return merged;
+        });
+      }
+    } catch (err) {
+      console.warn('Could not sync quotes II from Supabase:', err);
+    } finally {
+      setIsRefreshingQuotes(false);
+    }
+  };
+
+  useEffect(() => {
+    handleRefreshQuotesFromCloud();
+  }, []);
+
   // Customer kits catalog for smart product/kit lookup
   const [customerKits] = useState<CustomerKitItem[]>(() =>
     loadFromStorage<CustomerKitItem[]>('mvl_customer_kits', INITIAL_CUSTOMER_KITS)
   );
 
-  // Form State (supports both registered catalog records & 100% manual free-text entry)
-  const [selectedClientId, setSelectedClientId] = useState(clients[0]?.id || '');
-  const [clientNameInput, setClientNameInput] = useState(clients[0]?.name || '');
-  const [clientRfcInput, setClientRfcInput] = useState(clients[0]?.rfc || '');
-  const [contactEmailInput, setContactEmailInput] = useState(clients[0]?.contacts?.[0]?.email || clients[0]?.email || '');
-  const selectedClient = clients.find(c => c.id === selectedClientId);
+  // Form State (100% clean by default — no prefilled sample client/fields)
+  const [selectedClientId, setSelectedClientId] = useState('');
+  const [clientNameInput, setClientNameInput] = useState('');
+  const [clientRfcInput, setClientRfcInput] = useState('');
+  const [contactEmailInput, setContactEmailInput] = useState('');
+  const selectedClient = selectedClientId ? clients.find(c => c.id === selectedClientId) : undefined;
 
   const [equipmentInput, setEquipmentInput] = useState('');
   const [selectedEquipmentObj, setSelectedEquipmentObj] = useState<Equipment | null>(null);
@@ -267,7 +308,7 @@ export default function SalesQuoteIIModule({
   };
 
   const [folNumInput, setFolNumInput] = useState(`COT-${new Date().getFullYear()}-0${quotes.length + 101}`);
-  const [quoteConcept, setQuoteConcept] = useState('Servicio preventivo de 6000 horas compresor industrial');
+  const [quoteConcept, setQuoteConcept] = useState('');
   const [quoteCurrency, setQuoteCurrency] = useState<'MXN' | 'USD'>('MXN');
   const [agentName, setAgentName] = useState<string>(loggedUserName);
 
@@ -277,11 +318,11 @@ export default function SalesQuoteIIModule({
     }
   }, [loggedUserName]);
 
-  const [plantName, setPlantName] = useState(clients[0]?.plants?.[0]?.name || clients[0]?.city || 'Planta Principal');
-  const [contactName, setContactName] = useState(clients[0]?.contacts?.[0]?.name || 'Gerencia de Mantenimiento');
-  const [deliveryTimeInput, setDeliveryTimeInput] = useState('De 2 a 3 semanas puestas en planta');
-  const [commercialTermsInput, setCommercialTermsInput] = useState('30 días de crédito a partir de la fecha de Orden de Compra.');
-  const [scopeNotesInput, setScopeNotesInput] = useState('• Servicios especializados de mantenimiento preventivo y correctivo.\n• Incluye refacciones originales y mano de obra técnica calificada.\n• Garantía de 3 a 6 meses en refacciones y servicio.');
+  const [plantName, setPlantName] = useState('');
+  const [contactName, setContactName] = useState('');
+  const [deliveryTimeInput, setDeliveryTimeInput] = useState('');
+  const [commercialTermsInput, setCommercialTermsInput] = useState('');
+  const [scopeNotesInput, setScopeNotesInput] = useState('');
   
   // Issuer Partners & User Signature persistence
   const [issuerPartners, setIssuerPartners] = useState<IssuerPartner[]>(() =>
@@ -403,11 +444,30 @@ export default function SalesQuoteIIModule({
     saveToStorage('mvl_quote_template_custom_presets', templatePresets);
   }, [templatePresets]);
 
-  // Items Table State initialized from active template preset
-  const [items, setItems] = useState<QuoteItem[]>(() => {
-    const initialPreset = templatePresets.preventivo_horas;
-    return initialPreset?.items ? JSON.parse(JSON.stringify(initialPreset.items)) : [];
-  });
+  // Items Table State (100% clean by default — user adds items manually or clicks a template)
+  const [items, setItems] = useState<QuoteItem[]>([]);
+
+  const resetNewQuoteForm = () => {
+    setEditingQuoteId(null);
+    setFolNumInput(`COT-${new Date().getFullYear()}-0${quotes.length + 101}`);
+    setSelectedClientId('');
+    setClientNameInput('');
+    setClientRfcInput('');
+    setContactEmailInput('');
+    setEquipmentInput('');
+    setSelectedEquipmentObj(null);
+    setSerialNumberInput('');
+    setQuoteConcept('');
+    setPlantName('');
+    setContactName('');
+    setDeliveryTimeInput('');
+    setCommercialTermsInput('');
+    setScopeNotesInput('');
+    setItems([]);
+    setQuoteCurrency('MXN');
+    setAgentName(loggedUserName || 'Asesor MVL');
+    setCorporateSignature(loadLocalUserSignature(usernameKey, activeLoggedUser));
+  };
 
   // --- SMART COMBOBOX CATALOG OPTIONS ---
   const clientOptions = useMemo<SmartComboboxOption<Client>[]>(() => {
@@ -879,14 +939,27 @@ export default function SalesQuoteIIModule({
   // Save & Emit Quote II
   const [successNotice, setSuccessNotice] = useState<string | null>(null);
 
+  const canCoordinatorUseQuoteActions = (q: Quote) => isAdminUser || isQuoteAuthorizedStatus(q.status);
+
+  const showAuthorizationRequiredNotice = (folNum?: string) => {
+    setAuthLockNotice(
+      `La cotización ${folNum ? `${folNum} ` : ''}está pendiente de autorización por Dirección. Los botones de Descargar PDF y WhatsApp se activarán al ser autorizada.`
+    );
+    setTimeout(() => setAuthLockNotice(null), 6000);
+  };
+
   const handleSaveAndEmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const resolvedClientName = (clientNameInput.trim() || selectedClient?.name || '').trim();
+    if (!resolvedClientName) {
+      setAuthLockNotice('⚠️ Por favor selecciona o escribe el nombre del cliente antes de registrar la cotización.');
+      return;
+    }
     if (!quoteConcept.trim() || items.length === 0) {
-      alert('Por favor ingrese el concepto y al menos una partida.');
+      setAuthLockNotice('⚠️ Por favor ingresa el concepto y agrega al menos una partida antes de registrar la cotización.');
       return;
     }
 
-    const resolvedClientName = clientNameInput.trim() || selectedClient?.name || 'Cliente Industrial';
     const quotePayload: Quote = {
       id: editingQuoteId || ('q_ii_' + Date.now()),
       folNum: folNumInput,
@@ -894,34 +967,34 @@ export default function SalesQuoteIIModule({
       clientName: resolvedClientName,
       date: new Date().toISOString().split('T')[0],
       validUntil: new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0],
-      concept: quoteConcept,
+      concept: quoteConcept.trim(),
       subtotal: calculatedSubtotal,
       tax: calculatedTax,
       total: calculatedTotal,
       currency: quoteCurrency,
-      status: 'pendiente_revision', // Requires admin review
+      status: isAdminUser ? 'autorizada' : 'pendiente_revision', // Coordinators always require Admin authorization
       quoteCategory: 'personalizado',
       agentName: agentName || selectedPartner?.name || loggedUserName,
-      plantName: plantName,
-      clientRfc: clientRfcInput.trim() || selectedClient?.rfc || 'XAXX010101000',
-      contactName: contactName,
-      contactEmail: contactEmailInput || selectedClient?.contacts?.[0]?.email || selectedClient?.email,
-      deliveryLeadTime: deliveryTimeInput,
-      commercialConditions: commercialTermsInput,
-      scopeNotes: scopeNotesInput,
+      plantName: plantName.trim() || undefined,
+      clientRfc: clientRfcInput.trim() || selectedClient?.rfc || '',
+      contactName: contactName.trim() || undefined,
+      contactEmail: contactEmailInput.trim() || selectedClient?.contacts?.[0]?.email || selectedClient?.email || undefined,
+      deliveryLeadTime: deliveryTimeInput.trim() || undefined,
+      commercialConditions: commercialTermsInput.trim() || undefined,
+      scopeNotes: scopeNotesInput.trim() || undefined,
       issuerPartnerId: selectedPartner.id,
       issuerPartnerName: selectedPartner.name,
       issuerPartnerRfc: selectedPartner.rfc,
       issuerPartnerBusinessName: selectedPartner.businessName,
       issuerPartnerAddress: selectedPartner.address,
       issuerPartnerPhone: selectedPartner.phone,
-      corporateSignature: corporateSignature || loadFromStorage(`mvl_corporate_signature_${usernameKey}`, undefined),
-      equipmentDetails: (selectedEquipmentObj || equipmentInput.trim())
+      corporateSignature: corporateSignature || loadLocalUserSignature(usernameKey, activeLoggedUser),
+      equipmentDetails: (selectedEquipmentObj || equipmentInput.trim() || serialNumberInput.trim())
         ? {
             equipmentType: selectedEquipmentObj ? (selectedEquipmentObj.type === 'secador' ? 'Secador' : selectedEquipmentObj.type === 'aire_acondicionado' ? 'Aire Acondicionado' : selectedEquipmentObj.type === 'compresor' ? 'Compresor' : 'Otros') : 'Otros',
             brand: selectedEquipmentObj ? selectedEquipmentObj.brand : equipmentInput.trim(),
             model: selectedEquipmentObj ? selectedEquipmentObj.model : '',
-            serialNumber: serialNumberInput.trim() || selectedEquipmentObj?.serialNumber || 'N/D',
+            serialNumber: serialNumberInput.trim() || selectedEquipmentObj?.serialNumber || '',
             capacity: selectedEquipmentObj?.capacity,
             voltage: selectedEquipmentObj?.voltage
           }
@@ -933,19 +1006,21 @@ export default function SalesQuoteIIModule({
       setQuotes(prev => {
         const updated = prev.map(q => q.id === editingQuoteId ? quotePayload : q);
         saveToStorage('mvl_quotes_ii', updated);
-        saveToStorage('mvl_quotes', updated);
         return updated;
       });
-      setSuccessNotice(`¡Cotización II ${folNumInput} actualizada con éxito!`);
+      setSuccessNotice(`✅ Cotización II ${folNumInput} actualizada y enviada a Dirección para autorización.`);
       setEditingQuoteId(null);
     } else {
       setQuotes(prev => {
         const updated = [quotePayload, ...prev];
         saveToStorage('mvl_quotes_ii', updated);
-        saveToStorage('mvl_quotes', updated);
         return updated;
       });
-      setSuccessNotice(`¡Cotización II ${folNumInput} generada y enviada a Dirección para autorización con éxito!`);
+      setSuccessNotice(
+        isAdminUser
+          ? `✅ Cotización II ${folNumInput} registrada con éxito.`
+          : `✅ Cotización II ${folNumInput} registrada y enviada a Dirección para autorización. El PDF y WhatsApp se habilitarán al ser autorizada.`
+      );
     }
 
     // Sync to cloud
@@ -957,25 +1032,53 @@ export default function SalesQuoteIIModule({
       title: editingQuoteId ? 'Cotización II Actualizada' : 'Nueva Cotización II Creada (Requiere Autorización)',
       message: `${loggedUserName || agentName} ${editingQuoteId ? 'actualizó' : 'generó'} la cotización ${folNumInput} (${resolvedClientName}) por $${calculatedTotal.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${quoteCurrency}.`,
       type: 'quote_pending',
+      quoteFolNum: folNumInput,
       targetRole: 'admin'
     });
 
+    resetNewQuoteForm();
     setActiveView('list');
   };
 
   const [isDownloadingPdf, setIsDownloadingPdf] = useState<string | null>(null);
 
   const handleDownloadPdf = async (q: Quote) => {
+    if (!canCoordinatorUseQuoteActions(q)) {
+      showAuthorizationRequiredNotice(q.folNum);
+      return;
+    }
     try {
       setIsDownloadingPdf(q.id);
       await downloadQuoteAsPdf(q);
       setSuccessNotice(`✅ Cotización ${q.folNum} descargada correctamente en PDF.`);
     } catch (e) {
       console.error('Error downloading PDF:', e);
-      alert('Error al generar el PDF. Por favor intente de nuevo.');
+      setAuthLockNotice('Error al generar el PDF. Por favor intente de nuevo.');
     } finally {
       setIsDownloadingPdf(null);
     }
+  };
+
+  const handleShareWhatsApp = async (q: Quote) => {
+    if (!canCoordinatorUseQuoteActions(q)) {
+      showAuthorizationRequiredNotice(q.folNum);
+      return;
+    }
+    handleDownloadPdf(q);
+    const phone = (q.whatsapp || '').replace(/\D/g, '');
+    const cleanPhone = phone.length === 10 ? `52${phone}` : phone;
+    const msg = `*MVL CONTROL INDUSTRIAL - COTIZACIÓN OFICIAL*\n\n` +
+      `Estimado cliente: *${q.clientName}*\n` +
+      `Folio: *${q.folNum}*\n` +
+      `Concepto: *${q.concept}*\n` +
+      `Total: *$${q.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${q.currency || 'MXN'}* (IVA Incluido)\n` +
+      (q.deliveryLeadTime ? `Tiempo de Entrega: *${q.deliveryLeadTime}*\n` : '') +
+      `Asesor Responsable: *${q.agentName || loggedUserName || 'Asesor Comercial MVL'}*\n\n` +
+      `📎 *Se adjunta documento oficial en PDF con desglose técnico y condiciones comerciales.*`;
+    const url = cleanPhone
+      ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`
+      : `https://api.whatsapp.com/send?text=${encodeURIComponent(msg)}`;
+    window.open(url, '_blank');
   };
 
   // Search & Filter State in List
@@ -1013,7 +1116,10 @@ export default function SalesQuoteIIModule({
         <div className="flex items-center gap-2 w-full sm:w-auto">
           <button
             type="button"
-            onClick={() => setActiveView('form')}
+            onClick={() => {
+              resetNewQuoteForm();
+              setActiveView('form');
+            }}
             className={`flex-1 sm:flex-none px-4 py-2.5 rounded-xl text-xs font-bold cursor-pointer transition-all flex items-center justify-center gap-1.5 ${
               activeView === 'form' 
                 ? 'bg-[#0196C1] text-white shadow-sm' 
@@ -1043,6 +1149,16 @@ export default function SalesQuoteIIModule({
             {successNotice}
           </span>
           <button onClick={() => setSuccessNotice(null)} className="text-emerald-600 hover:text-emerald-900 cursor-pointer">✕</button>
+        </div>
+      )}
+
+      {authLockNotice && (
+        <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl text-amber-900 text-xs font-bold flex items-center justify-between">
+          <span className="flex items-center gap-2">
+            <Lock className="w-4 h-4 text-amber-600 shrink-0" />
+            {authLockNotice}
+          </span>
+          <button onClick={() => setAuthLockNotice(null)} className="text-amber-600 hover:text-amber-900 cursor-pointer">✕</button>
         </div>
       )}
 
@@ -1511,10 +1627,20 @@ export default function SalesQuoteIIModule({
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
             <div>
               <h3 className="text-base font-black text-slate-900">Historial de Cotizaciones II & Expedientes Industriales</h3>
-              <p className="text-xs text-slate-500">Expediente completo de servicios preventivos, electromecánicos y refacciones especiales.</p>
+              <p className="text-xs text-slate-500">Consulta todos los datos y partidas capturadas. Los botones de PDF y WhatsApp se activan al ser autorizada por Dirección.</p>
             </div>
             
             <div className="flex items-center gap-2 w-full sm:w-auto">
+              <button
+                type="button"
+                onClick={handleRefreshQuotesFromCloud}
+                disabled={isRefreshingQuotes}
+                className="px-2.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold rounded-lg flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
+                title="Consultar autorizaciones recientes desde la nube"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-[#0196C1] ${isRefreshingQuotes ? 'animate-spin' : ''}`} />
+                {isRefreshingQuotes ? 'Actualizando...' : 'Actualizar Estatus'}
+              </button>
               <div className="relative flex-1 sm:w-64">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
                 <input
@@ -1529,61 +1655,110 @@ export default function SalesQuoteIIModule({
           </div>
 
           <div className="space-y-3">
-            {filteredQuotes.map(q => (
-              <div key={q.id} className="p-4 bg-slate-50 rounded-2xl border border-slate-200/80 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 hover:border-sky-300 transition-all">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-xs font-black text-[#0196C1] uppercase bg-sky-100 px-2 py-0.5 rounded">
-                      {q.folNum}
-                    </span>
-                    <span className="text-xs font-bold text-slate-900">{q.clientName}</span>
-                    <span className="text-[10px] text-slate-400">({q.date})</span>
-                    
-                    {q.status === 'autorizada' && (
-                      <span className="text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded">
-                        ✓ Autorizada
+            {filteredQuotes.map(q => {
+              const isUnlocked = canCoordinatorUseQuoteActions(q);
+              return (
+                <div key={q.id} className="p-4 bg-slate-50 rounded-2xl border border-slate-200/80 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 hover:border-sky-300 transition-all">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-black text-[#0196C1] uppercase bg-sky-100 px-2 py-0.5 rounded">
+                        {q.folNum}
                       </span>
-                    )}
-                    {q.status === 'pendiente_revision' && (
-                      <span className="text-[9px] font-black uppercase bg-amber-100 text-amber-800 px-2 py-0.5 rounded">
-                        ⏳ Pendiente de Revisión
-                      </span>
-                    )}
+                      <span className="text-xs font-bold text-slate-900">{q.clientName}</span>
+                      <span className="text-[10px] text-slate-400">({q.date})</span>
+                      
+                      {(q.status === 'autorizada' || q.status === 'approved') && (
+                        <span className="text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded">
+                          ✓ Autorizada
+                        </span>
+                      )}
+                      {(!q.status || q.status === 'pendiente_revision' || q.status === 'draft') && (
+                        <span className="text-[9px] font-black uppercase bg-amber-100 text-amber-800 px-2 py-0.5 rounded">
+                          ⏳ Pendiente de Revisión
+                        </span>
+                      )}
+                      {q.status === 'rejected' && (
+                        <span className="text-[9px] font-black uppercase bg-red-100 text-red-800 px-2 py-0.5 rounded">
+                          ❌ Rechazada
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs font-medium text-slate-700">{q.concept}</p>
+                    <p className="text-[10px] text-slate-400">
+                      Asesor: <strong>{q.agentName || 'Ventas'}</strong>
+                      {q.deliveryLeadTime ? <> • Entrega: <strong>{q.deliveryLeadTime}</strong></> : null}
+                      {' • '}Partidas: <strong>{q.itemsTable?.length || q.items?.length || 0}</strong>
+                    </p>
                   </div>
-                  <p className="text-xs font-medium text-slate-700">{q.concept}</p>
-                  <p className="text-[10px] text-slate-400">Asesor: <strong>{q.agentName}</strong> • Entrega: <strong>{q.deliveryLeadTime}</strong></p>
-                </div>
 
-                <div className="flex items-center justify-between md:justify-end gap-4 w-full md:w-auto shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-slate-200">
-                  <div className="text-left md:text-right">
-                    <span className="text-sm font-black text-slate-900">${(q.total || 0).toLocaleString('es-MX', { minimumFractionDigits: 2 })} {q.currency || 'MXN'}</span>
-                    <span className="text-[9px] text-slate-400 block">IVA incluido</span>
-                  </div>
+                  <div className="flex items-center justify-between md:justify-end gap-3 w-full md:w-auto shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-slate-200 flex-wrap">
+                    <div className="text-left md:text-right">
+                      <span className="text-sm font-black text-slate-900">${(q.total || 0).toLocaleString('es-MX', { minimumFractionDigits: 2 })} {q.currency || 'MXN'}</span>
+                      <span className="text-[9px] text-slate-400 block">IVA incluido</span>
+                    </div>
 
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => handleEditQuote(q)}
-                      className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[11px] font-black flex items-center gap-1 cursor-pointer shadow-xs transition-all"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" /> Editar
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadPdf(q)}
-                      disabled={isDownloadingPdf === q.id}
-                      className="px-3.5 py-1.5 bg-[#0196C1] hover:bg-[#017fa4] text-white rounded-lg text-[11px] font-black flex items-center gap-1.5 cursor-pointer shadow-xs transition-all disabled:opacity-50"
-                    >
-                      <Download className="w-3.5 h-3.5" /> {isDownloadingPdf === q.id ? 'Generando...' : 'Descargar PDF'}
-                    </button>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedQuoteForPreview(q)}
+                        className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                        title="Consultar todos los datos y partidas registradas"
+                      >
+                        <Eye className="w-3.5 h-3.5" /> Detalle
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleEditQuote(q)}
+                        className="px-2.5 py-1.5 bg-sky-50 hover:bg-sky-100 text-[#0196C1] border border-sky-200 rounded-lg text-[11px] font-black flex items-center gap-1 cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" /> Editar
+                      </button>
+
+                      {isUnlocked ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadPdf(q)}
+                            disabled={isDownloadingPdf === q.id}
+                            className="px-3 py-1.5 bg-[#0196C1] hover:bg-[#017fa4] text-white rounded-lg text-[11px] font-black flex items-center gap-1.5 cursor-pointer shadow-xs transition-all disabled:opacity-50"
+                          >
+                            <Download className="w-3.5 h-3.5" /> {isDownloadingPdf === q.id ? 'Generando...' : 'Descargar PDF'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleShareWhatsApp(q)}
+                            className="px-2.5 py-1.5 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg text-[11px] font-black flex items-center gap-1 cursor-pointer shadow-xs transition-all"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" /> WhatsApp
+                          </button>
+                        </>
+                      ) : (
+                        <span
+                          className="px-2.5 py-1.5 bg-amber-50 text-amber-800 border border-amber-200 rounded-lg text-[10px] font-black flex items-center gap-1"
+                          title="Pendiente de autorización por Dirección"
+                        >
+                          <Lock className="w-3 h-3 text-amber-600" /> PDF / WhatsApp bloqueados
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
         </div>
       )}
+
+      {/* FULL QUOTE DETAIL MODAL */}
+      <QuoteFullDetailModal
+        quote={selectedQuoteForPreview}
+        onClose={() => setSelectedQuoteForPreview(null)}
+        userRole={activeRole}
+        isDownloadingPdf={Boolean(selectedQuoteForPreview && isDownloadingPdf === selectedQuoteForPreview.id)}
+        onDownloadPdf={handleDownloadPdf}
+        onShareWhatsApp={handleShareWhatsApp}
+      />
 
       {/* TEMPLATE CUSTOMIZATION MODAL */}
       {showCustomizeModal && (

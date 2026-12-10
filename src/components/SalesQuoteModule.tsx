@@ -25,6 +25,7 @@ import { TechnicalDocViewerModal, TechnicalDocViewerModalProps } from './Technic
 import { SendQuoteEmailModal } from './SendQuoteEmailModal';
 import { DigitalSignaturePad, CorporateSignatureData } from './DigitalSignaturePad';
 import { SmartCombobox, SmartComboboxOption } from './SmartCombobox';
+import { QuoteFullDetailModal, isQuoteAuthorizedStatus } from './QuoteFullDetailModal';
 import { 
   FileText, Plus, UserPlus, Send, CheckCircle2, Clock, XCircle, 
   AlertTriangle, Phone, Mail, MessageSquare, Building2, Upload, 
@@ -32,7 +33,7 @@ import {
   Copy, Search, Filter, ArrowUpRight, Check, RefreshCw, Cpu, Zap, ShoppingCart,
   Camera, FileDown, Layers, Award, BookmarkPlus, FolderCheck, Hash, Edit3, Trash2,
   SlidersHorizontal, AlertCircle, HelpCircle, PackageCheck, CheckCheck, Edit, ShieldCheck, Activity,
-  Share2, Download, Settings, Box, Users
+  Share2, Download, Settings, Box, Users, Lock
 } from 'lucide-react';
 
 interface SalesQuoteModuleProps {
@@ -299,43 +300,68 @@ export default function SalesQuoteModule({
 }: SalesQuoteModuleProps) {
   const activeLoggedUser = currentUser || getCurrentUser();
   const loggedUserName = activeLoggedUser?.name || '';
+  const activeRole = activeLoggedUser?.role || 'coordinator';
+  const isAdminUser = activeRole === 'admin';
   const [quotes, setQuotes] = useState<Quote[]>(() =>
     loadFromStorage<Quote[]>('mvl_quotes', INITIAL_QUOTES)
   );
+  const [isRefreshingQuotes, setIsRefreshingQuotes] = useState(false);
 
   // Sync quotes to localStorage on every change
   useEffect(() => {
     saveToStorage('mvl_quotes', quotes);
   }, [quotes]);
 
-  // Sync quotes from Supabase on mount without overwriting local newly-created quotes
-  useEffect(() => {
-    fetchQuotesFromSupabase().then(cloudQuotes => {
-      if (cloudQuotes && cloudQuotes.length > 0) {
-        setQuotes(prev => {
-          const localMap = new Map(prev.map(q => [q.id, q]));
-          let hasNew = false;
-          for (const cq of cloudQuotes) {
-            if (!localMap.has(cq.id)) {
-              localMap.set(cq.id, cq);
-              hasNew = true;
-            }
-          }
-          if (hasNew) {
-            const merged = Array.from(localMap.values());
-            saveToStorage('mvl_quotes', merged);
-            return merged;
-          }
-          return prev;
+  // Merge cloud quotes (preserving local newly-created ones while applying Admin status/edit updates from Supabase)
+  const mergeCloudQuotesIntoLocal = (prev: Quote[], cloudQuotes: Quote[]): Quote[] => {
+    const map = new Map<string, Quote>();
+    prev.forEach(q => map.set(q.id, q));
+    for (const cq of cloudQuotes) {
+      const existing = map.get(cq.id);
+      if (!existing) {
+        map.set(cq.id, cq);
+      } else {
+        // Apply authoritative updates from Supabase (status, totals, items, notes, etc.)
+        map.set(cq.id, {
+          ...existing,
+          ...cq,
+          itemsTable: cq.itemsTable && cq.itemsTable.length > 0 ? cq.itemsTable : existing.itemsTable,
+          equipmentDetails: cq.equipmentDetails || existing.equipmentDetails,
+          corporateSignature: cq.corporateSignature || existing.corporateSignature,
+          supplyInstallationDetails: cq.supplyInstallationDetails || existing.supplyInstallationDetails,
+          policyDetails: cq.policyDetails || existing.policyDetails
         });
       }
-    }).catch(err => {
-      console.warn('Could not sync quotes from Supabase on mount:', err);
-    });
+    }
+    return Array.from(map.values()).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  };
+
+  const handleRefreshQuotesFromCloud = async () => {
+    setIsRefreshingQuotes(true);
+    try {
+      const cloudQuotes = await fetchQuotesFromSupabase();
+      if (cloudQuotes && cloudQuotes.length > 0) {
+        setQuotes(prev => {
+          const merged = mergeCloudQuotesIntoLocal(prev, cloudQuotes);
+          saveToStorage('mvl_quotes', merged);
+          return merged;
+        });
+      }
+    } catch (err) {
+      console.warn('Could not sync quotes from Supabase:', err);
+    } finally {
+      setIsRefreshingQuotes(false);
+    }
+  };
+
+  // Sync quotes from Supabase on mount
+  useEffect(() => {
+    handleRefreshQuotesFromCloud();
   }, []);
 
   const [isDownloadingPdf, setIsDownloadingPdf] = useState<string | null>(null);
   const [downloadSuccessNotice, setDownloadSuccessNotice] = useState<string | null>(null);
+  const [authLockNotice, setAuthLockNotice] = useState<string | null>(null);
 
   const [quickTemplates, setQuickTemplates] = useState<QuickTemplate[]>(() =>
     loadFromStorage<QuickTemplate[]>('mvl_quick_templates', DEFAULT_TEMPLATES)
@@ -357,7 +383,20 @@ export default function SalesQuoteModule({
   const [emailModalInitialTab, setEmailModalInitialTab] = useState<'compose' | 'settings'>('compose');
   const [postCreationPromptQuote, setPostCreationPromptQuote] = useState<Quote | null>(null);
 
+  const canCoordinatorUseQuoteActions = (q: Quote) => isAdminUser || isQuoteAuthorizedStatus(q.status);
+
+  const showAuthorizationRequiredNotice = (folNum?: string) => {
+    setAuthLockNotice(
+      `La cotización ${folNum ? `${folNum} ` : ''}está pendiente de autorización por Dirección. Los botones de PDF, WhatsApp y Correo se habilitarán en cuanto sea autorizada.`
+    );
+    setTimeout(() => setAuthLockNotice(null), 6000);
+  };
+
   const handleOpenEmailModal = (q: Quote, tab: 'compose' | 'settings' = 'compose') => {
+    if (tab === 'compose' && !canCoordinatorUseQuoteActions(q)) {
+      showAuthorizationRequiredNotice(q.folNum);
+      return;
+    }
     setEmailModalQuote(q);
     setEmailModalInitialTab(tab);
     setIsEmailModalOpen(true);
@@ -435,20 +474,20 @@ export default function SalesQuoteModule({
     manualUrl?: string | null;
   } | null>(null);
 
-  // Origin & Client Selection State
+  // Origin & Client Selection State (100% clean by default — no sample data)
   const [constanciaFileName, setConstanciaFileName] = useState<string | null>(null);
   const [quoteOrigin, setQuoteOrigin] = useState<'registrado' | 'nuevo' | 'publico_general'>('registrado');
   const [quoteType, setQuoteType] = useState<'vendedor' | 'cliente' | 'publico'>('vendedor');
-  const [publicClientName, setPublicClientName] = useState(clients[0]?.name || '');
-  const [selectedClientId, setSelectedClientId] = useState(clients[0]?.id || '');
+  const [publicClientName, setPublicClientName] = useState('');
+  const [selectedClientId, setSelectedClientId] = useState('');
   const [equipmentCatalogQuery, setEquipmentCatalogQuery] = useState('');
   const [selectedPlantId, setSelectedPlantId] = useState('');
-  const [selectedPlantName, setSelectedPlantName] = useState('Planta Principal');
+  const [selectedPlantName, setSelectedPlantName] = useState('');
   const [selectedPlantAddress, setSelectedPlantAddress] = useState('');
   const [selectedContactName, setSelectedContactName] = useState('');
   const [selectedContactRole, setSelectedContactRole] = useState('');
   const [selectedContactEmail, setSelectedContactEmail] = useState('');
-  const [crmGiro, setCrmGiro] = useState('Inyección de Plástico / Manufactura');
+  const [crmGiro, setCrmGiro] = useState('');
   const [clientEmail, setClientEmail] = useState('');
   const [clientWhatsapp, setClientWhatsapp] = useState('');
   const [concept, setConcept] = useState('');
@@ -496,14 +535,14 @@ export default function SalesQuoteModule({
   const [customServicePriceRequested, setCustomServicePriceRequested] = useState(false);
   const [customServiceNotes, setCustomServiceNotes] = useState('');
 
-  // Equipment Technical Data, Material Description & Attachments
+  // Equipment Technical Data, Material Description & Attachments (100% clean by default)
   const [selectedEquipmentId, setSelectedEquipmentId] = useState<string>('');
   const [eqType, setEqType] = useState<'Compresor' | 'Secador' | 'Aire Acondicionado' | 'Otros'>('Compresor');
-  const [eqBrand, setEqBrand] = useState('Kaeser');
-  const [eqModel, setEqModel] = useState('BSD 50');
-  const [eqSerial, setEqSerial] = useState('1030');
-  const [eqCapacity, setEqCapacity] = useState('50 HP');
-  const [eqVoltage, setEqVoltage] = useState('220V 3F');
+  const [eqBrand, setEqBrand] = useState('');
+  const [eqModel, setEqModel] = useState('');
+  const [eqSerial, setEqSerial] = useState('');
+  const [eqCapacity, setEqCapacity] = useState('');
+  const [eqVoltage, setEqVoltage] = useState('');
   const [eqMode, setEqMode] = useState<'venta' | 'renta' | 'servicio'>('servicio');
   const [materialDescription, setMaterialDescription] = useState('');
   const [isNewEquipmentOnTheFly, setIsNewEquipmentOnTheFly] = useState(false);
@@ -544,74 +583,34 @@ export default function SalesQuoteModule({
   const [showRejectModalQuote, setShowRejectModalQuote] = useState<Quote | null>(null);
   const [rejectionReasonInput, setRejectionReasonInput] = useState('');
 
-  // Policy Form State
+  // Policy Form State (100% clean by default — no sample rows)
   const [policyType, setPolicyType] = useState<'poliza_a' | 'poliza_b'>('poliza_a');
   const [policyVisitsPerYear, setPolicyVisitsPerYear] = useState<number>(3);
-  const [policyItems, setPolicyItems] = useState<QuoteItem[]>([
-    { partida: 1, description: 'Mantenimiento preventivo Minisplit 1 a 1.5 TR Alta prioridad', brand: 'Kaeser / Clima', quantity: 3, unit: 'servicio', partNumber: 'POL-01', catalogPrice: 1550, total: 13950, deliveryTime: 'A programar', inStock: true },
-    { partida: 2, description: 'Mantenimiento preventivo Minisplit 2 a 3 TR Alta prioridad', brand: 'Kaeser / Clima', quantity: 1, unit: 'servicio', partNumber: 'POL-02', catalogPrice: 1900, total: 5700, deliveryTime: 'A programar', inStock: true },
-    { partida: 3, description: 'Mantenimiento preventivo UPA de 4 a 10 TR Alta prioridad', brand: 'Clima Ind', quantity: 2, unit: 'servicio', partNumber: 'POL-03', catalogPrice: 3262, total: 19572, deliveryTime: 'A programar', inStock: true },
-    { partida: 4, description: 'Mantenimiento preventivo Minisplit 1 a 1.5 TR Baja prioridad', brand: 'Kaeser / Clima', quantity: 14, unit: 'servicio', partNumber: 'POL-04', catalogPrice: 1200, total: 33600, deliveryTime: 'A programar', inStock: true },
-    { partida: 5, description: 'Mantenimiento preventivo Minisplit 2 a 3 TR Baja prioridad', brand: 'Kaeser / Clima', quantity: 5, unit: 'servicio', partNumber: 'POL-05', catalogPrice: 1680, total: 16800, deliveryTime: 'A programar', inStock: true },
-    { partida: 6, description: 'Mantenimiento preventivo UPA de 4 a 10 TR Baja prioridad', brand: 'Clima Ind', quantity: 5, unit: 'servicio', partNumber: 'POL-06', catalogPrice: 2250, total: 22500, deliveryTime: 'A programar', inStock: true }
-  ]);
+  const [policyItems, setPolicyItems] = useState<QuoteItem[]>([]);
 
   // Policy Item Creation Inputs
   const [newPolicyDesc, setNewPolicyDesc] = useState('');
-  const [newPolicyRange, setNewPolicyRange] = useState('1 a 1.5 TR');
+  const [newPolicyRange, setNewPolicyRange] = useState('');
   const [newPolicyPriority, setNewPolicyPriority] = useState<'alta' | 'baja'>('alta');
   const [newPolicyQty, setNewPolicyQty] = useState<number>(1);
-  const [newPolicyPricePerVisit, setNewPolicyPricePerVisit] = useState<number>(1550);
-  const [newPolicyBrand, setNewPolicyBrand] = useState('Kaeser / Clima');
+  const [newPolicyPricePerVisit, setNewPolicyPricePerVisit] = useState<number>(0);
+  const [newPolicyBrand, setNewPolicyBrand] = useState('');
 
-  // Supply & Installation State (2 tables)
-  const [supplyEquipmentItems, setSupplyEquipmentItems] = useState<QuoteItem[]>([
-    { partida: 1, description: 'Suministro minisplit 1 TR frío 220vac', brand: 'YORK', quantity: 1, unit: 'pza', partNumber: 'SOLO FRIO', catalogPrice: 17409.28, total: 17409.28, deliveryTime: '1 a 4 semanas', inStock: false },
-    { partida: 2, description: 'Suministro de bomba de dren de condensados', brand: 'COLDTEK', quantity: 1, unit: 'pza', partNumber: 'N/A', catalogPrice: 2500, total: 2500, deliveryTime: '1 a 4 semanas', inStock: false },
-    { partida: 3, description: 'Instalación y preparación para bomba de dren', brand: 'MVL', quantity: 1, unit: 'servicio', partNumber: 'N/A', catalogPrice: 1600, total: 1600, deliveryTime: 'INMEDIATO', inStock: true },
-    { partida: 4, description: 'Instalación de unidad evaporadora y condensadora', brand: 'MVL', quantity: 1, unit: 'servicio', partNumber: 'N/A', catalogPrice: 5000, total: 5000, deliveryTime: 'INMEDIATO', inStock: true },
-    { partida: 5, description: 'Servicio de presurización con nitrógeno', brand: 'MVL', quantity: 1, unit: 'servicio', partNumber: 'N/A', catalogPrice: 1200, total: 1200, deliveryTime: 'INMEDIATO', inStock: true },
-    { partida: 6, description: 'Revisión de estanquedad', brand: 'MVL', quantity: 1, unit: 'servicio', partNumber: 'N/A', catalogPrice: 500, total: 500, deliveryTime: 'INMEDIATO', inStock: true },
-    { partida: 7, description: 'Compensación de gas refrigerante R-32', brand: 'MVL', quantity: 2, unit: 'kg', partNumber: 'N/A', catalogPrice: 1500, total: 3000, deliveryTime: 'INMEDIATO', inStock: true },
-    { partida: 8, description: 'Ajuste de cálculo sobrecalentamiento y subenfriamiento', brand: 'MVL', quantity: 1, unit: 'servicio', partNumber: 'N/A', catalogPrice: 850, total: 850, deliveryTime: 'INMEDIATO', inStock: true },
-    { partida: 9, description: 'Servicio de tubería de cobre y canalización', brand: 'MIRAGE', quantity: 2, unit: 'tramo', partNumber: 'N/A', catalogPrice: 1500, total: 3000, deliveryTime: 'INMEDIATO', inStock: true },
-    { partida: 10, description: 'Ménsula pared para condensador e instalación', brand: 'MVL', quantity: 1, unit: 'juego', partNumber: 'N/A', catalogPrice: 3350, total: 3350, deliveryTime: 'INMEDIATO', inStock: true }
-  ]);
-
-  const [supplyElectricalItems, setSupplyElectricalItems] = useState<QuoteItem[]>([
-    { partida: 1, description: 'Tubería 3/4 pared delgada', brand: 'OMEGA', quantity: 24, unit: 'tramo', partNumber: 'N/A', catalogPrice: 209.04, total: 5016.96, deliveryTime: 'INMEDIATO', inStock: true },
-    { partida: 2, description: 'Cable eléctrico 10 AWG 160 mts', brand: 'INDIANA', quantity: 1, unit: 'rollo', partNumber: 'N/A', catalogPrice: 5270, total: 5270, deliveryTime: 'INMEDIATO', inStock: true },
-    { partida: 3, description: 'Cable eléctrico 12 AWG 80 mts', brand: 'INDIANA', quantity: 1, unit: 'rollo', partNumber: 'N/A', catalogPrice: 2100, total: 2100, deliveryTime: 'INMEDIATO', inStock: true },
-    { partida: 4, description: 'Condulet OLB 13 mm pared delgada', brand: 'OMEGA', quantity: 12, unit: 'pza', partNumber: 'N/A', catalogPrice: 260, total: 3120, deliveryTime: 'INMEDIATO', inStock: true },
-    { partida: 5, description: 'Cople y Conector 13 mm pared delgada (24 pzas c/u)', brand: 'OMEGA', quantity: 2, unit: 'paq', partNumber: 'N/A', catalogPrice: 1020, total: 2040, deliveryTime: 'INMEDIATO', inStock: true },
-    { partida: 6, description: 'Interruptor 20 amp 2 polos SQD y Condulet C', brand: 'SQD/OMEGA', quantity: 1, unit: 'pza', partNumber: 'N/A', catalogPrice: 2096.56, total: 2096.56, deliveryTime: 'INMEDIATO', inStock: true },
-    { partida: 7, description: 'Soportería e insumos', brand: 'N/A', quantity: 1, unit: 'lote', partNumber: 'N/A', catalogPrice: 1500, total: 1500, deliveryTime: '1 a 2 días', inStock: true },
-    { partida: 8, description: 'Canalización y mano de obra eléctrica', brand: 'MVL', quantity: 1, unit: 'servicio', partNumber: 'N/A', catalogPrice: 12086.20, total: 12086.20, deliveryTime: '1 semana', inStock: true }
-  ]);
+  // Supply & Installation State (100% clean by default — no sample rows)
+  const [supplyEquipmentItems, setSupplyEquipmentItems] = useState<QuoteItem[]>([]);
+  const [supplyElectricalItems, setSupplyElectricalItems] = useState<QuoteItem[]>([]);
 
   const [supplyScopeList] = useState<string[]>([
-    '1. Suministro de equipo mini-split.',
-    '2. Instalación de evaporadora.',
-    '3. Instalación de condensadora.',
-    '4. Instalación de bomba de condensados.',
-    '5. Canalización de servicio de dren de condensados.',
-    '6. Canalización de servicio de tubería cobre.',
-    '7. Canalización de servicio eléctrico.',
-    '8. Pruebas de hermeticidad de tubería con nitrógeno.',
-    '9. Procedimiento de alto vacío en tubería para asegurar y alargar la vida útil del equipo hasta 250 Micrones.',
-    '10. Compensación de gas refrigerante con cálculos de sobre calentamiento y sub enfriamiento.',
-    '11. Pruebas de flujo de aire con anemómetro y termómetro.',
-    '12. Recomendaciones de servicios preventivos posteriores.'
+    '1. Suministro de equipo.',
+    '2. Instalación de unidad evaporadora y condensadora.',
+    '3. Pruebas de hermeticidad y puesta en marcha.'
   ]);
 
   // Currency Selection State
   const [quoteCurrency, setQuoteCurrency] = useState<'MXN' | 'USD'>('MXN');
 
-  // Standard Quote Items Linked to Inventory
-  const [standardItems, setStandardItems] = useState<QuoteItem[]>([
-    { partida: 1, description: 'Filtro de Aire Kaeser 6.2012.0', brand: 'Kaeser', quantity: 1, unit: 'pza', partNumber: '6.2012.0', catalogPrice: 1250, total: 1250, deliveryTime: 'Inmediata', inStock: true, stockQty: 8 },
-    { partida: 2, description: 'Aceite Sigma Fluid S-460 (19L)', brand: 'Kaeser', quantity: 1, unit: 'cubeta', partNumber: 'S-460', catalogPrice: 5400, total: 5400, deliveryTime: 'Inmediata', inStock: true, stockQty: 12 }
-  ]);
+  // Standard Quote Items Linked to Inventory (100% clean by default — no sample rows)
+  const [standardItems, setStandardItems] = useState<QuoteItem[]>([]);
 
   // Dynamic Add Item to Standard Quote
   const [selectedInventoryId, setSelectedInventoryId] = useState<string>('');
@@ -622,15 +621,13 @@ export default function SalesQuoteModule({
   const [customItemUnit, setCustomItemUnit] = useState('pza');
   const [customItemPrice, setCustomItemPrice] = useState(0);
 
-  // Commercial Conditions & Delivery Times
-  const [commercialConditions, setCommercialConditions] = useState<string>(
-    '1. Precios en Moneda Nacional (MXN) más 16% de IVA.\n2. Tiempo de entrega: DDP en planta cliente (según disponibilidad de inventario).\n3. Condiciones de pago: Crédito 30 días con Orden de Compra autorizada.\n4. Vigencia de la cotización: 30 días naturales a partir de su emisión.\n5. Garantía: 12 meses en refacciones originales instaladas por MVL y 90 días en mano de obra.'
-  );
+  // Commercial Conditions & Delivery Times (clean until filled or preset clicked)
+  const [commercialConditions, setCommercialConditions] = useState<string>('');
   const [scopeNotes, setScopeNotes] = useState<string>('');
   const [quoteStatus, setQuoteStatus] = useState<Quote['status']>('pendiente_revision');
-  const [deliveryLeadTimeOption, setDeliveryLeadTimeOption] = useState<'auto' | 'inmediato' | 'sobre_pedido' | 'manual'>('auto');
-  const [manualDeliveryTime, setManualDeliveryTime] = useState('Inmediata (Existencia en Almacén)');
-  const [clientRfcInput, setClientRfcInput] = useState('XAXX010101000');
+  const [deliveryLeadTimeOption, setDeliveryLeadTimeOption] = useState<'auto' | 'inmediato' | 'sobre_pedido' | 'manual'>('manual');
+  const [manualDeliveryTime, setManualDeliveryTime] = useState('');
+  const [clientRfcInput, setClientRfcInput] = useState('');
 
   // Form states for adding items to Supply & Installation tables
   const [newEqItemDesc, setNewEqItemDesc] = useState('');
@@ -667,7 +664,7 @@ export default function SalesQuoteModule({
   const [showSaveTemplateModal, setShowSaveTemplateModal] = useState(false);
   const [newTemplateName, setNewTemplateName] = useState('');
 
-  const selectedClient = clients.find(c => c.id === selectedClientId) || clients[0];
+  const selectedClient = selectedClientId ? clients.find(c => c.id === selectedClientId) : undefined;
 
   // Customer Kit Items linked to selected equipment (by serial, model, brand, or client)
   const linkedCustomerKitItems = useMemo(() => {
@@ -675,6 +672,8 @@ export default function SalesQuoteModule({
     const serialNorm = (eqSerial || '').replace(/[\s-_]/g, '').toLowerCase();
     const modelNorm = (eqModel || '').replace(/[\s-_]/g, '').toLowerCase();
     const clientNorm = (selectedClient?.name || '').toLowerCase();
+
+    if (!serialNorm && !modelNorm && !clientNorm) return [];
 
     return customerKits.filter(item => {
       const itemSerialNorm = (item.serialNumber || '').replace(/[\s-_]/g, '').toLowerCase();
@@ -694,7 +693,7 @@ export default function SalesQuoteModule({
     });
   }, [customerKits, eqSerial, eqModel, selectedClient]);
 
-  // Initialize client plants, address and contact on mount
+  // Populate client plants/contacts ONLY when user explicitly selects a client (not on blank form)
   useEffect(() => {
     if (selectedClient) {
       if (selectedClient.plants && selectedClient.plants.length > 0) {
@@ -702,8 +701,9 @@ export default function SalesQuoteModule({
         setSelectedPlantName(selectedClient.plants[0].name);
         setSelectedPlantAddress(selectedClient.plants[0].address ? `${selectedClient.plants[0].address}, ${selectedClient.plants[0].city || ''}` : selectedClient.plants[0].city || '');
       } else {
-        setSelectedPlantName('Planta Principal');
-        setSelectedPlantAddress(selectedClient.city || 'León, Gto.');
+        setSelectedPlantId('');
+        setSelectedPlantName('');
+        setSelectedPlantAddress(selectedClient.address || selectedClient.city || '');
       }
 
       if (selectedClient.contacts && selectedClient.contacts.length > 0) {
@@ -714,21 +714,65 @@ export default function SalesQuoteModule({
         setClientWhatsapp(c0.phone || selectedClient.phone || '');
         setClientEmail(c0.email || selectedClient.email || '');
       } else {
+        setSelectedContactName('');
+        setSelectedContactRole('');
+        setSelectedContactEmail('');
         setClientWhatsapp(selectedClient.phone || '');
         setClientEmail(selectedClient.email || '');
       }
     }
   }, [selectedClientId]);
 
-  // Ensure selectedClientId is valid and not empty whenever clients list is loaded or updated
-  useEffect(() => {
-    if (clients.length > 0) {
-      const isValid = clients.some(c => c.id === selectedClientId);
-      if (!selectedClientId || !isValid) {
-        handleClientChange(clients[0].id);
-      }
-    }
-  }, [clients]);
+  // Reset all fields to 100% clean state when starting a new quote
+  const resetNewQuoteForm = (category: 'standard' | 'poliza' | 'suministro_instalacion' | 'personalizado' = 'standard') => {
+    setEditingQuoteId(null);
+    setDraftSavedNotice(null);
+    setQuoteCategory(category);
+    setQuoteOrigin('registrado');
+    setQuoteType('vendedor');
+    setConstanciaFileName(null);
+    setSelectedClientId('');
+    setPublicClientName('');
+    setClientRfcInput('');
+    setSelectedPlantId('');
+    setSelectedPlantName('');
+    setSelectedPlantAddress('');
+    setSelectedContactName('');
+    setSelectedContactRole('');
+    setSelectedContactEmail('');
+    setCrmGiro('');
+    setClientEmail('');
+    setClientWhatsapp('');
+    setConcept('');
+    setDiscountPercent(0);
+    setSelectedEquipmentId('');
+    setEquipmentCatalogQuery('');
+    setEqType('Compresor');
+    setEqBrand('');
+    setEqModel('');
+    setEqSerial('');
+    setEqCapacity('');
+    setEqVoltage('');
+    setMaterialDescription('');
+    setIsNewEquipmentOnTheFly(false);
+    setDataPlatePhotoUrl(null);
+    setManualPdfUrl(null);
+    setStandardItems([]);
+    setPolicyItems([]);
+    setSupplyEquipmentItems([]);
+    setSupplyElectricalItems([]);
+    setCommercialConditions('');
+    setScopeNotes('');
+    setManualDeliveryTime('');
+    setDeliveryLeadTimeOption('manual');
+    setQuoteStatus('pendiente_revision');
+    setQuoteCurrency('MXN');
+    setMissingPrices([]);
+    setCustomServiceNotes('');
+    setCustomServicePriceRequested(false);
+    setAgentName(loggedUserName || 'Asesor MVL');
+    setCorporateSignature(loadLocalUserSignature(usernameKey, activeLoggedUser));
+  };
 
   // Deep-link for WhatsApp shared quote PDF preview (?quote=COT-2026-...)
   useEffect(() => {
@@ -1222,22 +1266,22 @@ export default function SalesQuoteModule({
     }
   };
 
-  // Handle client selection change: update selected equipment, plant and contact
+  // Handle client selection change: update selected equipment, plant and contact (no hardcoded sample fallbacks)
   const handleClientChange = (clientId: string) => {
     setSelectedClientId(clientId);
     setSelectedEquipmentId('');
     const foundClient = clients.find(c => c.id === clientId);
     if (foundClient) {
       setPublicClientName(foundClient.name || '');
-      setClientRfcInput(foundClient.rfc || 'XAXX010101000');
+      setClientRfcInput(foundClient.rfc || '');
       if (foundClient.plants && foundClient.plants.length > 0) {
         setSelectedPlantId(foundClient.plants[0].id);
         setSelectedPlantName(foundClient.plants[0].name);
         setSelectedPlantAddress(foundClient.plants[0].address ? `${foundClient.plants[0].address}, ${foundClient.plants[0].city || ''}` : foundClient.plants[0].city || '');
       } else {
         setSelectedPlantId('');
-        setSelectedPlantName('Planta Principal');
-        setSelectedPlantAddress(foundClient.city || 'León, Gto.');
+        setSelectedPlantName('');
+        setSelectedPlantAddress(foundClient.address || foundClient.city || '');
       }
 
       if (foundClient.contacts && foundClient.contacts.length > 0) {
@@ -1261,16 +1305,21 @@ export default function SalesQuoteModule({
       const firstEq = clientEqs[0];
       setSelectedEquipmentId(`client_eq_${firstEq.id}`);
       setEquipmentCatalogQuery(`${firstEq.brand} ${firstEq.model}${firstEq.serialNumber ? ` | Serie: ${firstEq.serialNumber}` : ''}`);
-      setEqBrand(firstEq.brand);
-      setEqModel(firstEq.model);
-      setEqSerial(firstEq.serialNumber || '1030');
-      setEqCapacity(firstEq.capacity || '50 HP');
-      setEqVoltage(firstEq.voltage || '220V 3F');
+      setEqBrand(firstEq.brand || '');
+      setEqModel(firstEq.model || '');
+      setEqSerial(firstEq.serialNumber || '');
+      setEqCapacity(firstEq.capacity || '');
+      setEqVoltage(firstEq.voltage || '');
       if (firstEq.type === 'compresor') setEqType('Compresor');
       else if (firstEq.type === 'secador') setEqType('Secador');
       else if (firstEq.type === 'aire_acondicionado') setEqType('Aire Acondicionado');
     } else {
       setEquipmentCatalogQuery('');
+      setEqBrand('');
+      setEqModel('');
+      setEqSerial('');
+      setEqCapacity('');
+      setEqVoltage('');
     }
   };
 
@@ -1596,7 +1645,7 @@ export default function SalesQuoteModule({
     }
   };
 
-  // Edit existing quote: populate all state and activate edit mode
+  // Edit existing quote: populate all state faithfully without inventing sample data
   const handleEditQuote = (q: Quote) => {
     setEditingQuoteId(q.id);
     setDraftSavedNotice(null);
@@ -1605,16 +1654,22 @@ export default function SalesQuoteModule({
     setMaterialDescription(q.materialDescription || q.supplyInstallationDetails?.materialDescription || '');
     setQuoteOrigin(q.quoteOrigin || 'registrado');
     setQuoteType(q.quoteType || 'vendedor');
-    setSelectedClientId(q.clientId || clients[0]?.id || '');
-    setPublicClientName(q.publicClientName || '');
-    setConcept(q.concept);
+    setSelectedClientId(q.clientId && clients.some(c => c.id === q.clientId) ? q.clientId : '');
+    setPublicClientName(q.publicClientName || q.clientName || '');
+    setClientRfcInput(q.clientRfc || '');
+    setConcept(q.concept || '');
     setAgentName(q.agentName || loggedUserName || 'Asesor MVL');
-    setSelectedPlantName(q.plantName || 'Planta Principal');
-    setCrmGiro(q.crmGiro || 'Manufactura');
+    setSelectedPlantName(q.plantName || '');
+    setSelectedPlantAddress(q.plantAddress || q.clientAddress || '');
+    setSelectedContactName(q.contactName || '');
+    setSelectedContactRole(q.contactRole || '');
+    setSelectedContactEmail(q.contactEmail || '');
+    setCrmGiro(q.crmGiro || '');
     setClientWhatsapp(q.whatsapp || '');
-    setClientEmail(q.clientEmail || '');
+    setClientEmail(q.clientEmail || q.contactEmail || '');
+    setManualDeliveryTime(q.deliveryLeadTime || '');
     setDiscountPercent(q.discountRequested || 0);
-    setCommercialConditions(q.commercialConditions || commercialConditions);
+    setCommercialConditions(q.commercialConditions || '');
     setScopeNotes(q.scopeNotes || '');
     setQuoteStatus(q.status || 'pendiente_revision');
     setQuoteCurrency(q.currency || 'MXN');
@@ -1629,36 +1684,48 @@ export default function SalesQuoteModule({
       setServiceHours(q.serviceHours as any);
     }
     if (q.equipmentDetails) {
-      setEqBrand(q.equipmentDetails.brand || 'Kaeser');
-      setEqModel(q.equipmentDetails.model || 'BSD 50');
-      setEqSerial(q.equipmentDetails.serialNumber || '1030');
-      setEqCapacity(q.equipmentDetails.capacity || '50 HP');
-      setEqVoltage(q.equipmentDetails.voltage || '220V 3F');
+      setEqBrand(q.equipmentDetails.brand || '');
+      setEqModel(q.equipmentDetails.model || '');
+      setEqSerial(q.equipmentDetails.serialNumber || '');
+      setEqCapacity(q.equipmentDetails.capacity || '');
+      setEqVoltage(q.equipmentDetails.voltage || '');
       if (q.equipmentDetails.equipmentType) {
         setEqType(q.equipmentDetails.equipmentType);
       }
+    } else {
+      setEqBrand('');
+      setEqModel('');
+      setEqSerial('');
+      setEqCapacity('');
+      setEqVoltage('');
     }
     if (q.itemsTable && q.itemsTable.length > 0) {
       if (q.quoteCategory === 'poliza') {
         setPolicyItems(q.itemsTable);
+        setStandardItems([]);
       } else {
         setStandardItems(q.itemsTable);
+        setPolicyItems([]);
       }
+    } else if (q.items && q.items.length > 0) {
+      setStandardItems(q.items);
+    } else {
+      setStandardItems([]);
+      setPolicyItems([]);
     }
     if (q.supplyInstallationDetails) {
       setSupplyEquipmentItems(q.supplyInstallationDetails.equipmentItems || []);
       setSupplyElectricalItems(q.supplyInstallationDetails.electricalItems || []);
+    } else {
+      setSupplyEquipmentItems([]);
+      setSupplyElectricalItems([]);
     }
     if (q.policyDetails) {
       setPolicyType(q.policyDetails.policyType || 'poliza_a');
       setPolicyVisitsPerYear(q.policyDetails.visitsPerYear || 3);
     }
-    if (q.equipmentPlatePhotoUrl) {
-      setDataPlatePhotoUrl(q.equipmentPlatePhotoUrl);
-    }
-    if (q.equipmentManualPdfUrl) {
-      setManualPdfUrl(q.equipmentManualPdfUrl);
-    }
+    setDataPlatePhotoUrl(q.equipmentPlatePhotoUrl || null);
+    setManualPdfUrl(q.equipmentManualPdfUrl || null);
     if (q.corporateSignature && typeof q.corporateSignature === 'object') {
       setCorporateSignature(q.corporateSignature);
     } else {
@@ -2026,6 +2093,12 @@ export default function SalesQuoteModule({
   const handleSaveQuote = (e: React.FormEvent, isDraftOrPendingInventory = false) => {
     e.preventDefault();
 
+    const resolvedClientName = (publicClientName || selectedClient?.name || '').trim();
+    if (!resolvedClientName) {
+      setDraftSavedNotice('⚠️ Por favor selecciona un cliente o escribe el nombre/razón social del cliente antes de guardar.');
+      return;
+    }
+
     let rawSubtotal = 0;
     let itemsToSave: QuoteItem[] = [];
 
@@ -2046,42 +2119,55 @@ export default function SalesQuoteModule({
       rawSubtotal = itemsToSave.reduce((sum, item) => sum + item.total, 0);
     }
 
+    if (!isDraftOrPendingInventory && itemsToSave.length === 0) {
+      setDraftSavedNotice('⚠️ Agrega al menos una partida (refacción, servicio o equipo) antes de registrar la cotización.');
+      return;
+    }
+
     const discountAmount = rawSubtotal * (discountPercent / 100);
     const subtotalWithDiscount = rawSubtotal - discountAmount;
     const tax = subtotalWithDiscount * 0.16;
     const total = subtotalWithDiscount + tax;
 
-    // Dynamic default concept according to selected options
+    const eqLabel = [eqBrand, eqModel].filter(Boolean).join(' ').trim();
+    const hasEquipmentInput = Boolean(eqBrand.trim() || eqModel.trim() || eqSerial.trim() || eqCapacity.trim() || eqVoltage.trim());
+
+    // Dynamic default concept according to selected options (without fake brands)
     let defaultConcept = '';
     if (quoteCategory === 'poliza') {
-      defaultConcept = `Cotización de Póliza de Mantenimiento Anual Equipos de Climatización (${policyType === 'poliza_a' ? 'Póliza Tipo A - Reparaciones no incluidas' : 'Póliza Tipo B - Reparaciones incluidas'})`;
+      defaultConcept = `Cotización de Póliza de Mantenimiento Anual (${policyType === 'poliza_a' ? 'Póliza Tipo A' : 'Póliza Tipo B'})`;
     } else if (quoteCategory === 'suministro_instalacion') {
       if (supplyType === 'solo_suministro') {
-        defaultConcept = `Cotización de Solo Suministro de Equipos & Materiales - ${eqBrand} ${eqModel}`;
+        defaultConcept = `Cotización de Suministro de Equipos y Materiales${eqLabel ? ` - ${eqLabel}` : ''}`;
       } else if (supplyType === 'solo_instalacion') {
-        defaultConcept = `Cotización de Mano de Obra e Instalación Especializada - ${eqBrand} ${eqModel}`;
+        defaultConcept = `Cotización de Mano de Obra e Instalación Especializada${eqLabel ? ` - ${eqLabel}` : ''}`;
       } else {
-        defaultConcept = `Cotización de Suministro e Instalación de ${eqType} ${eqBrand} ${eqModel} & Canalización Eléctrica`;
+        defaultConcept = `Cotización de Suministro e Instalación${eqLabel ? ` - ${eqType} ${eqLabel}` : ''}`;
       }
     } else if (quoteCategory === 'standard') {
       if (serviceTypeCategory === 'preventivo') {
-        defaultConcept = `Mantenimiento Preventivo (${serviceHours.toUpperCase()} Horas) - ${eqType} ${eqBrand} ${eqModel}`;
+        defaultConcept = `Mantenimiento Preventivo (${serviceHours.toUpperCase()} Horas)${eqLabel ? ` - ${eqType} ${eqLabel}` : ''}`;
       } else if (serviceTypeCategory === 'correctivo') {
-        defaultConcept = `Servicio Correctivo / Reparación de Falla - ${eqType} ${eqBrand} ${eqModel}`;
+        defaultConcept = `Servicio Correctivo / Reparación${eqLabel ? ` - ${eqType} ${eqLabel}` : ''}`;
       } else if (serviceTypeCategory === 'predictivo') {
-        defaultConcept = `Servicio Predictivo / Análisis Termográfico - ${eqType} ${eqBrand} ${eqModel}`;
+        defaultConcept = `Servicio Predictivo${eqLabel ? ` - ${eqType} ${eqLabel}` : ''}`;
       } else if (serviceTypeCategory === 'suministro_refacciones') {
-        defaultConcept = `Suministro de Refacciones Originales - ${eqType} ${eqBrand} ${eqModel}`;
+        defaultConcept = `Suministro de Refacciones${eqLabel ? ` - ${eqType} ${eqLabel}` : ''}`;
       } else {
-        defaultConcept = `Propuesta Especial de Servicio - ${eqType} ${eqBrand} ${eqModel}`;
+        defaultConcept = `Propuesta Especial de Servicio${eqLabel ? ` - ${eqType} ${eqLabel}` : ''}`;
       }
     } else {
-      defaultConcept = `Propuesta Económica Personalizada - ${eqType} ${eqBrand} ${eqModel}`;
+      defaultConcept = `Propuesta Económica Personalizada${eqLabel ? ` - ${eqLabel}` : ''}`;
     }
 
-    const finalStatus: Quote['status'] = isDraftOrPendingInventory 
-      ? 'draft' 
-      : discountPercent > 5 ? 'discount_requested' : 'sent';
+    // Coordinators ALWAYS submit as 'pendiente_revision' (or 'draft' if saving draft) so Admin must authorize
+    const resolvedStatus: Quote['status'] = isDraftOrPendingInventory
+      ? 'draft'
+      : isAdminUser
+      ? quoteStatus
+      : 'pendiente_revision';
+
+    const resolvedDeliveryTime = manualDeliveryTime.trim() || (deliveryLeadTimeOption === 'auto' ? calculatedDeliveryTime : '');
 
     if (editingQuoteId) {
       // Update existing quote in place
@@ -2089,13 +2175,13 @@ export default function SalesQuoteModule({
         if (existing.id === editingQuoteId) {
           const updatedQ: Quote = {
             ...existing,
-            concept: concept || defaultConcept,
-            clientId: quoteOrigin === 'publico_general' ? 'publico' : selectedClientId,
-            clientName: publicClientName || selectedClient?.name || 'Cliente',
+            concept: concept.trim() || defaultConcept,
+            clientId: quoteOrigin === 'publico_general' ? 'publico' : selectedClientId || 'manual_client',
+            clientName: resolvedClientName,
             subtotal: subtotalWithDiscount,
             tax,
             total,
-            status: isDraftOrPendingInventory ? 'draft' : quoteStatus,
+            status: resolvedStatus,
             scopeNotes: scopeNotes.trim() || undefined,
             quoteType,
             quoteOrigin,
@@ -2119,22 +2205,22 @@ export default function SalesQuoteModule({
             policyType: quoteCategory === 'poliza' ? policyType : undefined,
             serviceTypeCategory,
             customServicePriceRequested,
-            publicClientName,
+            publicClientName: resolvedClientName,
             discountRequested: discountPercent > 0 ? discountPercent : undefined,
             discountAmount: discountAmount > 0 ? discountAmount : undefined,
-            commercialConditions,
-            deliveryLeadTime: manualDeliveryTime || calculatedDeliveryTime,
+            commercialConditions: commercialConditions.trim() || undefined,
+            deliveryLeadTime: resolvedDeliveryTime || undefined,
             agentName: agentName || loggedUserName || 'Asesor MVL',
             clientAddress: selectedPlantAddress || selectedClient?.address || '',
-            clientRfc: clientRfcInput || selectedClient?.rfc || 'XAXX010101000',
-            plantName: selectedPlantName,
-            plantAddress: selectedPlantAddress,
-            contactName: selectedContactName,
-            contactRole: selectedContactRole,
-            contactEmail: selectedContactEmail,
-            crmGiro,
-            whatsapp: clientWhatsapp,
-            clientEmail,
+            clientRfc: clientRfcInput.trim() || selectedClient?.rfc || '',
+            plantName: selectedPlantName.trim() || undefined,
+            plantAddress: selectedPlantAddress.trim() || undefined,
+            contactName: selectedContactName.trim() || undefined,
+            contactRole: selectedContactRole.trim() || undefined,
+            contactEmail: selectedContactEmail.trim() || undefined,
+            crmGiro: crmGiro.trim() || undefined,
+            whatsapp: clientWhatsapp.trim() || undefined,
+            clientEmail: clientEmail.trim() || undefined,
             itemsTable: itemsToSave,
             policyDetails: quoteCategory === 'poliza' ? {
               policyType,
@@ -2150,16 +2236,16 @@ export default function SalesQuoteModule({
               electricalItems: supplyElectricalItems,
               scopeList: supplyScopeList
             } : undefined,
-            equipmentDetails: {
+            equipmentDetails: hasEquipmentInput ? {
               equipmentType: eqType,
-              brand: eqBrand,
-              model: eqModel,
-              serialNumber: eqSerial,
-              capacity: eqCapacity,
-              voltage: eqVoltage,
+              brand: eqBrand.trim(),
+              model: eqModel.trim(),
+              serialNumber: eqSerial.trim(),
+              capacity: eqCapacity.trim(),
+              voltage: eqVoltage.trim(),
               serviceType: serviceTypeCategory,
               mode: eqMode
-            },
+            } : undefined,
             missingPricesList: missingPrices.length > 0 ? missingPrices : undefined
           };
           return updatedQ;
@@ -2183,8 +2269,12 @@ export default function SalesQuoteModule({
         setDraftSavedNotice(null);
         setActiveView('list');
         if (targetQ) {
-          handleDownloadPdf(targetQ);
-          setDownloadSuccessNotice(`✅ Cotización ${targetQ.folNum} actualizada en el expediente y descargada automáticamente en PDF.`);
+          if (canCoordinatorUseQuoteActions(targetQ)) {
+            handleDownloadPdf(targetQ);
+            setDownloadSuccessNotice(`✅ Cotización ${targetQ.folNum} actualizada en el expediente y descargada en PDF.`);
+          } else {
+            setDownloadSuccessNotice(`✅ Cotización ${targetQ.folNum} actualizada y enviada a Dirección para autorización. El PDF y WhatsApp se habilitarán al ser autorizada.`);
+          }
           setPostCreationPromptQuote(targetQ);
         }
       }
@@ -2199,16 +2289,16 @@ export default function SalesQuoteModule({
     const newQ: Quote = {
       id: 'q_' + Date.now(),
       folNum,
-      clientId: quoteOrigin === 'publico_general' ? 'publico' : selectedClientId,
-      clientName: publicClientName || selectedClient?.name || 'Cliente',
+      clientId: quoteOrigin === 'publico_general' ? 'publico' : selectedClientId || 'manual_client',
+      clientName: resolvedClientName,
       date: new Date().toISOString().split('T')[0],
       validUntil: new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0],
-      concept: concept || defaultConcept,
+      concept: concept.trim() || defaultConcept,
       subtotal: subtotalWithDiscount,
       tax,
       total,
       currency: quoteCurrency,
-      status: isDraftOrPendingInventory ? 'draft' : quoteStatus,
+      status: resolvedStatus,
       scopeNotes: scopeNotes.trim() || undefined,
       quoteType,
       quoteOrigin,
@@ -2231,22 +2321,22 @@ export default function SalesQuoteModule({
       policyType: quoteCategory === 'poliza' ? policyType : undefined,
       serviceTypeCategory,
       customServicePriceRequested,
-      publicClientName,
+      publicClientName: resolvedClientName,
       discountRequested: discountPercent > 0 ? discountPercent : undefined,
       discountAmount: discountAmount > 0 ? discountAmount : undefined,
-      commercialConditions,
-      deliveryLeadTime: manualDeliveryTime || calculatedDeliveryTime,
+      commercialConditions: commercialConditions.trim() || undefined,
+      deliveryLeadTime: resolvedDeliveryTime || undefined,
       agentName: loggedUserName || agentName || 'Asesor MVL',
       clientAddress: selectedPlantAddress || selectedClient?.address || '',
-      clientRfc: clientRfcInput || selectedClient?.rfc || 'XAXX010101000',
-      plantName: selectedPlantName,
-      plantAddress: selectedPlantAddress,
-      contactName: selectedContactName,
-      contactRole: selectedContactRole,
-      contactEmail: selectedContactEmail,
-      crmGiro,
-      whatsapp: clientWhatsapp,
-      clientEmail,
+      clientRfc: clientRfcInput.trim() || selectedClient?.rfc || '',
+      plantName: selectedPlantName.trim() || undefined,
+      plantAddress: selectedPlantAddress.trim() || undefined,
+      contactName: selectedContactName.trim() || undefined,
+      contactRole: selectedContactRole.trim() || undefined,
+      contactEmail: selectedContactEmail.trim() || undefined,
+      crmGiro: crmGiro.trim() || undefined,
+      whatsapp: clientWhatsapp.trim() || undefined,
+      clientEmail: clientEmail.trim() || undefined,
       itemsTable: itemsToSave,
       policyDetails: quoteCategory === 'poliza' ? {
         policyType,
@@ -2268,26 +2358,26 @@ export default function SalesQuoteModule({
         medicalCertificates: medicalCerts,
         riskAssessmentForm: riskAssessment
       },
-      equipmentDetails: {
+      equipmentDetails: hasEquipmentInput ? {
         equipmentType: eqType,
-        brand: eqBrand,
-        model: eqModel,
-        serialNumber: eqSerial,
-        capacity: eqCapacity,
-        voltage: eqVoltage,
+        brand: eqBrand.trim(),
+        model: eqModel.trim(),
+        serialNumber: eqSerial.trim(),
+        capacity: eqCapacity.trim(),
+        voltage: eqVoltage.trim(),
         serviceType: serviceTypeCategory,
         mode: eqMode
-      },
+      } : undefined,
       missingPricesList: missingPrices.length > 0 ? missingPrices : undefined
     };
 
     // If new equipment on the fly, add to equipment database once
-    if (isNewEquipmentOnTheFly && setEquipment && !clientEquipments.some(e => e.serialNumber === eqSerial && e.brand === eqBrand)) {
+    if (isNewEquipmentOnTheFly && setEquipment && eqBrand.trim() && !clientEquipments.some(e => e.serialNumber === eqSerial && e.brand === eqBrand)) {
       const newEq: Equipment = {
         id: 'eq_' + Date.now(),
         clientId: selectedClientId,
         plantId: selectedClient?.plants?.[0]?.id || 'p_1',
-        name: `${eqBrand} ${eqModel}`,
+        name: `${eqBrand} ${eqModel}`.trim(),
         brand: eqBrand,
         model: eqModel,
         serialNumber: eqSerial || `SN-${Date.now().toString().slice(-4)}`,
@@ -2329,16 +2419,19 @@ export default function SalesQuoteModule({
       setEditingQuoteId(newQ.id);
       setDraftSavedNotice(`Borrador guardado correctamente con folio ${newQ.folNum}. Puedes continuar editando o ir al historial.`);
     } else {
-      setEditingQuoteId(null);
-      setDraftSavedNotice(null);
+      resetNewQuoteForm(quoteCategory);
       if (mode !== 'form_only') {
         setActiveView('list');
       } else {
-        setDraftSavedNotice(`✅ Cotización ${newQ.folNum} generada y enviada a revisión del Admin exitosamente.`);
+        setDraftSavedNotice(`✅ Cotización ${newQ.folNum} registrada y enviada a revisión de Dirección. El PDF y WhatsApp se habilitarán al ser autorizada.`);
       }
-      // Automatically download official PDF with 1-click and notify user
-      handleDownloadPdf(newQ);
-      setDownloadSuccessNotice(`✅ Cotización ${newQ.folNum} registrada con éxito y enviada a revisión del Admin.`);
+      // Only auto-download if user is Admin or quote is already authorized
+      if (canCoordinatorUseQuoteActions(newQ)) {
+        handleDownloadPdf(newQ);
+        setDownloadSuccessNotice(`✅ Cotización ${newQ.folNum} registrada y descargada en PDF.`);
+      } else {
+        setDownloadSuccessNotice(`✅ Cotización ${newQ.folNum} registrada y enviada a Dirección para autorización. Podrás descargarla o compartirla por WhatsApp en cuanto sea autorizada.`);
+      }
       setPostCreationPromptQuote(newQ);
     }
   };
@@ -2464,8 +2557,12 @@ export default function SalesQuoteModule({
     return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`;
   };
 
-  // Direct 1-click PDF download with crisp jsPDF/AutoTable generation (No print dialog, no blank screen)
+  // Direct 1-click PDF download with authorization gate for Coordinators
   const handleDownloadPdf = async (q: Quote) => {
+    if (!canCoordinatorUseQuoteActions(q)) {
+      showAuthorizationRequiredNotice(q.folNum);
+      return;
+    }
     try {
       setIsDownloadingPdf(q.id);
       await downloadQuoteAsPdf(q);
@@ -2473,14 +2570,18 @@ export default function SalesQuoteModule({
       setTimeout(() => setDownloadSuccessNotice(null), 4000);
     } catch (err) {
       console.error('Error generating quote PDF:', err);
-      alert('Ocurrió un inconveniente al generar el archivo PDF. Intente nuevamente.');
+      setAuthLockNotice('Ocurrió un inconveniente al generar el archivo PDF. Intente nuevamente.');
     } finally {
       setIsDownloadingPdf(null);
     }
   };
 
-  // Native PDF / Quote Sharing via Web Share API or WhatsApp Fallback (Downloads PDF automatically)
+  // Native PDF / Quote Sharing via Web Share API or WhatsApp Fallback (gated by authorization)
   const handleShareQuoteWhatsApp = async (q: Quote) => {
+    if (!canCoordinatorUseQuoteActions(q)) {
+      showAuthorizationRequiredNotice(q.folNum);
+      return;
+    }
     // 1. Download official PDF with 1-click
     handleDownloadPdf(q);
 
@@ -2491,7 +2592,7 @@ export default function SalesQuoteModule({
       `Folio: *${q.folNum}*\n` +
       `Concepto: *${q.concept}*\n` +
       `Total: *$${q.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${q.currency || 'MXN'}* (IVA Incluido)\n` +
-      `Tiempo de Entrega: *${q.deliveryLeadTime || 'Inmediata'}*\n` +
+      (q.deliveryLeadTime ? `Tiempo de Entrega: *${q.deliveryLeadTime}*\n` : '') +
       `Asesor Responsable: *${q.agentName || loggedUserName || 'Asesor Comercial MVL'}*\n` +
       `Socio Emisor: *${q.issuerPartnerBusinessName || 'MVL Control y Mantenimiento'}*\n\n` +
       `📎 *Se adjunta documento oficial en PDF con desglose técnico y condiciones comerciales.*\n\n` +
@@ -2515,8 +2616,12 @@ export default function SalesQuoteModule({
     window.open(url, '_blank');
   };
 
-  // Automated Gmail integration with pre-filled recipient, subject, summary & instant 1-click download
+  // Automated Gmail integration with authorization gate
   const handleSendQuoteGmail = (q: Quote) => {
+    if (!canCoordinatorUseQuoteActions(q)) {
+      showAuthorizationRequiredNotice(q.folNum);
+      return;
+    }
     const recipient = (q.contactEmail || q.clientEmail || '').trim();
     const subject = `Cotización Oficial MVL ${q.folNum} - ${q.concept} - ${q.clientName}`;
     const body = 
@@ -2528,7 +2633,7 @@ RESUMEN DE LA PROPUESTA:
 • Folio Oficial: ${q.folNum}
 • Concepto / Servicio: ${q.concept}
 • Inversión Total: $${q.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${q.currency || 'MXN'} (IVA Incluido)
-• Tiempo de Entrega: ${q.deliveryLeadTime || 'Inmediata'}
+• Tiempo de Entrega: ${q.deliveryLeadTime || 'Por confirmar'}
 • Asesor Comercial: ${q.agentName || loggedUserName || 'Asesor Comercial MVL'}
 • Razón Social Emisora: ${q.issuerPartnerBusinessName || 'MVL Maquinaria y Servicios Industriales S.A. de C.V.'}
 
@@ -2688,7 +2793,7 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
         <div className="flex flex-wrap gap-2 w-full lg:w-auto">
           <button
             onClick={() => {
-              setQuoteCategory('standard');
+              resetNewQuoteForm('standard');
               setActiveView('new_quote');
             }}
             className="flex-1 sm:flex-none px-3.5 py-2.5 bg-[#0196C1] hover:bg-[#017fa4] text-white text-xs font-black rounded-xl shadow-xs cursor-pointer flex items-center justify-center gap-1.5 transition-all"
@@ -2697,7 +2802,7 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
           </button>
           <button
             onClick={() => {
-              setQuoteCategory('poliza');
+              resetNewQuoteForm('poliza');
               setActiveView('new_quote');
             }}
             className="flex-1 sm:flex-none px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black rounded-xl shadow-xs cursor-pointer flex items-center justify-center gap-1.5 transition-all"
@@ -2706,7 +2811,7 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
           </button>
           <button
             onClick={() => {
-              setQuoteCategory('suministro_instalacion');
+              resetNewQuoteForm('suministro_instalacion');
               setActiveView('new_quote');
             }}
             className="flex-1 sm:flex-none px-3.5 py-2.5 bg-purple-600 hover:bg-purple-700 text-white text-xs font-black rounded-xl shadow-xs cursor-pointer flex items-center justify-center gap-1.5 transition-all"
@@ -3035,7 +3140,7 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
                     const exact = clients.find(c => c.name.toLowerCase() === val.trim().toLowerCase());
                     if (exact) {
                       handleClientChange(exact.id);
-                    } else if (val.trim()) {
+                    } else {
                       setSelectedClientId('');
                     }
                   }}
@@ -4804,23 +4909,30 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
             </div>
 
             {/* Estatus Operativo de la Cotización */}
-            <div className="p-3.5 bg-white rounded-xl border border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3">
+            <div className="p-3.5 bg-white rounded-xl border border-slate-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <Award className="w-4 h-4 text-[#0196C1]" />
                 <span className="text-xs font-black text-slate-700 uppercase">Estatus Operativo de la Cotización:</span>
               </div>
-              <select
-                value={quoteStatus}
-                onChange={e => setQuoteStatus(e.target.value as any)}
-                className="text-xs py-2 px-3 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 outline-none w-full sm:w-auto"
-              >
-                <option value="pendiente_revision">⏳ Pendiente de revisión</option>
-                <option value="autorizada">✅ Autorizada</option>
-                <option value="sent">📨 Emitida / Vigente</option>
-                <option value="approved">🏆 Aprobada con Orden de Compra</option>
-                <option value="draft">📝 Borrador</option>
-                <option value="rejected">❌ Rechazada</option>
-              </select>
+              {isAdminUser ? (
+                <select
+                  value={quoteStatus}
+                  onChange={e => setQuoteStatus(e.target.value as any)}
+                  className="text-xs py-2 px-3 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 outline-none w-full sm:w-auto"
+                >
+                  <option value="pendiente_revision">⏳ Pendiente de revisión</option>
+                  <option value="autorizada">✅ Autorizada</option>
+                  <option value="sent">📨 Emitida / Vigente</option>
+                  <option value="approved">🏆 Aprobada con Orden de Compra</option>
+                  <option value="draft">📝 Borrador</option>
+                  <option value="rejected">❌ Rechazada</option>
+                </select>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-black text-amber-800 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-xl">
+                  <Lock className="w-3.5 h-3.5 text-amber-600" />
+                  Pendiente de autorización por Dirección (PDF y WhatsApp se habilitan al aprobarse)
+                </span>
+              )}
             </div>
 
             {/* Alcances y Observaciones del Proyecto */}
@@ -4900,12 +5012,39 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
             </div>
           )}
 
+          {/* Authorization Lock Warning Banner */}
+          {authLockNotice && (
+            <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between gap-2 text-amber-900 text-xs font-bold">
+              <span className="flex items-center gap-2">
+                <Lock className="w-4 h-4 text-amber-600 shrink-0" />
+                {authLockNotice}
+              </span>
+              <button
+                type="button"
+                onClick={() => setAuthLockNotice(null)}
+                className="text-amber-600 hover:text-amber-900 cursor-pointer text-xs"
+              >
+                ✕
+              </button>
+            </div>
+          )}
+
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-slate-100 pb-3">
             <div>
               <h3 className="text-sm font-extrabold text-slate-800">Historial & Expediente de Cotizaciones Guardadas</h3>
-              <p className="text-[11px] text-slate-400">Expediente comercial completo con descarga oficial en PDF en 1 solo clic, aprobación con OC y duplicación</p>
+              <p className="text-[11px] text-slate-400">Consulta todos los datos y partidas registradas. Descarga PDF y comparte por WhatsApp al ser autorizada por Dirección.</p>
             </div>
             <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleRefreshQuotesFromCloud}
+                disabled={isRefreshingQuotes}
+                className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold rounded-lg flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                title="Consultar estatus actualizado de autorizaciones desde la nube"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-[#0196C1] ${isRefreshingQuotes ? 'animate-spin' : ''}`} />
+                {isRefreshingQuotes ? 'Actualizando...' : 'Actualizar Estatus'}
+              </button>
               <span className="text-xs font-bold text-[#0196C1] bg-sky-50 px-2.5 py-1 rounded-lg">
                 {filteredQuotes.length} de {quotes.length} Cotizaciones
               </span>
@@ -5063,24 +5202,35 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
                     </div>
 
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      {/* BOTÓN PRINCIPAL: DESCARGA DIRECTA DE PDF EN 1 SOLO CLIC */}
-                      <button
-                        type="button"
-                        onClick={() => handleDownloadPdf(q)}
-                        disabled={isDownloadingPdf === q.id}
-                        className="px-3 py-1.5 bg-[#0196C1] hover:bg-[#017fa4] text-white rounded-lg text-[11px] font-black flex items-center gap-1.5 cursor-pointer shadow-xs transition-all active:scale-95 disabled:opacity-50"
-                        title="Descargar cotización oficial en PDF con un solo clic"
-                      >
-                        <Download className="w-3.5 h-3.5 text-white" />
-                        {isDownloadingPdf === q.id ? 'Descargando...' : 'Descargar PDF'}
-                      </button>
+                      {canCoordinatorUseQuoteActions(q) ? (
+                        <>
+                          {/* BOTÓN PRINCIPAL: DESCARGA DIRECTA DE PDF (ACTIVO AL ESTAR AUTORIZADA) */}
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadPdf(q)}
+                            disabled={isDownloadingPdf === q.id}
+                            className="px-3 py-1.5 bg-[#0196C1] hover:bg-[#017fa4] text-white rounded-lg text-[11px] font-black flex items-center gap-1.5 cursor-pointer shadow-xs transition-all active:scale-95 disabled:opacity-50"
+                            title="Descargar cotización oficial en PDF con un solo clic"
+                          >
+                            <Download className="w-3.5 h-3.5 text-white" />
+                            {isDownloadingPdf === q.id ? 'Descargando...' : 'Descargar PDF'}
+                          </button>
+                        </>
+                      ) : (
+                        <span
+                          className="px-2.5 py-1.5 bg-amber-50 text-amber-800 border border-amber-200 rounded-lg text-[10px] font-black flex items-center gap-1"
+                          title="Pendiente de autorización por Dirección para descargar PDF o compartir por WhatsApp"
+                        >
+                          <Lock className="w-3 h-3 text-amber-600" /> PDF / WhatsApp bloqueados (Sin autorizar)
+                        </span>
+                      )}
 
-                      {/* Botón Ver Detalle (para consulta rápida sin abrir modal obligatorio) */}
+                      {/* Botón Ver Detalle Completo (todos los datos y partidas capturadas) */}
                       <button
                         type="button"
                         onClick={() => setSelectedQuoteForPreview(q)}
                         className="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer"
-                        title="Ver desglose detallado en pantalla"
+                        title="Consultar todos los datos y partidas de la cotización"
                       >
                         <Eye className="w-3.5 h-3.5 text-slate-500" /> Detalle
                       </button>
@@ -5095,8 +5245,8 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
                         <Edit className="w-3.5 h-3.5" /> Editar
                       </button>
 
-                      {/* Botón Aprobar con OC */}
-                      {q.status !== 'approved' && (
+                      {/* Botón Aprobar con OC (solo si ya está autorizada o es Admin) */}
+                      {q.status !== 'approved' && canCoordinatorUseQuoteActions(q) && (
                         <button
                           type="button"
                           onClick={() => setPoApprovalModalQuote(q)}
@@ -5130,23 +5280,27 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
                         <Copy className="w-3.5 h-3.5 text-slate-600" /> Duplicar
                       </button>
 
-                      <button
-                        type="button"
-                        onClick={() => handleOpenEmailModal(q)}
-                        className="p-1.5 bg-[#0196C1] hover:bg-[#017fa4] text-white rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors shadow-xs"
-                        title="Enviar cotización por correo electrónico con PDF adjunto al cliente"
-                      >
-                        <Mail className="w-3 h-3" /> Enviar Correo
-                      </button>
+                      {canCoordinatorUseQuoteActions(q) && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEmailModal(q)}
+                            className="p-1.5 bg-[#0196C1] hover:bg-[#017fa4] text-white rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors shadow-xs"
+                            title="Enviar cotización por correo electrónico con PDF adjunto al cliente"
+                          >
+                            <Mail className="w-3 h-3" /> Enviar Correo
+                          </button>
 
-                      <button
-                        type="button"
-                        onClick={() => handleShareQuoteWhatsApp(q)}
-                        className="p-1.5 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
-                        title="Descargar cotización en PDF y abrir WhatsApp"
-                      >
-                        <MessageSquare className="w-3 h-3" /> WhatsApp
-                      </button>
+                          <button
+                            type="button"
+                            onClick={() => handleShareQuoteWhatsApp(q)}
+                            className="p-1.5 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                            title="Descargar cotización en PDF y abrir WhatsApp"
+                          >
+                            <MessageSquare className="w-3 h-3" /> WhatsApp
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -5554,384 +5708,17 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
         </div>
       )}
 
-      {/* PDF DOCUMENT PREVIEW MODAL (Official Institutional PDF Layout) */}
-      {selectedQuoteForPreview && (
-        <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 z-50 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200">
-            {/* Modal Header Bar */}
-            <div className="sticky top-0 bg-slate-900 text-white p-4 rounded-t-2xl flex justify-between items-center z-10">
-              <div className="flex items-center gap-2">
-                <FileText className="w-5 h-5 text-[#0196C1]" />
-                <span className="text-xs font-extrabold uppercase tracking-wider">
-                  Vista Previa Formato Oficial MVL PDF ({selectedQuoteForPreview.folNum})
-                </span>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleShareQuoteWhatsApp(selectedQuoteForPreview)}
-                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors"
-                  title="Compartir cotización vía WhatsApp o Web Share"
-                >
-                  <Share2 className="w-3.5 h-3.5" /> Compartir por WhatsApp
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleOpenEmailModal(selectedQuoteForPreview)}
-                  className="px-3 py-1.5 bg-[#0196C1] hover:bg-[#017fa4] text-white text-xs font-bold rounded-lg flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors"
-                  title="Enviar cotización por correo electrónico con archivo PDF adjunto"
-                >
-                  <Mail className="w-3.5 h-3.5" /> Enviar por Correo con PDF
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleDownloadPdf(selectedQuoteForPreview)}
-                  disabled={isDownloadingPdf === selectedQuoteForPreview.id}
-                  className="px-3 py-1.5 bg-[#0196C1] hover:bg-[#017fa4] text-white text-xs font-black rounded-lg flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95 disabled:opacity-50"
-                  title="Descargar automáticamente la cotización oficial en PDF"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  {isDownloadingPdf === selectedQuoteForPreview.id ? 'Descargando...' : 'Descargar PDF Oficial'}
-                </button>
-                <button
-                  onClick={() => setSelectedQuoteForPreview(null)}
-                  className="p-1.5 text-slate-400 hover:text-white rounded-lg cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-            </div>
-
-            {/* Document Content Box */}
-            <div id="printable-quote-area" className="p-8 space-y-6 text-slate-800 text-xs font-sans bg-white print:p-0">
-              {/* PDF HEADER CON LOGOTIPO INSTITUCIONAL */}
-              <div className="border-b border-slate-200 pb-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-6">
-                <div className="space-y-1 flex-1 min-w-0 pr-2">
-                  <div className="flex items-center gap-3.5">
-                    <img
-                      src="/mvl.png"
-                      alt="Logo Oficial MVL"
-                      className="h-14 w-auto max-w-[125px] object-contain shrink-0"
-                      onError={(e) => {
-                        (e.currentTarget as HTMLElement).style.display = 'none';
-                      }}
-                    />
-                    <div className="min-w-0">
-                      <h1 className="text-sm sm:text-base font-black text-slate-900 tracking-tight truncate">
-                        {selectedQuoteForPreview.issuerPartnerBusinessName || 'MVL Control y Mantenimiento'}
-                      </h1>
-                      <p className="text-[10px] text-slate-700 font-bold truncate">
-                        Razón Social: {selectedQuoteForPreview.issuerPartnerName || 'Víctor Pedro Ramírez Barrios'} | RFC: <span className="font-mono">{selectedQuoteForPreview.issuerPartnerRfc || 'RABV891002TF6'}</span>
-                      </p>
-                      <p className="text-[10px] text-slate-500 truncate">RÉGIMEN FISCAL: 612 Personas Físicas con Actividades Empresariales y Profesionales / MVL Maquinaria</p>
-                      <p className="text-[10px] text-slate-500 truncate">José Pérez Marañón #118 B, San José del Consuelo II, CP 37217, León, Guanajuato</p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="text-left sm:text-right bg-sky-50 p-3 rounded-xl border border-sky-100 shrink-0 min-w-[185px]">
-                  <span className="text-[10px] font-extrabold text-[#0196C1] uppercase block">COTIZACIÓN INSTITUCIONAL</span>
-                  <span className="text-sm font-black text-slate-900">{selectedQuoteForPreview.folNum}</span>
-                  <p className="text-[10px] text-slate-500 font-bold mt-1">León, Gto. A {selectedQuoteForPreview.date}</p>
-                </div>
-              </div>
-
-              {/* CLIENT & SERVICE INFO BOX */}
-              <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div>
-                    <span className="text-[9px] font-extrabold text-slate-400 uppercase block">Cliente / Razón Social</span>
-                    <span className="text-xs font-bold text-slate-800 block">{selectedQuoteForPreview.clientName}</span>
-                    <span className="text-[10px] font-mono text-slate-500 font-bold block">
-                      RFC: {selectedQuoteForPreview.clientRfc || selectedClient?.rfc || 'XAXX010101000'}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[9px] font-extrabold text-slate-400 uppercase block">Empresa / Sucursal</span>
-                    <span className="text-xs font-bold text-slate-800 block">{selectedQuoteForPreview.plantName || 'Planta Principal'}</span>
-                  </div>
-                  <div>
-                    <span className="text-[9px] font-extrabold text-slate-400 uppercase block">Horómetro / Servicio</span>
-                    <span className="text-xs font-bold text-[#0196C1] block">
-                      {selectedQuoteForPreview.serviceHours ? `${selectedQuoteForPreview.serviceHours} Horas Operación` : (selectedQuoteForPreview.serviceTypeCategory?.toUpperCase() || 'Estándar')}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[9px] font-extrabold text-slate-400 uppercase block">Tiempo de Entrega</span>
-                    <span className="text-xs font-bold text-emerald-700 block">{selectedQuoteForPreview.deliveryLeadTime || 'Inmediata'}</span>
-                  </div>
-                </div>
-
-                {/* Extensión de datos de contacto y domicilio de planta */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-200/80 text-[11px]">
-                  <div>
-                    <span className="text-[9px] font-extrabold text-slate-400 uppercase block">Dirección Fiscal / Entrega</span>
-                    <span className="font-medium text-slate-700 block">{selectedQuoteForPreview.clientAddress || selectedQuoteForPreview.plantAddress || selectedClient?.address || 'León, Guanajuato'}</span>
-                  </div>
-                  <div>
-                    <span className="text-[9px] font-extrabold text-slate-400 uppercase block">Contacto en Planta</span>
-                    <span className="font-medium text-slate-700 block">
-                      {selectedQuoteForPreview.contactName ? `${selectedQuoteForPreview.contactName} (${selectedQuoteForPreview.contactRole || 'Contacto'})` : (selectedQuoteForPreview.whatsapp || 'N/D')}
-                      {selectedQuoteForPreview.whatsapp && <span className="text-slate-500 block text-[10px]">Tel: {selectedQuoteForPreview.whatsapp}</span>}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[9px] font-extrabold text-slate-400 uppercase block">Asesor Responsable</span>
-                    <span className="font-bold text-slate-800 block">{selectedQuoteForPreview.agentName || loggedUserName || 'Asesor Comercial MVL'}</span>
-                    {selectedQuoteForPreview.crmGiro && <span className="text-slate-500 block text-[10px]">Giro: {selectedQuoteForPreview.crmGiro}</span>}
-                  </div>
-                </div>
-              </div>
-
-              {/* DATOS TÉCNICOS Y SERIE DEL EQUIPO */}
-              {selectedQuoteForPreview.equipmentDetails && (
-                <div className="p-3 bg-slate-50/70 rounded-xl border border-slate-200 text-xs grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  <div>
-                    <span className="text-[9px] font-extrabold text-slate-400 uppercase block">Equipo / Marca</span>
-                    <span className="font-bold text-slate-800">{selectedQuoteForPreview.equipmentDetails.brand} {selectedQuoteForPreview.equipmentDetails.model}</span>
-                  </div>
-                  <div>
-                    <span className="text-[9px] font-extrabold text-slate-400 uppercase block">No. de Serie</span>
-                    <span className="font-mono font-black text-[#0196C1]">{selectedQuoteForPreview.equipmentDetails.serialNumber || '1030'}</span>
-                  </div>
-                  <div>
-                    <span className="text-[9px] font-extrabold text-slate-400 uppercase block">Capacidad / Voltaje</span>
-                    <span className="font-bold text-slate-800">{selectedQuoteForPreview.equipmentDetails.capacity || '50 HP'} - {selectedQuoteForPreview.equipmentDetails.voltage || '220V'}</span>
-                  </div>
-                  <div>
-                    <span className="text-[9px] font-extrabold text-slate-400 uppercase block">Tipo</span>
-                    <span className="font-bold text-slate-800">{selectedQuoteForPreview.equipmentDetails.equipmentType || 'Compresor'}</span>
-                  </div>
-                </div>
-              )}
-
-              {/* TECHNICAL ATTACHMENTS BADGES (IF ANY) */}
-              {(selectedQuoteForPreview.equipmentPlatePhotoUrl || selectedQuoteForPreview.equipmentManualPdfUrl) && (
-                <div className="flex flex-wrap items-center gap-2 p-2.5 bg-sky-50/50 rounded-xl border border-sky-100 text-xs">
-                  <span className="text-[10px] font-black text-slate-600 uppercase flex items-center gap-1">
-                    <FileCheck className="w-3.5 h-3.5 text-[#0196C1]" /> Anexos Técnicos:
-                  </span>
-                  {selectedQuoteForPreview.equipmentPlatePhotoUrl && (
-                    <button
-                      type="button"
-                      onClick={() => setTechnicalDocModal({
-                        type: 'plate',
-                        equipmentName: selectedQuoteForPreview.concept,
-                        equipmentBrand: selectedQuoteForPreview.equipmentBrand,
-                        equipmentModel: selectedQuoteForPreview.equipmentModel,
-                        equipmentSerial: selectedQuoteForPreview.equipmentSerial,
-                        imageUrl: selectedQuoteForPreview.equipmentPlatePhotoUrl
-                      })}
-                      className="px-2.5 py-1 bg-white hover:bg-sky-50 border border-slate-200 text-slate-800 hover:text-[#0196C1] rounded-md text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors shadow-2xs"
-                      title="Hacer clic para abrir visor de foto de placa"
-                    >
-                      <Camera className="w-3 h-3 text-[#0196C1]" /> Ver Foto de Placa de Datos
-                    </button>
-                  )}
-                  {selectedQuoteForPreview.equipmentManualPdfUrl && (
-                    <button
-                      type="button"
-                      onClick={() => setTechnicalDocModal({
-                        type: 'manual',
-                        equipmentName: selectedQuoteForPreview.concept,
-                        equipmentBrand: selectedQuoteForPreview.equipmentBrand,
-                        equipmentModel: selectedQuoteForPreview.equipmentModel,
-                        equipmentSerial: selectedQuoteForPreview.equipmentSerial,
-                        manualUrl: selectedQuoteForPreview.equipmentManualPdfUrl
-                      })}
-                      className="px-2.5 py-1 bg-white hover:bg-purple-50 border border-slate-200 text-slate-800 hover:text-purple-700 rounded-md text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors shadow-2xs"
-                      title="Hacer clic para abrir visor o descargar manual técnico"
-                    >
-                      <FileDown className="w-3 h-3 text-purple-600" /> Consultar Manual Técnico PDF
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {/* OFFER TITLE */}
-              <div className="bg-[#0196C1]/10 p-4 rounded-xl border border-[#0196C1]/30 text-center space-y-1">
-                <p className="text-xs text-slate-700">
-                  <strong>MVL Control y Mantenimiento</strong> agradece su preferencia y presenta formalmente la propuesta por:
-                </p>
-                <h2 className="text-sm font-black text-[#0196C1] uppercase">
-                  {selectedQuoteForPreview.concept}
-                </h2>
-              </div>
-
-              {/* TABLE: Items Table */}
-              {selectedQuoteForPreview.itemsTable && selectedQuoteForPreview.itemsTable.length > 0 && (
-                <div className="space-y-2">
-                  <h3 className="text-xs font-black text-slate-800 uppercase tracking-wider">
-                    Desglose de Partidas, Refacciones y Servicios
-                  </h3>
-                  <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                    <table className="w-full text-left text-xs">
-                      <thead>
-                        <tr className="bg-slate-100 text-slate-700 font-extrabold uppercase text-[9px] border-b border-slate-200">
-                          <th className="py-2 px-2.5">Partida</th>
-                          <th className="py-2 px-2.5">Descripción</th>
-                          <th className="py-2 px-2.5">Marca</th>
-                          <th className="py-2 px-2.5">Cantidad</th>
-                          <th className="py-2 px-2.5">No. Parte</th>
-                          <th className="py-2 px-2.5 text-right">P. Unitario</th>
-                          <th className="py-2 px-2.5 text-right">Total MXN</th>
-                          <th className="py-2 px-2.5">Disponibilidad</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {selectedQuoteForPreview.itemsTable.map((item, i) => (
-                          <tr key={i} className="hover:bg-slate-50">
-                            <td className="py-2 px-2.5 font-extrabold text-slate-600">{item.partida || i + 1}</td>
-                            <td className="py-2 px-2.5 font-bold text-slate-800">{item.description}</td>
-                            <td className="py-2 px-2.5 font-semibold text-[#0196C1]">{item.brand || 'MVL'}</td>
-                            <td className="py-2 px-2.5 font-bold">{item.quantity} {item.unit || 'pza'}</td>
-                            <td className="py-2 px-2.5 font-mono text-slate-500">{item.partNumber || 'N/A'}</td>
-                            <td className="py-2 px-2.5 text-right font-medium">${item.catalogPrice.toLocaleString('es-MX', { minimumFractionDigits: 2 })}</td>
-                            <td className="py-2 px-2.5 text-right font-bold text-slate-900">${item.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })}</td>
-                            <td className="py-2 px-2.5 font-bold text-[10px] text-slate-600">{item.deliveryTime || 'Inmediata'}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-
-              {/* TOTALS SUMMARY BOX CON DESCUENTO VISIBLE */}
-              <div className="flex justify-end pt-2">
-                <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 w-full sm:w-80 space-y-1.5 text-xs">
-                  <div className="flex justify-between text-slate-600">
-                    <span>Subtotal:</span>
-                    <span className="font-bold">${selectedQuoteForPreview.subtotal.toLocaleString('es-MX', { minimumFractionDigits: 2 })} MXN</span>
-                  </div>
-
-                  {selectedQuoteForPreview.discountRequested && selectedQuoteForPreview.discountRequested > 0 && (
-                    <div className="flex justify-between text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded">
-                      <span>Descuento Comercial ({selectedQuoteForPreview.discountRequested}%):</span>
-                      <span>Aplicado</span>
-                    </div>
-                  )}
-
-                  <div className="flex justify-between text-slate-600">
-                    <span>IVA (16%):</span>
-                    <span className="font-bold">${selectedQuoteForPreview.tax.toLocaleString('es-MX', { minimumFractionDigits: 2 })} MXN</span>
-                  </div>
-                  <div className="flex justify-between text-slate-900 font-black text-sm pt-1 border-t border-slate-200">
-                    <span>TOTAL:</span>
-                    <span className="text-[#0196C1]">${selectedQuoteForPreview.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} MXN</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* COMMERCIAL CONDITIONS */}
-              <div className="space-y-2 bg-slate-50/80 p-4 rounded-xl border border-slate-200 text-[10px] text-slate-600 leading-relaxed">
-                <h4 className="font-black text-slate-800 uppercase border-b border-slate-200 pb-1">Condiciones Comerciales de Venta & Cláusulas</h4>
-                <div className="whitespace-pre-line font-medium text-slate-700">
-                  {selectedQuoteForPreview.commercialConditions || commercialConditions}
-                </div>
-              </div>
-
-              {/* SIGNATURE AREA WITH CORPORATE SIGNATURE BLOCK */}
-              <div className="pt-6 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-6 items-start">
-                {/* Asesor / Usuario Emisor Firma Corporativa */}
-                {(() => {
-                  const previewSig = selectedQuoteForPreview.corporateSignature || corporateSignature;
-                  return (
-                    <div className="text-left space-y-1 text-[11px] text-slate-700 bg-slate-50/70 p-4 rounded-xl border border-slate-200">
-                      <img
-                        src="/mvl.png"
-                        alt="Logo MVL"
-                        onError={e => {
-                          const img = e.currentTarget;
-                          if (!img.src.includes('appdesignproyectos.com')) {
-                            img.src = 'https://appdesignproyectos.com/mvl.png';
-                          } else {
-                            img.style.display = 'none';
-                          }
-                        }}
-                        className="h-10 w-auto object-contain mb-1.5"
-                      />
-                      <p className="text-xs font-bold text-slate-900 leading-tight">
-                        {previewSig?.name || selectedQuoteForPreview.agentName || loggedUserName || 'Asesor Comercial MVL'}
-                      </p>
-                      {previewSig?.department && (
-                        <p className="text-[11px] font-bold italic text-slate-800 leading-tight">
-                          {previewSig.department}
-                        </p>
-                      )}
-                      {previewSig?.branch && (
-                        <p className="text-[10px] text-slate-700 leading-tight">{previewSig.branch}</p>
-                      )}
-                      {previewSig?.address && (
-                        <p className="text-[10px] text-slate-700 leading-snug">
-                          <span className="font-bold italic">Dirección: </span>
-                          {previewSig.address}
-                        </p>
-                      )}
-                      <p className="text-[10px] text-slate-700 leading-snug">
-                        {previewSig?.mobile && (
-                          <>
-                            <span className="font-bold italic">Móvil: </span>
-                            {previewSig.mobile}{' '}
-                          </>
-                        )}
-                        {previewSig?.email && (
-                          <>
-                            <span className="font-bold italic">email: </span>
-                            <span className="text-[#0196C1]">{previewSig.email}</span>
-                          </>
-                        )}
-                      </p>
-                      {previewSig?.web && (
-                        <p className="text-[10px] text-slate-700">
-                          <span className="font-bold italic">Página Web: </span>
-                          <span className="text-[#0196C1]">{previewSig.web}</span>
-                        </p>
-                      )}
-                      <div className="pt-1 space-y-1">
-                        <p className="text-[10px] text-slate-700">Síguenos en Facebook</p>
-                        <img
-                          src={FACEBOOK_LOGO_URL}
-                          alt="Facebook"
-                          onError={e => {
-                            const img = e.currentTarget;
-                            if (img.src !== FACEBOOK_LOGO_FALLBACK_URL) {
-                              img.src = FACEBOOK_LOGO_FALLBACK_URL;
-                            } else {
-                              img.style.display = 'none';
-                            }
-                          }}
-                          className="w-7 h-7 object-contain rounded-xs"
-                        />
-                        <p className="text-[10px] font-medium text-[#0196C1]">
-                          {previewSig?.facebook || '@MVLCONTROL'}
-                        </p>
-                      </div>
-                    </div>
-                  );
-                })()}
-
-                {/* Aceptación y Visto Bueno del Cliente */}
-                <div className="flex flex-col items-center justify-center space-y-1">
-                  <div className="h-16 flex items-end justify-center border-b border-slate-300 pb-1 px-8 min-w-[200px]">
-                    <span className="text-slate-300 text-xs italic">Sello y Firma del Cliente</span>
-                  </div>
-                  <p className="text-xs font-bold text-slate-800 mt-1">
-                    {selectedQuoteForPreview.contactName || selectedQuoteForPreview.clientName}
-                  </p>
-                  <p className="text-[10px] text-slate-500 font-medium">
-                    {selectedQuoteForPreview.contactRole || 'Aceptación y Visto Bueno del Cliente'}
-                  </p>
-                  <p className="text-[9px] text-slate-400">
-                    Recepción de Cotización / Autorización de Orden de Compra (OC)
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* FULL QUOTE DETAIL & PREVIEW MODAL (All captured fields, items & authorization gate) */}
+      <QuoteFullDetailModal
+        quote={selectedQuoteForPreview}
+        onClose={() => setSelectedQuoteForPreview(null)}
+        userRole={activeRole}
+        isDownloadingPdf={Boolean(selectedQuoteForPreview && isDownloadingPdf === selectedQuoteForPreview.id)}
+        onDownloadPdf={handleDownloadPdf}
+        onShareWhatsApp={handleShareQuoteWhatsApp}
+        onOpenEmail={q => handleOpenEmailModal(q, 'compose')}
+        onInspectAttachment={info => setTechnicalDocModal(info)}
+      />
 
       {/* MODAL DE EDICIÓN / PERSONALIZACIÓN DE PAQUETE CORRECTIVO */}
       {showEditCorrectiveModal && (
@@ -6770,110 +6557,139 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
         />
       )}
 
-      {/* MODAL: POST-CREACIÓN DE COTIZACIÓN (ENVIAR CORREO CON PDF ADJUNTO / WHATSAPP) */}
-      {postCreationPromptQuote && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/70 backdrop-blur-xs animate-in fade-in duration-200">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden flex flex-col">
-            <div className="p-5 bg-gradient-to-r from-[#0196C1] to-[#017fa4] text-white flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2 bg-white/20 rounded-xl">
-                  <CheckCircle2 className="w-5 h-5 text-white" />
+      {/* MODAL: POST-CREACIÓN DE COTIZACIÓN (RESPETANDO BLOQUEO HASTA AUTORIZACIÓN) */}
+      {postCreationPromptQuote && (() => {
+        const canSharePost = canCoordinatorUseQuoteActions(postCreationPromptQuote);
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/70 backdrop-blur-xs animate-in fade-in duration-200">
+            <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden flex flex-col">
+              <div className="p-5 bg-gradient-to-r from-[#0196C1] to-[#017fa4] text-white flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <div className="p-2 bg-white/20 rounded-xl">
+                    <CheckCircle2 className="w-5 h-5 text-white" />
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-base leading-tight">¡Cotización Registrada con Éxito!</h3>
+                    <p className="text-xs text-cyan-100">
+                      Folio: <span className="font-black text-white">{postCreationPromptQuote.folNum}</span>
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h3 className="font-bold text-base leading-tight">¡Cotización Registrada con Éxito!</h3>
-                  <p className="text-xs text-cyan-100">
-                    Folio: <span className="font-black text-white">{postCreationPromptQuote.folNum}</span>
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPostCreationPromptQuote(null)}
-                className="p-1 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="p-5 space-y-4">
-              <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl space-y-1 text-xs">
-                <div className="flex items-center gap-2 text-emerald-900 font-bold">
-                  <Check className="w-4 h-4 text-emerald-600" />
-                  PDF Generado y Descargado en tu equipo
-                </div>
-                <p className="text-emerald-700 text-[11px]">
-                  El archivo oficial en PDF ya fue guardado en tu carpeta de descargas con 1 solo clic.
-                </p>
+                <button
+                  type="button"
+                  onClick={() => setPostCreationPromptQuote(null)}
+                  className="p-1 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
               </div>
 
-              <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-1.5">
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Cliente:</span>
-                  <span className="font-bold text-slate-800">{postCreationPromptQuote.clientName}</span>
+              <div className="p-5 space-y-4">
+                {canSharePost ? (
+                  <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl space-y-1 text-xs">
+                    <div className="flex items-center gap-2 text-emerald-900 font-bold">
+                      <Check className="w-4 h-4 text-emerald-600" />
+                      Cotización autorizada y lista para compartir
+                    </div>
+                    <p className="text-emerald-700 text-[11px]">
+                      El archivo oficial en PDF ya fue generado y puedes compartirlo con tu cliente.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl space-y-1 text-xs">
+                    <div className="flex items-center gap-2 text-amber-900 font-bold">
+                      <Lock className="w-4 h-4 text-amber-600 shrink-0" />
+                      Enviada a revisión de Dirección (Pendiente de Autorización)
+                    </div>
+                    <p className="text-amber-800 text-[11px]">
+                      La cotización quedó registrada correctamente en el historial. Los botones de <strong>Descargar PDF</strong>, <strong>WhatsApp</strong> y <strong>Correo</strong> se habilitarán automáticamente en cuanto el Administrador la autorice.
+                    </p>
+                  </div>
+                )}
+
+                <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-1.5">
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Cliente:</span>
+                    <span className="font-bold text-slate-800">{postCreationPromptQuote.clientName}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Partidas registradas:</span>
+                    <span className="font-bold text-slate-800">{postCreationPromptQuote.itemsTable?.length || 0}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Total Cotizado:</span>
+                    <span className="font-bold text-[#0196C1]">
+                      ${postCreationPromptQuote.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} {postCreationPromptQuote.currency || 'MXN'}
+                    </span>
+                  </div>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Correo registrado:</span>
-                  <span className="font-medium text-slate-700">
-                    {postCreationPromptQuote.contactEmail || postCreationPromptQuote.clientEmail || 'No especificado (podrás escribirlo al enviar)'}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Total Cotizado:</span>
-                  <span className="font-bold text-[#0196C1]">
-                    ${postCreationPromptQuote.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} MXN
-                  </span>
-                </div>
+
+                {canSharePost && (
+                  <div className="space-y-2 pt-1">
+                    <p className="text-xs font-bold text-slate-700">¿Deseas enviar la cotización ahora mismo?</p>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const q = postCreationPromptQuote;
+                        setPostCreationPromptQuote(null);
+                        handleOpenEmailModal(q);
+                      }}
+                      className="w-full py-2.5 px-4 bg-[#0196C1] hover:bg-[#017fa4] text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer"
+                    >
+                      <Mail className="w-4 h-4" />
+                      <span>Enviar por Correo Electrónico con PDF Adjunto</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleShareQuoteWhatsApp(postCreationPromptQuote);
+                      }}
+                      className="w-full py-2 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <Share2 className="w-4 h-4" />
+                      <span>Compartir por WhatsApp (con mensaje y PDF)</span>
+                    </button>
+                  </div>
+                )}
               </div>
 
-              <div className="space-y-2 pt-1">
-                <p className="text-xs font-bold text-slate-700">¿Deseas enviar la cotización ahora mismo?</p>
+              <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2">
+                {canSharePost ? (
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadPdf(postCreationPromptQuote)}
+                    className="text-xs font-semibold text-[#0196C1] hover:underline flex items-center gap-1 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" /> Descargar PDF
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const q = postCreationPromptQuote;
+                      setPostCreationPromptQuote(null);
+                      setSelectedQuoteForPreview(q);
+                    }}
+                    className="text-xs font-bold text-[#0196C1] hover:underline flex items-center gap-1 cursor-pointer"
+                  >
+                    <Eye className="w-3.5 h-3.5" /> Ver Detalle Completo
+                  </button>
+                )}
 
                 <button
                   type="button"
-                  onClick={() => {
-                    const q = postCreationPromptQuote;
-                    setPostCreationPromptQuote(null);
-                    handleOpenEmailModal(q);
-                  }}
-                  className="w-full py-2.5 px-4 bg-[#0196C1] hover:bg-[#017fa4] text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer"
+                  onClick={() => setPostCreationPromptQuote(null)}
+                  className="px-4 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-xs rounded-lg transition-colors cursor-pointer"
                 >
-                  <Mail className="w-4 h-4" />
-                  <span>Enviar por Correo Electrónico con PDF Adjunto</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleShareQuoteWhatsApp(postCreationPromptQuote);
-                  }}
-                  className="w-full py-2 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                >
-                  <Share2 className="w-4 h-4" />
-                  <span>Compartir por WhatsApp (con mensaje y PDF)</span>
+                  Ver en Historial
                 </button>
               </div>
-            </div>
-
-            <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between">
-              <button
-                type="button"
-                onClick={() => handleDownloadPdf(postCreationPromptQuote)}
-                className="text-xs font-semibold text-[#0196C1] hover:underline flex items-center gap-1 cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" /> Descargar otra copia en PDF
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setPostCreationPromptQuote(null)}
-                className="px-4 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-xs rounded-lg transition-colors cursor-pointer"
-              >
-                Ver en Historial
-              </button>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* MODAL: ENVIAR COTIZACIÓN POR CORREO ELECTRÓNICO (CON PDF ADJUNTO) */}
       <SendQuoteEmailModal

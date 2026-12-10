@@ -657,6 +657,7 @@ export async function fetchQuotesFromSupabase(): Promise<Quote[]> {
           clientId: row.client_id || '',
           clientName: row.client_name || '',
           clientRfc: row.client_rfc || '',
+          clientAddress: row.plant_address || '',
           date: row.date || new Date().toISOString().split('T')[0],
           validUntil: row.valid_until || '',
           concept: row.concept || 'Cotización de Servicio y Refacciones',
@@ -664,7 +665,7 @@ export async function fetchQuotesFromSupabase(): Promise<Quote[]> {
           tax: Number(row.tax ?? row.vat) || 0,
           total: Number(row.total) || 0,
           currency: (row.currency as any) || 'MXN',
-          status: (row.status as any) || 'draft',
+          status: (row.status as any) || 'pendiente_revision',
           itemsTable: parsedItems,
           items: parsedItems,
           agentName: row.agent_name || '',
@@ -673,6 +674,7 @@ export async function fetchQuotesFromSupabase(): Promise<Quote[]> {
           contactName: row.contact_name || '',
           contactRole: row.contact_role || '',
           contactEmail: row.contact_email || '',
+          clientEmail: row.contact_email || '',
           whatsapp: row.whatsapp || '',
           issuerPartnerId: row.issuer_partner_id || 'partner_1',
           issuerPartnerBusinessName: row.issuer_partner_business_name || '',
@@ -680,7 +682,7 @@ export async function fetchQuotesFromSupabase(): Promise<Quote[]> {
           issuerPartnerRfc: row.issuer_partner_rfc || '',
           issuerPartnerAddress: row.issuer_partner_address || '',
           issuerPartnerPhone: row.issuer_partner_phone || '',
-          deliveryLeadTime: row.delivery_lead_time || 'Inmediata',
+          deliveryLeadTime: row.delivery_lead_time || '',
           commercialConditions: row.commercial_conditions || undefined,
           scopeNotes: row.scope_notes || undefined,
           corporateSignature: row.corporate_signature && typeof row.corporate_signature === 'object'
@@ -692,7 +694,6 @@ export async function fetchQuotesFromSupabase(): Promise<Quote[]> {
           quoteCategory: row.quote_category || 'standard'
         } as Quote;
       });
-      saveToStorage('mvl_quotes', mapped);
       return mapped;
     }
 
@@ -701,6 +702,93 @@ export async function fetchQuotesFromSupabase(): Promise<Quote[]> {
     console.warn('[dataSync] Exception syncing quotes:', err);
     return loadFromStorage<Quote[]>('mvl_quotes', INITIAL_QUOTES);
   }
+}
+
+export async function fetchQuotesIIFromSupabase(): Promise<Quote[]> {
+  try {
+    const { data, error } = await supabase
+      .from('quotes_ii')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      console.warn('[dataSync] Error fetching quotes_ii:', error.message);
+      return loadFromStorage<Quote[]>('mvl_quotes_ii', []);
+    }
+
+    if (data && data.length > 0) {
+      return data.map(row => {
+        const parsedItems = Array.isArray(row.items_table) ? row.items_table : [];
+        return {
+          id: row.id,
+          folNum: row.fol_num || row.id,
+          clientId: row.client_id || '',
+          clientName: row.client_name || '',
+          clientRfc: row.client_rfc || '',
+          date: row.date || new Date().toISOString().split('T')[0],
+          validUntil: row.valid_until || '',
+          concept: row.concept || '',
+          subtotal: Number(row.subtotal) || 0,
+          tax: Number(row.tax) || 0,
+          total: Number(row.total) || 0,
+          currency: (row.currency as any) || 'MXN',
+          status: (row.status as any) || 'pendiente_revision',
+          itemsTable: parsedItems,
+          items: parsedItems,
+          agentName: row.agent_name || '',
+          plantName: row.plant_name || '',
+          contactName: row.contact_name || '',
+          contactEmail: row.contact_email || '',
+          clientEmail: row.contact_email || '',
+          issuerPartnerId: row.issuer_partner_id || 'partner_1',
+          issuerPartnerBusinessName: row.issuer_partner_business_name || '',
+          issuerPartnerName: row.issuer_partner_name || '',
+          issuerPartnerRfc: row.issuer_partner_rfc || '',
+          issuerPartnerAddress: row.issuer_partner_address || '',
+          issuerPartnerPhone: row.issuer_partner_phone || '',
+          deliveryLeadTime: row.delivery_lead_time || '',
+          commercialConditions: row.commercial_conditions || undefined,
+          scopeNotes: row.scope_notes || undefined,
+          corporateSignature: row.corporate_signature && typeof row.corporate_signature === 'object'
+            ? row.corporate_signature
+            : undefined,
+          equipmentDetails: row.equipment_details && typeof row.equipment_details === 'object' && Object.keys(row.equipment_details).length > 0
+            ? row.equipment_details
+            : undefined,
+          quoteCategory: row.quote_category || 'personalizado'
+        } as Quote;
+      });
+    }
+
+    return loadFromStorage<Quote[]>('mvl_quotes_ii', []);
+  } catch (err) {
+    console.warn('[dataSync] Exception syncing quotes_ii:', err);
+    return loadFromStorage<Quote[]>('mvl_quotes_ii', []);
+  }
+}
+
+export async function syncQuoteUpdateEverywhere(updatedQuote: Quote): Promise<boolean> {
+  const updateListInStorage = (key: string) => {
+    const list = loadFromStorage<Quote[]>(key, []);
+    const exists = list.some(item => item.id === updatedQuote.id);
+    if (exists) {
+      saveToStorage(
+        key,
+        list.map(item => (item.id === updatedQuote.id ? updatedQuote : item))
+      );
+    }
+  };
+
+  updateListInStorage('mvl_quotes');
+  updateListInStorage('mvl_quotes_ii');
+
+  const isQuoteII = updatedQuote.id.startsWith('q_ii_');
+  if (isQuoteII) {
+    const okII = await persistQuoteIIToSupabase(updatedQuote);
+    await persistQuoteToSupabase(updatedQuote).catch(() => {});
+    return okII;
+  }
+  return persistQuoteToSupabase(updatedQuote);
 }
 
 export async function persistQuoteToSupabase(q: Quote): Promise<boolean> {
@@ -713,10 +801,10 @@ export async function persistQuoteToSupabase(q: Quote): Promise<boolean> {
       client_name: q.clientName,
       client_rfc: q.clientRfc || null,
       plant_name: q.plantName || null,
-      plant_address: q.plantAddress || null,
+      plant_address: q.plantAddress || q.clientAddress || null,
       contact_name: q.contactName || null,
       contact_role: q.contactRole || null,
-      contact_email: q.contactEmail || null,
+      contact_email: q.contactEmail || q.clientEmail || null,
       whatsapp: q.whatsapp || null,
       date: q.date || new Date().toISOString().split('T')[0],
       valid_until: q.validUntil || null,
@@ -787,7 +875,7 @@ export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
       client_rfc: q.clientRfc || null,
       plant_name: q.plantName || null,
       contact_name: q.contactName || null,
-      contact_email: q.contactEmail || null,
+      contact_email: q.contactEmail || q.clientEmail || null,
       date: q.date || new Date().toISOString().split('T')[0],
       valid_until: q.validUntil || null,
       concept: q.concept,
@@ -851,6 +939,9 @@ export function subscribeToAllChanges(
       .on('postgres_changes', { event: '*', schema: 'public', table: 'quotes' }, (payload) => {
         callback('quotes', payload);
       })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'quotes_ii' }, (payload) => {
+        callback('quotes', payload);
+      })
       .subscribe();
 
     return () => {
@@ -861,4 +952,5 @@ export function subscribeToAllChanges(
     return () => {};
   }
 }
+
 

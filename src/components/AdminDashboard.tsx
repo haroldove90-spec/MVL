@@ -10,7 +10,14 @@ import {
   INITIAL_EXPENSE_CONTROL, loadFromStorage, saveToStorage, markRecordAsDeleted, 
   clearSystemCache, purgeDemoDataAndCleanSystem, isCleanProductionMode 
 } from '../mockData';
-import { persistClientToSupabase, persistStaffToSupabase, deleteStaffRecord } from '../lib/dataSyncService';
+import {
+  persistClientToSupabase,
+  persistStaffToSupabase,
+  deleteStaffRecord,
+  fetchQuotesFromSupabase,
+  fetchQuotesIIFromSupabase,
+  syncQuoteUpdateEverywhere
+} from '../lib/dataSyncService';
 import { saveUserAccount, generateWhatsAppCredentialLink, SUPABASE_SETUP_SQL } from '../lib/authService';
 import { 
   Users, DollarSign, Package, Award, Plus, Trash2, 
@@ -25,6 +32,8 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 import SalesCatalogModule from './SalesCatalogModule';
 import { Quote } from '../types';
 import { NotificationBellModal } from './NotificationBellModal';
+import { QuoteFullDetailModal } from './QuoteFullDetailModal';
+import { AdminQuoteEditorModal } from './AdminQuoteEditorModal';
 import { addNotification, getStoredNotifications, markNotificationAsRead, markAllNotificationsAsRead } from '../lib/notificationStore';
 import { playBeepSound } from '../lib/notificationService';
 
@@ -75,6 +84,108 @@ export default function AdminDashboard({
   const [adminEditingQuote, setAdminEditingQuote] = useState<Quote | null>(null);
   const [adminInspectingQuote, setAdminInspectingQuote] = useState<Quote | null>(null);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
+  const [cloudAuthQuotes, setCloudAuthQuotes] = useState<Quote[]>([]);
+  const [isLoadingAuthQuotes, setIsLoadingAuthQuotes] = useState(false);
+  const [authActionNotice, setAuthActionNotice] = useState<string | null>(null);
+  const [authStatusFilter, setAuthStatusFilter] = useState<'all' | 'pending' | 'authorized' | 'rejected'>('all');
+  const [authSearchQuery, setAuthSearchQuery] = useState('');
+
+  const refreshAuthQuotes = async () => {
+    setIsLoadingAuthQuotes(true);
+    try {
+      const [c1, c2] = await Promise.all([
+        fetchQuotesFromSupabase().catch(() => [] as Quote[]),
+        fetchQuotesIIFromSupabase().catch(() => [] as Quote[])
+      ]);
+      const combined = new Map<string, Quote>();
+      [...c1, ...c2].forEach(q => {
+        if (q && q.id) combined.set(q.id, q);
+      });
+      setCloudAuthQuotes(Array.from(combined.values()));
+    } catch (err) {
+      console.warn('Error refreshing cloud quotes for Admin:', err);
+    } finally {
+      setIsLoadingAuthQuotes(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'quote_authorizations') {
+      refreshAuthQuotes();
+    }
+  }, [activeTab]);
+
+  const handleAdminAuthorizeQuote = async (q: Quote) => {
+    const authorizedQuote: Quote = { ...q, status: 'autorizada' };
+    await syncQuoteUpdateEverywhere(authorizedQuote);
+    setCloudAuthQuotes(prev => {
+      const exists = prev.some(item => item.id === q.id);
+      return exists ? prev.map(item => (item.id === q.id ? authorizedQuote : item)) : [authorizedQuote, ...prev];
+    });
+
+    addNotification({
+      title: 'Cotización Autorizada por Dirección',
+      message: `La cotización ${q.folNum} para ${q.clientName} ha sido AUTORIZADA por el Administrador. Ya puedes descargar el PDF y compartirla por WhatsApp.`,
+      type: 'quote_authorized',
+      quoteFolNum: q.folNum,
+      targetRole: 'coordinator'
+    });
+    playBeepSound();
+    setAdminInspectingQuote(null);
+    setAdminEditingQuote(null);
+    setAuthActionNotice(`✅ Cotización ${q.folNum} autorizada y sincronizada. El Coordinador ya puede descargar el PDF y compartirla por WhatsApp.`);
+    setTimeout(() => setAuthActionNotice(null), 6000);
+    setRefreshTrigger(prev => prev + 1);
+  };
+
+  const handleAdminSaveEditedQuote = async (updatedQuote: Quote, authorizeNow: boolean) => {
+    const finalQuote: Quote = authorizeNow ? { ...updatedQuote, status: 'autorizada' } : updatedQuote;
+    await syncQuoteUpdateEverywhere(finalQuote);
+    setCloudAuthQuotes(prev => {
+      const exists = prev.some(item => item.id === finalQuote.id);
+      return exists ? prev.map(item => (item.id === finalQuote.id ? finalQuote : item)) : [finalQuote, ...prev];
+    });
+
+    if (authorizeNow) {
+      addNotification({
+        title: 'Cotización Editada y Autorizada por Dirección',
+        message: `El Administrador revisó, ajustó y AUTORIZÓ la cotización ${finalQuote.folNum} (${finalQuote.clientName}). Ya puedes descargar el PDF y enviarla por WhatsApp.`,
+        type: 'quote_authorized',
+        quoteFolNum: finalQuote.folNum,
+        targetRole: 'coordinator'
+      });
+      playBeepSound();
+    }
+
+    setAdminEditingQuote(null);
+    setAuthActionNotice(
+      authorizeNow
+        ? `✅ Cotización ${finalQuote.folNum} modificada y AUTORIZADA con éxito.`
+        : `✅ Cambios en la cotización ${finalQuote.folNum} guardados y sincronizados.`
+    );
+    setTimeout(() => setAuthActionNotice(null), 6000);
+    setRefreshTrigger(prev => prev + 1);
+  };
+
+  const handleAdminRejectQuote = async (q: Quote, reason: string) => {
+    const rejectedQuote: Quote = { ...q, status: 'rejected', rejectionReason: reason };
+    await syncQuoteUpdateEverywhere(rejectedQuote);
+    setCloudAuthQuotes(prev => {
+      const exists = prev.some(item => item.id === q.id);
+      return exists ? prev.map(item => (item.id === q.id ? rejectedQuote : item)) : [rejectedQuote, ...prev];
+    });
+    addNotification({
+      title: 'Cotización Rechazada por Dirección',
+      message: `La cotización ${q.folNum} (${q.clientName}) fue rechazada. Motivo: ${reason}`,
+      type: 'general',
+      quoteFolNum: q.folNum,
+      targetRole: 'coordinator'
+    });
+    setAdminEditingQuote(null);
+    setAuthActionNotice(`Cotización ${q.folNum} marcada como rechazada.`);
+    setTimeout(() => setAuthActionNotice(null), 6000);
+    setRefreshTrigger(prev => prev + 1);
+  };
 
   // Catalog subtab: Sales Catalog vs Quick Brands
   const [catalogSubTab, setCatalogSubTab] = useState<'sales_catalog' | 'brands'>('sales_catalog');
@@ -1170,37 +1281,131 @@ export default function AdminDashboard({
           const map = new Map<string, Quote>();
           q1.forEach(q => map.set(q.id, q));
           q2.forEach(q => map.set(q.id, q));
-          const allQuotesList = Array.from(map.values());
+          cloudAuthQuotes.forEach(cq => {
+            const existing = map.get(cq.id);
+            map.set(cq.id, existing ? {
+              ...existing,
+              ...cq,
+              itemsTable: cq.itemsTable && cq.itemsTable.length > 0 ? cq.itemsTable : existing.itemsTable,
+              equipmentDetails: cq.equipmentDetails || existing.equipmentDetails,
+              corporateSignature: cq.corporateSignature || existing.corporateSignature,
+              supplyInstallationDetails: cq.supplyInstallationDetails || existing.supplyInstallationDetails,
+              policyDetails: cq.policyDetails || existing.policyDetails
+            } : cq);
+          });
+
+          const allQuotesList = Array.from(map.values()).sort((a, b) => {
+            const aPending = a.status === 'pendiente_revision' || !a.status || a.status === 'draft' ? 0 : 1;
+            const bPending = b.status === 'pendiente_revision' || !b.status || b.status === 'draft' ? 0 : 1;
+            if (aPending !== bPending) return aPending - bPending;
+            return (b.date || '').localeCompare(a.date || '');
+          });
+
           const pendingCount = allQuotesList.filter(q => q.status === 'pendiente_revision' || !q.status || q.status === 'draft').length;
+          const authorizedCount = allQuotesList.filter(q => q.status === 'autorizada' || q.status === 'approved').length;
+
+          const filteredAuthQuotes = allQuotesList.filter(q => {
+            const isPending = q.status === 'pendiente_revision' || !q.status || q.status === 'draft';
+            const isAuthorized = q.status === 'autorizada' || q.status === 'approved';
+            const isRejected = q.status === 'rejected';
+            if (authStatusFilter === 'pending' && !isPending) return false;
+            if (authStatusFilter === 'authorized' && !isAuthorized) return false;
+            if (authStatusFilter === 'rejected' && !isRejected) return false;
+            if (authSearchQuery.trim()) {
+              const s = authSearchQuery.toLowerCase();
+              const hay = `${q.folNum} ${q.clientName} ${q.concept} ${q.agentName || ''}`.toLowerCase();
+              if (!hay.includes(s)) return false;
+            }
+            return true;
+          });
 
           return (
-        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-6 text-left" key={refreshTrigger}>
+        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-5 text-left" key={refreshTrigger}>
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-slate-100 pb-4">
             <div>
               <span className="text-[10px] font-black uppercase text-amber-600 tracking-wider">Módulo de Dirección</span>
-              <h2 className="text-lg font-black text-slate-800">Autorización de Cotizaciones de Ventas</h2>
-              <p className="text-xs text-slate-500">Revisa las cotizaciones generadas por el equipo de ventas pendientes de revisión y autorízalas con 1 clic.</p>
+              <h2 className="text-lg font-black text-slate-800">Revisión, Edición y Autorización de Cotizaciones</h2>
+              <p className="text-xs text-slate-500">Consulta todos los datos y partidas capturadas, realiza ajustes si lo requieres y autoriza para habilitar PDF y WhatsApp al Coordinador.</p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={refreshAuthQuotes}
+                disabled={isLoadingAuthQuotes}
+                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-[#0196C1] ${isLoadingAuthQuotes ? 'animate-spin' : ''}`} />
+                {isLoadingAuthQuotes ? 'Sincronizando...' : 'Actualizar Lista'}
+              </button>
               <span className="text-xs font-bold bg-amber-50 text-amber-800 px-3 py-1.5 rounded-xl border border-amber-200">
                 Pendientes: {pendingCount}
+              </span>
+              <span className="text-xs font-bold bg-emerald-50 text-emerald-800 px-3 py-1.5 rounded-xl border border-emerald-200">
+                Autorizadas: {authorizedCount}
               </span>
             </div>
           </div>
 
+          {authActionNotice && (
+            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between gap-2 text-emerald-900 text-xs font-bold">
+              <span className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                {authActionNotice}
+              </span>
+              <button type="button" onClick={() => setAuthActionNotice(null)} className="text-emerald-700 hover:text-emerald-950 cursor-pointer">✕</button>
+            </div>
+          )}
+
+          {/* Filter & Search Bar */}
+          <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center justify-between bg-slate-50 p-3 rounded-xl border border-slate-200/70">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+              <input
+                type="text"
+                placeholder="Buscar por folio, cliente, concepto o asesor..."
+                value={authSearchQuery}
+                onChange={e => setAuthSearchQuery(e.target.value)}
+                className="w-full text-xs pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-lg outline-none font-medium"
+              />
+            </div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {[
+                { id: 'all', label: `Todas (${allQuotesList.length})` },
+                { id: 'pending', label: `Pendientes (${pendingCount})` },
+                { id: 'authorized', label: `Autorizadas (${authorizedCount})` },
+                { id: 'rejected', label: 'Rechazadas' }
+              ].map(tab => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setAuthStatusFilter(tab.id as any)}
+                  className={`px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition-all ${
+                    authStatusFilter === tab.id
+                      ? 'bg-[#0196C1] text-white shadow-xs'
+                      : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="space-y-3">
-            {allQuotesList.length === 0 ? (
+            {filteredAuthQuotes.length === 0 ? (
               <div className="py-12 text-center text-slate-400 text-xs italic">
-                No hay cotizaciones registradas en el sistema.
+                No hay cotizaciones que coincidan con el filtro seleccionado.
               </div>
             ) : (
-              allQuotesList.map(q => {
+              filteredAuthQuotes.map(q => {
                 const isPending = q.status === 'pendiente_revision' || !q.status || q.status === 'draft';
                 const isAuthorized = q.status === 'autorizada' || q.status === 'approved';
+                const isRejected = q.status === 'rejected';
+                const itemCount = q.itemsTable?.length || q.items?.length || (q.supplyInstallationDetails ? (q.supplyInstallationDetails.equipmentItems.length + q.supplyInstallationDetails.electricalItems.length) : 0);
 
                 return (
                   <div key={q.id} className={`p-4 rounded-xl border transition-all flex flex-col md:flex-row justify-between items-start md:items-center gap-4 ${
-                    isPending ? 'bg-amber-50/50 border-amber-200' : 'bg-white border-slate-200'
+                    isPending ? 'bg-amber-50/50 border-amber-200' : isRejected ? 'bg-red-50/30 border-red-200' : 'bg-white border-slate-200'
                   }`}>
                     <div className="space-y-1">
                       <div className="flex items-center gap-2 flex-wrap">
@@ -1216,6 +1421,10 @@ export default function AdminDashboard({
                           <span className="text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded">
                             ✅ Autorizada por Dirección
                           </span>
+                        ) : isRejected ? (
+                          <span className="text-[9px] font-black uppercase bg-red-100 text-red-800 px-2 py-0.5 rounded">
+                            ❌ Rechazada
+                          </span>
                         ) : (
                           <span className="text-[9px] font-black uppercase bg-sky-100 text-sky-800 px-2 py-0.5 rounded">
                             {q.status}
@@ -1226,35 +1435,23 @@ export default function AdminDashboard({
                       <div className="text-[10px] text-slate-500 flex gap-3 flex-wrap">
                         <span>Asesor: <strong>{q.agentName || 'Ventas'}</strong></span>
                         <span>•</span>
-                        <span>Total: <strong className="text-slate-800">${q.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} {q.currency || 'MXN'}</strong></span>
+                        <span>Partidas: <strong>{itemCount}</strong></span>
                         <span>•</span>
-                        <span>Entrega: <strong>{q.deliveryLeadTime || 'Inmediata'}</strong></span>
+                        <span>Total: <strong className="text-slate-800">${(q.total || 0).toLocaleString('es-MX', { minimumFractionDigits: 2 })} {q.currency || 'MXN'}</strong></span>
+                        {q.deliveryLeadTime && (
+                          <>
+                            <span>•</span>
+                            <span>Entrega: <strong>{q.deliveryLeadTime}</strong></span>
+                          </>
+                        )}
                       </div>
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0 self-end md:self-auto flex-wrap">
-                      {isPending && (
+                      {!isAuthorized && (
                         <button
                           type="button"
-                          onClick={() => {
-                            const updateInStorage = (key: string) => {
-                              const list = loadFromStorage<Quote[]>(key, []);
-                              const updated = list.map(item => item.id === q.id ? { ...item, status: 'autorizada' as const } : item);
-                              saveToStorage(key, updated);
-                            };
-                            updateInStorage('mvl_quotes');
-                            updateInStorage('mvl_quotes_ii');
-
-                            addNotification({
-                              title: 'Cotización Autorizada por Dirección',
-                              message: `La cotización ${q.folNum} para ${q.clientName} ha sido AUTORIZADA por el Administrador.`,
-                              type: 'quote_authorized',
-                              quoteFolNum: q.folNum,
-                              targetRole: 'coordinator'
-                            });
-                            playBeepSound();
-                            setRefreshTrigger(prev => prev + 1);
-                          }}
+                          onClick={() => handleAdminAuthorizeQuote(q)}
                           className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black uppercase rounded-xl shadow-xs cursor-pointer flex items-center gap-1 transition-all"
                         >
                           <CheckCircle2 className="w-4 h-4" /> Autorizar
@@ -1265,14 +1462,14 @@ export default function AdminDashboard({
                         onClick={() => setAdminInspectingQuote(q)}
                         className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl cursor-pointer flex items-center gap-1"
                       >
-                        <Eye className="w-3.5 h-3.5" /> Ver
+                        <Eye className="w-3.5 h-3.5" /> Ver Completa
                       </button>
                       <button
                         type="button"
                         onClick={() => setAdminEditingQuote(q)}
                         className="px-3 py-2 bg-[#0196C1]/10 hover:bg-[#0196C1]/20 text-[#0196C1] text-xs font-bold rounded-xl cursor-pointer flex items-center gap-1"
                       >
-                        <Edit2 className="w-3.5 h-3.5" /> Editar
+                        <Edit2 className="w-3.5 h-3.5" /> Modificar
                       </button>
                       <button
                         type="button"
@@ -1290,142 +1487,28 @@ export default function AdminDashboard({
             )}
           </div>
 
-          {/* ADMIN EDIT QUOTE MODAL */}
-          {adminEditingQuote && (
-            <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-              <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl space-y-4 text-left">
-                <div className="flex justify-between items-center pb-3 border-b border-slate-100">
-                  <h3 className="text-base font-black text-slate-900">Editar Cotización: {adminEditingQuote.folNum}</h3>
-                  <button onClick={() => setAdminEditingQuote(null)} className="text-slate-400 hover:text-slate-700 font-bold">✕</button>
-                </div>
-                <div className="space-y-3">
-                  <div>
-                    <label className="block text-[11px] font-black text-slate-700 uppercase mb-1">Concepto / Oferta Técnica:</label>
-                    <input
-                      type="text"
-                      value={adminEditingQuote.concept}
-                      onChange={e => setAdminEditingQuote({ ...adminEditingQuote, concept: e.target.value })}
-                      className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 outline-none"
-                    />
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-black text-slate-700 uppercase mb-1">Total ($):</label>
-                      <input
-                        type="number"
-                        value={adminEditingQuote.total}
-                        onChange={e => {
-                          const t = Number(e.target.value);
-                          const sub = Number((t / 1.16).toFixed(2));
-                          const tax = Number((t - sub).toFixed(2));
-                          setAdminEditingQuote({ ...adminEditingQuote, total: t, subtotal: sub, tax: tax });
-                        }}
-                        className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-black text-slate-700 uppercase mb-1">Tiempo de Entrega:</label>
-                      <input
-                        type="text"
-                        value={adminEditingQuote.deliveryLeadTime || ''}
-                        onChange={e => setAdminEditingQuote({ ...adminEditingQuote, deliveryLeadTime: e.target.value })}
-                        className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 outline-none"
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-black text-slate-700 uppercase mb-1">Condiciones Comerciales:</label>
-                    <textarea
-                      rows={3}
-                      value={adminEditingQuote.commercialConditions || ''}
-                      onChange={e => setAdminEditingQuote({ ...adminEditingQuote, commercialConditions: e.target.value })}
-                      className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-medium text-slate-800 outline-none"
-                    />
-                  </div>
-                </div>
-                <div className="flex justify-end gap-3 pt-3 border-t border-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => setAdminEditingQuote(null)}
-                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl cursor-pointer"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const updateInStorage = (key: string) => {
-                        const list = loadFromStorage<Quote[]>(key, []);
-                        const updated = list.map(item => item.id === adminEditingQuote.id ? adminEditingQuote : item);
-                        saveToStorage(key, updated);
-                      };
-                      updateInStorage('mvl_quotes');
-                      updateInStorage('mvl_quotes_ii');
-                      setAdminEditingQuote(null);
-                      setRefreshTrigger(prev => prev + 1);
-                      alert('✅ Cotización actualizada con éxito.');
-                    }}
-                    className="px-5 py-2 bg-[#0196C1] hover:bg-[#017fa4] text-white text-xs font-black uppercase rounded-xl cursor-pointer shadow-md"
-                  >
-                    Guardar Cambios
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
+          {/* FULL ADMIN QUOTE EDITOR MODAL (Edit all fields, items, totals, authorize or reject) */}
+          <AdminQuoteEditorModal
+            quote={adminEditingQuote}
+            onClose={() => setAdminEditingQuote(null)}
+            onSave={handleAdminSaveEditedQuote}
+            onReject={handleAdminRejectQuote}
+          />
 
-          {/* ADMIN INSPECT QUOTE MODAL */}
-          {adminInspectingQuote && (
-            <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-              <div className="bg-white rounded-3xl max-w-2xl w-full p-6 shadow-2xl space-y-4 text-left max-h-[85vh] overflow-y-auto">
-                <div className="flex justify-between items-center pb-3 border-b border-slate-100">
-                  <div>
-                    <span className="text-[10px] font-black uppercase text-[#0196C1] bg-sky-50 px-2 py-0.5 rounded">Detalle de Cotización</span>
-                    <h3 className="text-base font-black text-slate-900">{adminInspectingQuote.folNum} - {adminInspectingQuote.clientName}</h3>
-                  </div>
-                  <button onClick={() => setAdminInspectingQuote(null)} className="text-slate-400 hover:text-slate-700 font-bold text-lg">✕</button>
-                </div>
-                <div className="space-y-3 text-xs">
-                  <p><strong>Concepto:</strong> {adminInspectingQuote.concept}</p>
-                  <p><strong>Fecha:</strong> {adminInspectingQuote.date} | <strong>Vigencia:</strong> {adminInspectingQuote.validUntil || '30 días'}</p>
-                  <p><strong>Asesor:</strong> {adminInspectingQuote.agentName || 'Ventas'} | <strong>Planta:</strong> {adminInspectingQuote.plantName || 'Principal'}</p>
-                  <p><strong>Condiciones:</strong> {adminInspectingQuote.commercialConditions || 'N/D'}</p>
-                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1">
-                    <p className="font-black text-slate-800">Partidas ({adminInspectingQuote.itemsTable?.length || adminInspectingQuote.items?.length || 0}):</p>
-                    {(adminInspectingQuote.itemsTable || adminInspectingQuote.items || []).map((it, idx) => (
-                      <div key={idx} className="flex justify-between text-[11px] border-b border-slate-100 pb-1">
-                        <span>{it.partida || idx + 1}. {it.description} ({it.quantity} {it.unit || 'pza'})</span>
-                        <span className="font-bold">${(it.total || 0).toLocaleString('es-MX', { minimumFractionDigits: 2 })}</span>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="text-right space-y-0.5 pt-2">
-                    <p>Subtotal: ${adminInspectingQuote.subtotal.toLocaleString('es-MX', { minimumFractionDigits: 2 })}</p>
-                    <p>IVA (16%): ${adminInspectingQuote.tax.toLocaleString('es-MX', { minimumFractionDigits: 2 })}</p>
-                    <p className="text-sm font-black text-[#0196C1]">TOTAL: ${adminInspectingQuote.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} {adminInspectingQuote.currency || 'MXN'}</p>
-                  </div>
-                </div>
-                <div className="flex justify-end gap-3 pt-3 border-t border-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      import('../lib/quotePdfGenerator').then(m => m.downloadQuoteAsPdf(adminInspectingQuote));
-                    }}
-                    className="px-4 py-2.5 bg-slate-900 text-white text-xs font-bold rounded-xl cursor-pointer"
-                  >
-                    Descargar PDF
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAdminInspectingQuote(null)}
-                    className="px-5 py-2.5 bg-[#0196C1] text-white text-xs font-black uppercase rounded-xl cursor-pointer"
-                  >
-                    Cerrar
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
+          {/* FULL ADMIN QUOTE INSPECTOR MODAL (All captured fields & items) */}
+          <QuoteFullDetailModal
+            quote={adminInspectingQuote}
+            onClose={() => setAdminInspectingQuote(null)}
+            userRole="admin"
+            onDownloadPdf={q => {
+              import('../lib/quotePdfGenerator').then(m => m.downloadQuoteAsPdf(q));
+            }}
+            onAdminEdit={q => {
+              setAdminInspectingQuote(null);
+              setAdminEditingQuote(q);
+            }}
+            onAdminAuthorize={handleAdminAuthorizeQuote}
+          />
         </div>
           );
         })()
