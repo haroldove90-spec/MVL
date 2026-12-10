@@ -9,6 +9,14 @@ import { INITIAL_ISSUER_PARTNERS, INITIAL_CUSTOMER_KITS, loadFromStorage, saveTo
 import {
   persistQuoteIIToSupabase,
   fetchQuotesIIFromSupabase,
+  persistClientToSupabase,
+  persistEquipmentToSupabase,
+  persistInventoryItemToSupabase,
+  loadLocalCustomCatalogOptions,
+  fetchCustomCatalogOptionsFromSupabase,
+  persistCustomCatalogOptionToSupabase,
+  CustomCatalogOption,
+  CustomCatalogCategory,
   loadLocalUserSignature,
   saveLocalUserSignature,
   fetchUserSignatureFromSupabase,
@@ -33,7 +41,9 @@ interface SalesQuoteIIModuleProps {
   clients: Client[];
   setClients: React.Dispatch<React.SetStateAction<Client[]>>;
   equipment: Equipment[];
+  setEquipment?: React.Dispatch<React.SetStateAction<Equipment[]>>;
   inventory: InventoryItem[];
+  setInventory?: React.Dispatch<React.SetStateAction<InventoryItem[]>>;
   staff: Staff[];
   workOrders?: WorkOrder[];
   setWorkOrders?: React.Dispatch<React.SetStateAction<WorkOrder[]>>;
@@ -45,7 +55,9 @@ export default function SalesQuoteIIModule({
   clients: propsClients,
   setClients,
   equipment,
+  setEquipment,
   inventory,
+  setInventory,
   staff,
   workOrders,
   setWorkOrders,
@@ -60,6 +72,34 @@ export default function SalesQuoteIIModule({
   const [selectedQuoteForPreview, setSelectedQuoteForPreview] = useState<Quote | null>(null);
   const [isRefreshingQuotes, setIsRefreshingQuotes] = useState(false);
   const [authLockNotice, setAuthLockNotice] = useState<string | null>(null);
+  const [inlineSaveToast, setInlineSaveToast] = useState<string | null>(null);
+  const [customCatalogOptions, setCustomCatalogOptions] = useState<CustomCatalogOption[]>(() =>
+    loadLocalCustomCatalogOptions()
+  );
+
+  const showInlineSaveToast = (message: string) => {
+    setInlineSaveToast(message);
+    window.setTimeout(() => {
+      setInlineSaveToast(prev => (prev === message ? null : prev));
+    }, 3500);
+  };
+
+  useEffect(() => {
+    fetchCustomCatalogOptionsFromSupabase()
+      .then(opts => setCustomCatalogOptions(opts))
+      .catch(() => {});
+
+    const onCatalogUpdate = (e: Event) => {
+      const detail = (e as CustomEvent<CustomCatalogOption[]>).detail;
+      if (Array.isArray(detail)) {
+        setCustomCatalogOptions(detail);
+      } else {
+        setCustomCatalogOptions(loadLocalCustomCatalogOptions());
+      }
+    };
+    window.addEventListener('mvl:custom-catalog-updated', onCatalogUpdate);
+    return () => window.removeEventListener('mvl:custom-catalog-updated', onCatalogUpdate);
+  }, []);
 
   const [clients, setAllClients] = useState<Client[]>(() => {
     const stored = loadFromStorage<Client[]>('mvl_clients', propsClients);
@@ -287,12 +327,14 @@ export default function SalesQuoteIIModule({
     setAllClients(updatedClients);
     saveToStorage('mvl_clients', updatedClients);
     setClients(updatedClients);
+    void persistClientToSupabase(created);
     setSelectedClientId(created.id);
     setClientNameInput(created.name);
     setClientRfcInput(created.rfc);
     if (created.contacts[0]?.email) setContactEmailInput(created.contacts[0].email);
     if (created.plants[0]?.name) setPlantName(created.plants[0].name);
     if (created.contacts[0]?.name) setContactName(created.contacts[0].name);
+    showInlineSaveToast(`Cliente "${created.name}" registrado y guardado en Supabase.`);
 
     setShowNewClientModal(false);
     setNewClientName('');
@@ -567,6 +609,15 @@ export default function SalesQuoteIIModule({
       }
     });
 
+    customCatalogOptions
+      .filter(o => o.category === 'plant')
+      .forEach(o => {
+        if (!seen.has(o.label.toLowerCase())) {
+          seen.add(o.label.toLowerCase());
+          opts.push({ id: o.id, label: o.label, badge: 'Catálogo BD', badgeTone: 'sky', group: 'Guardadas en Base de Datos', data: o.label });
+        }
+      });
+
     ['Planta Principal', 'Planta León', 'Planta Silao', 'Planta Irapuato', 'Planta Celaya'].forEach((p, idx) => {
       if (!seen.has(p.toLowerCase())) {
         seen.add(p.toLowerCase());
@@ -575,7 +626,7 @@ export default function SalesQuoteIIModule({
     });
 
     return opts;
-  }, [selectedClient, quotes]);
+  }, [selectedClient, quotes, customCatalogOptions]);
 
   const contactOptions = useMemo<SmartComboboxOption<{ name: string; email?: string; role?: string }>[]>(() => {
     const seen = new Set<string>();
@@ -600,6 +651,23 @@ export default function SalesQuoteIIModule({
       });
     }
 
+    customCatalogOptions
+      .filter(o => o.category === 'contact')
+      .forEach(o => {
+        if (!seen.has(o.label.toLowerCase())) {
+          seen.add(o.label.toLowerCase());
+          opts.push({
+            id: o.id,
+            label: o.label,
+            sublabel: o.metadata?.email || '',
+            badge: 'Catálogo BD',
+            badgeTone: 'sky',
+            group: 'Contactos Guardados',
+            data: { name: o.label, email: o.metadata?.email }
+          });
+        }
+      });
+
     quotes.forEach(q => {
       if (q.contactName && !seen.has(q.contactName.toLowerCase())) {
         seen.add(q.contactName.toLowerCase());
@@ -614,7 +682,7 @@ export default function SalesQuoteIIModule({
     });
 
     return opts;
-  }, [selectedClient, quotes]);
+  }, [selectedClient, quotes, customCatalogOptions]);
 
   const conceptOptions = useMemo<SmartComboboxOption<string>[]>(() => {
     const eqTag = selectedEquipmentObj
@@ -655,6 +723,16 @@ export default function SalesQuoteIIModule({
 
     const seen = new Set<string>();
     const opts: SmartComboboxOption<string>[] = [];
+
+    customCatalogOptions
+      .filter(o => o.category === 'concept')
+      .forEach(o => {
+        if (!seen.has(o.label.toLowerCase())) {
+          seen.add(o.label.toLowerCase());
+          opts.push({ id: o.id, label: o.label, badge: 'Guardado BD', badgeTone: 'emerald', group: 'Conceptos Personalizados', data: o.label });
+        }
+      });
+
     presets.forEach((label, i) => {
       if (label && !seen.has(label.toLowerCase())) {
         seen.add(label.toLowerCase());
@@ -676,7 +754,7 @@ export default function SalesQuoteIIModule({
     });
 
     return opts;
-  }, [selectedEquipmentObj, equipmentInput, quotes, quoteTemplateType, templatePresets]);
+  }, [selectedEquipmentObj, equipmentInput, quotes, quoteTemplateType, templatePresets, customCatalogOptions]);
 
   interface CatalogItemPayload {
     description: string;
@@ -784,6 +862,7 @@ export default function SalesQuoteIIModule({
       'Quincy', 'Boge', 'Chicago Pneumatic', 'Parker', 'Donaldson', 'SKF',
       'Hankison', 'Danfoss', 'Delcos', 'MVL'
     ]);
+    customCatalogOptions.filter(o => o.category === 'brand').forEach(o => brandsSet.add(o.label));
     equipment.forEach(e => { if (e.brand) brandsSet.add(e.brand.trim()); });
     inventory.forEach(i => { if (i.brand) brandsSet.add(i.brand.trim()); });
     quotes.forEach(q => (q.itemsTable || []).forEach(it => { if (it.brand) brandsSet.add(it.brand.trim()); }));
@@ -791,18 +870,20 @@ export default function SalesQuoteIIModule({
       .filter(Boolean)
       .sort((a, b) => a.localeCompare(b))
       .map((b, i) => ({ id: `br_${i}`, label: b, data: b }));
-  }, [equipment, inventory, quotes]);
+  }, [equipment, inventory, quotes, customCatalogOptions]);
 
   const unitOptions = useMemo<SmartComboboxOption<string>[]>(() => {
-    return ['PZA', 'KIT', 'SERV', 'MDO', 'LT', 'JG', 'M', 'HR', 'EQ', 'LOTE'].map(u => ({
+    const set = new Set<string>(['PZA', 'KIT', 'SERV', 'MDO', 'LT', 'JG', 'M', 'HR', 'EQ', 'LOTE']);
+    customCatalogOptions.filter(o => o.category === 'unit').forEach(o => set.add(o.label));
+    return Array.from(set).map(u => ({
       id: `u_${u}`,
       label: u,
       data: u
     }));
-  }, []);
+  }, [customCatalogOptions]);
 
   const deliveryTimeOptions = useMemo<SmartComboboxOption<string>[]>(() => {
-    return [
+    const set = new Set<string>([
       'Inmediata',
       'Inmediata (Stock)',
       '1 a 2 días hábiles',
@@ -813,8 +894,277 @@ export default function SalesQuoteIIModule({
       '3 semanas',
       '4 a 6 semanas',
       'Sobre pedido'
-    ].map((d, i) => ({ id: `del_${i}`, label: d, data: d }));
-  }, []);
+    ]);
+    customCatalogOptions.filter(o => o.category === 'delivery_time').forEach(o => set.add(o.label));
+    return Array.from(set).map((d, i) => ({ id: `del_${i}`, label: d, data: d }));
+  }, [customCatalogOptions]);
+
+  // --- INLINE CREATE & AUTO-SAVE TO SUPABASE ON ENTER ---
+  const handleQuickCreateClient = async (rawName: string): Promise<boolean> => {
+    const name = rawName.trim();
+    if (!name) return false;
+    const existing = clients.find(c => c.name.trim().toLowerCase() === name.toLowerCase());
+    if (existing) {
+      setSelectedClientId(existing.id);
+      setClientNameInput(existing.name);
+      return true;
+    }
+
+    const created: Client = {
+      id: `c_${Date.now()}`,
+      name,
+      companyName: name,
+      rfc: clientRfcInput.trim().toUpperCase() || '',
+      email: contactEmailInput.trim() || '',
+      phone: '',
+      whatsapp: '',
+      city: 'León, Gto.',
+      address: '',
+      giro: 'Industrial',
+      industryGiro: 'Industrial',
+      plants: plantName.trim()
+        ? [{ id: `p_${Date.now()}`, name: plantName.trim(), address: '', city: 'León, Gto.' }]
+        : [],
+      contacts: contactName.trim()
+        ? [{ name: contactName.trim(), role: 'Contacto', phone: '', email: contactEmailInput.trim(), isMainContact: true }]
+        : []
+    };
+
+    const updatedClients = [created, ...clients];
+    setAllClients(updatedClients);
+    saveToStorage('mvl_clients', updatedClients);
+    setClients(updatedClients);
+    setSelectedClientId(created.id);
+    setClientNameInput(created.name);
+
+    await persistClientToSupabase(created);
+    showInlineSaveToast(`Cliente "${created.name}" guardado automáticamente en Supabase (clients).`);
+    return true;
+  };
+
+  const handleQuickCreatePlant = async (rawPlant: string): Promise<boolean> => {
+    const label = rawPlant.trim();
+    if (!label) return false;
+    setPlantName(label);
+
+    if (selectedClient) {
+      const existsInClient = (selectedClient.plants || []).some(
+        p => p.name.trim().toLowerCase() === label.toLowerCase()
+      );
+      if (!existsInClient) {
+        const updatedClient: Client = {
+          ...selectedClient,
+          plants: [
+            ...(selectedClient.plants || []),
+            { id: `p_${Date.now()}`, name: label, address: selectedClient.address || '', city: selectedClient.city || 'León, Gto.' }
+          ]
+        };
+        const updatedClients = clients.map(c => (c.id === updatedClient.id ? updatedClient : c));
+        setAllClients(updatedClients);
+        saveToStorage('mvl_clients', updatedClients);
+        setClients(updatedClients);
+        await persistClientToSupabase(updatedClient);
+        showInlineSaveToast(`Planta "${label}" guardada en "${selectedClient.name}" (Supabase).`);
+        return true;
+      }
+    }
+
+    await persistCustomCatalogOptionToSupabase('plant', label);
+    showInlineSaveToast(`Planta "${label}" guardada en el catálogo de Supabase.`);
+    return true;
+  };
+
+  const handleQuickCreateContact = async (rawContact: string): Promise<boolean> => {
+    const label = rawContact.trim();
+    if (!label) return false;
+    setContactName(label);
+
+    if (selectedClient) {
+      const existsInClient = (selectedClient.contacts || []).some(
+        ct => ct.name.trim().toLowerCase() === label.toLowerCase()
+      );
+      if (!existsInClient) {
+        const updatedClient: Client = {
+          ...selectedClient,
+          contacts: [
+            ...(selectedClient.contacts || []),
+            {
+              name: label,
+              role: 'Contacto',
+              phone: selectedClient.phone || '',
+              email: contactEmailInput.trim() || selectedClient.email || '',
+              isMainContact: (selectedClient.contacts || []).length === 0
+            }
+          ]
+        };
+        const updatedClients = clients.map(c => (c.id === updatedClient.id ? updatedClient : c));
+        setAllClients(updatedClients);
+        saveToStorage('mvl_clients', updatedClients);
+        setClients(updatedClients);
+        await persistClientToSupabase(updatedClient);
+        showInlineSaveToast(`Contacto "${label}" guardado en "${selectedClient.name}" (Supabase).`);
+        return true;
+      }
+    }
+
+    await persistCustomCatalogOptionToSupabase('contact', label, { email: contactEmailInput.trim() });
+    showInlineSaveToast(`Contacto "${label}" guardado en el catálogo de Supabase.`);
+    return true;
+  };
+
+  const handleQuickCreateEquipment = async (rawEq: string): Promise<boolean> => {
+    const label = rawEq.trim();
+    if (!label) return false;
+    const parts = label.split(/\s+/);
+    const brand = parts[0] || 'Multimarca';
+    const model = parts.slice(1).join(' ') || label;
+
+    const newEq: Equipment = {
+      id: `eq_${Date.now()}`,
+      clientId: selectedClientId || 'general_catalog',
+      plantId: selectedClient?.plants?.[0]?.id || '',
+      name: label,
+      brand,
+      model,
+      serialNumber: serialNumberInput.trim() || '',
+      oilType: 'Sintético S-460',
+      capacity: '',
+      filtersRequired: 'Kit estándar',
+      status: 'active',
+      lastMaintenance: new Date().toISOString().split('T')[0],
+      nextMaintenance: new Date(Date.now() + 90 * 86400000).toISOString().split('T')[0],
+      engineHours: 0,
+      type: 'compresor',
+      mode: 'venta'
+    };
+
+    if (setEquipment) {
+      setEquipment(prev => {
+        const next = [newEq, ...prev];
+        saveToStorage('mvl_equipment', next);
+        return next;
+      });
+    } else {
+      const localEq = loadFromStorage<Equipment[]>('mvl_equipment', equipment);
+      saveToStorage('mvl_equipment', [newEq, ...localEq]);
+    }
+
+    setSelectedEquipmentObj(newEq);
+    setEquipmentInput(label);
+    await persistEquipmentToSupabase(newEq);
+    showInlineSaveToast(`Equipo "${label}" registrado y guardado en Supabase (equipment).`);
+    return true;
+  };
+
+  const handleQuickCreateInventoryItem = async (
+    rawValue: string,
+    rowIndex: number,
+    modeField: 'description' | 'partNumber'
+  ): Promise<boolean> => {
+    const cleanVal = rawValue.trim();
+    if (!cleanVal) return false;
+
+    const row = items[rowIndex];
+    const description = modeField === 'description' ? cleanVal : (row?.description?.trim() || cleanVal);
+    const partCode =
+      modeField === 'partNumber'
+        ? cleanVal.toUpperCase()
+        : (row?.partNumber?.trim() || `REF-${Date.now().toString().slice(-5)}`).toUpperCase();
+
+    const existing = inventory.find(
+      i =>
+        i.name.trim().toLowerCase() === description.toLowerCase() ||
+        (modeField === 'partNumber' && i.code.trim().toUpperCase() === partCode)
+    );
+    if (existing) {
+      handleApplyCatalogItemToRow(rowIndex, {
+        description: existing.name,
+        brand: existing.brand || '',
+        partNumber: existing.code,
+        unit: existing.unit || 'pza',
+        price: existing.price || 0,
+        deliveryTime: existing.stock > 0 ? 'Inmediata (Stock)' : 'Sobre pedido'
+      });
+      return true;
+    }
+
+    const newItem: InventoryItem = {
+      id: `inv_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      code: partCode,
+      name: description,
+      category: 'otros',
+      brand: row?.brand?.trim() || 'MVL',
+      partNumber: partCode,
+      stock: 0,
+      minStock: 1,
+      price: Number(row?.catalogPrice) || 0,
+      unit: row?.unit || 'pza'
+    };
+
+    if (setInventory) {
+      setInventory(prev => {
+        const next = [newItem, ...prev];
+        saveToStorage('mvl_inventory', next);
+        return next;
+      });
+    } else {
+      const localInv = loadFromStorage<InventoryItem[]>('mvl_inventory', inventory);
+      saveToStorage('mvl_inventory', [newItem, ...localInv]);
+    }
+
+    handleUpdateItem(rowIndex, modeField, cleanVal);
+    if (modeField === 'description' && !row?.partNumber) {
+      handleUpdateItem(rowIndex, 'partNumber', partCode);
+    }
+
+    await persistInventoryItemToSupabase(newItem);
+    showInlineSaveToast(`Producto "${description}" (${partCode}) guardado en Inventario de Supabase.`);
+    return true;
+  };
+
+  const handleQuickCreateCatalogOption = async (
+    category: CustomCatalogCategory,
+    label: string,
+    friendlyName: string
+  ): Promise<boolean> => {
+    const clean = label.trim();
+    if (!clean) return false;
+    await persistCustomCatalogOptionToSupabase(category, clean);
+    showInlineSaveToast(`${friendlyName} "${clean}" guardado en Supabase.`);
+    return true;
+  };
+
+  const handleSaveClientRfcOnEnter = async (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const cleanRfc = clientRfcInput.trim().toUpperCase();
+    if (!cleanRfc || !selectedClient) return;
+    const updatedClient: Client = { ...selectedClient, rfc: cleanRfc };
+    const updatedClients = clients.map(c => (c.id === updatedClient.id ? updatedClient : c));
+    setAllClients(updatedClients);
+    saveToStorage('mvl_clients', updatedClients);
+    setClients(updatedClients);
+    await persistClientToSupabase(updatedClient);
+    showInlineSaveToast(`RFC "${cleanRfc}" actualizado en "${selectedClient.name}" (Supabase).`);
+  };
+
+  const handleSaveSerialOnEnter = async (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const cleanSn = serialNumberInput.trim();
+    if (!cleanSn || !selectedEquipmentObj) return;
+    const updatedEq: Equipment = { ...selectedEquipmentObj, serialNumber: cleanSn };
+    setSelectedEquipmentObj(updatedEq);
+    if (setEquipment) {
+      setEquipment(prev => {
+        const next = prev.map(eq => (eq.id === updatedEq.id ? updatedEq : eq));
+        saveToStorage('mvl_equipment', next);
+        return next;
+      });
+    }
+    await persistEquipmentToSupabase(updatedEq);
+    showInlineSaveToast(`No. de Serie "${cleanSn}" guardado en el equipo (Supabase).`);
+  };
 
   const handleSelectClientOption = (opt: SmartComboboxOption<Client>) => {
     const found = opt.data;
@@ -1162,6 +1512,16 @@ export default function SalesQuoteIIModule({
         </div>
       )}
 
+      {inlineSaveToast && (
+        <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-xl text-emerald-900 text-xs font-bold flex items-center justify-between shadow-xs animate-in fade-in duration-150">
+          <span className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            {inlineSaveToast}
+          </span>
+          <button type="button" onClick={() => setInlineSaveToast(null)} className="text-emerald-700 hover:text-emerald-950 cursor-pointer">✕</button>
+        </div>
+      )}
+
       {/* VIEW: FORM */}
       {activeView === 'form' && (
         <form onSubmit={handleSaveAndEmit} className="bg-white p-6 rounded-2xl border border-slate-200/90 shadow-sm space-y-6">
@@ -1257,8 +1617,10 @@ export default function SalesQuoteIIModule({
                   setSelectedClientId(exact ? exact.id : '');
                 }}
                 onSelectOption={handleSelectClientOption}
+                onCreateCustom={handleQuickCreateClient}
+                createEntityLabel="cliente"
                 options={clientOptions}
-                placeholder="Buscar cliente o escribir nombre nuevo..."
+                placeholder="Buscar cliente o escribir nombre nuevo y Enter..."
                 showSearchIcon
                 dropdownMinWidth={300}
                 inputClassName="font-bold text-slate-800 py-2.5"
@@ -1299,7 +1661,7 @@ export default function SalesQuoteIIModule({
             <div>
               <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between">
                 <span>Equipo / Maquinaria (Opcional):</span>
-                <span className="text-[9px] font-bold text-slate-400">Buscar o escribir</span>
+                <span className="text-[9px] font-bold text-emerald-700">Escribe + Enter = Guardar BD</span>
               </label>
               <SmartCombobox
                 value={equipmentInput}
@@ -1314,8 +1676,10 @@ export default function SalesQuoteIIModule({
                     setSelectedEquipmentObj(null);
                   }
                 }}
+                onCreateCustom={handleQuickCreateEquipment}
+                createEntityLabel="equipo"
                 options={equipmentOptions}
-                placeholder="Buscar equipo del cliente, marca o modelo..."
+                placeholder="Buscar equipo o escribir nuevo y Enter..."
                 showSearchIcon
                 dropdownMinWidth={320}
                 inputClassName="font-bold text-slate-800 py-2"
@@ -1328,7 +1692,8 @@ export default function SalesQuoteIIModule({
                 type="text"
                 value={serialNumberInput}
                 onChange={e => setSerialNumberInput(e.target.value)}
-                placeholder="Ej. CAI-847490 o N/D"
+                onKeyDown={handleSaveSerialOnEnter}
+                placeholder="Ej. CAI-847490 (Enter para guardar)"
                 className="w-full text-xs p-2.5 bg-white border border-slate-200 rounded-xl font-bold text-slate-800 outline-none focus:border-[#0196C1]"
               />
             </div>
@@ -1338,8 +1703,10 @@ export default function SalesQuoteIIModule({
               <SmartCombobox
                 value={plantName}
                 onChange={setPlantName}
+                onCreateCustom={handleQuickCreatePlant}
+                createEntityLabel="planta"
                 options={plantOptions}
-                placeholder="Seleccionar o escribir planta..."
+                placeholder="Seleccionar o escribir planta y Enter..."
                 inputClassName="font-bold text-slate-800 py-2"
               />
             </div>
@@ -1350,7 +1717,8 @@ export default function SalesQuoteIIModule({
                 type="text"
                 value={clientRfcInput}
                 onChange={e => setClientRfcInput(e.target.value.toUpperCase())}
-                placeholder="XAXX010101000"
+                onKeyDown={handleSaveClientRfcOnEnter}
+                placeholder="XAXX010101000 (Enter para guardar)"
                 className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg font-mono font-bold text-slate-800 outline-none focus:border-[#0196C1]"
               />
             </div>
@@ -1361,13 +1729,15 @@ export default function SalesQuoteIIModule({
             <div className="sm:col-span-2">
               <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between">
                 <span>Concepto / Oferta Técnica:</span>
-                <span className="text-[9px] font-bold text-[#0196C1]">Sugerencias / Libre</span>
+                <span className="text-[9px] font-bold text-emerald-700">Enter guarda en catálogo</span>
               </label>
               <SmartCombobox
                 value={quoteConcept}
                 onChange={setQuoteConcept}
+                onCreateCustom={val => handleQuickCreateCatalogOption('concept', val, 'Concepto')}
+                createEntityLabel="concepto"
                 options={conceptOptions}
-                placeholder="Buscar servicio o escribir concepto..."
+                placeholder="Buscar servicio o escribir concepto y Enter..."
                 dropdownMinWidth={380}
                 inputClassName="bg-slate-50 font-bold text-slate-800 py-2.5"
               />
@@ -1395,8 +1765,10 @@ export default function SalesQuoteIIModule({
                 onSelectOption={opt => {
                   if (opt.data?.email) setContactEmailInput(opt.data.email);
                 }}
+                onCreateCustom={handleQuickCreateContact}
+                createEntityLabel="contacto"
                 options={contactOptions}
-                placeholder="Buscar contacto o escribir..."
+                placeholder="Buscar contacto o escribir y Enter..."
                 dropdownMinWidth={260}
                 inputClassName="bg-slate-50 font-bold text-slate-800 py-2.5"
               />
@@ -1450,8 +1822,10 @@ export default function SalesQuoteIIModule({
                           onSelectOption={opt => {
                             if (opt.data) handleApplyCatalogItemToRow(index, opt.data);
                           }}
+                          onCreateCustom={val => handleQuickCreateInventoryItem(val, index, 'description')}
+                          createEntityLabel="producto"
                           options={productAndServiceOptions}
-                          placeholder="Buscar producto, kit o servicio..."
+                          placeholder="Buscar o escribir producto y Enter..."
                           dropdownMinWidth={360}
                           clearable={false}
                           inputClassName="px-2 py-1.5 bg-slate-50 font-bold text-slate-800"
@@ -1461,6 +1835,8 @@ export default function SalesQuoteIIModule({
                         <SmartCombobox
                           value={item.brand || ''}
                           onChange={val => handleUpdateItem(index, 'brand', val)}
+                          onCreateCustom={val => handleQuickCreateCatalogOption('brand', val, 'Marca')}
+                          createEntityLabel="marca"
                           options={brandOptions}
                           placeholder="Marca..."
                           dropdownMinWidth={200}
@@ -1475,6 +1851,8 @@ export default function SalesQuoteIIModule({
                           onSelectOption={opt => {
                             if (opt.data) handleApplyCatalogItemToRow(index, opt.data);
                           }}
+                          onCreateCustom={val => handleQuickCreateInventoryItem(val, index, 'partNumber')}
+                          createEntityLabel="no. de parte"
                           options={partNumberOptions}
                           placeholder="Código / OEM"
                           dropdownMinWidth={300}
@@ -1495,6 +1873,8 @@ export default function SalesQuoteIIModule({
                         <SmartCombobox
                           value={item.unit || 'PZA'}
                           onChange={val => handleUpdateItem(index, 'unit', val)}
+                          onCreateCustom={val => handleQuickCreateCatalogOption('unit', val.toUpperCase(), 'Unidad')}
+                          createEntityLabel="unidad"
                           options={unitOptions}
                           placeholder="PZA"
                           dropdownMinWidth={130}
@@ -1519,6 +1899,8 @@ export default function SalesQuoteIIModule({
                         <SmartCombobox
                           value={item.deliveryTime || 'Inmediata'}
                           onChange={val => handleUpdateItem(index, 'deliveryTime', val)}
+                          onCreateCustom={val => handleQuickCreateCatalogOption('delivery_time', val, 'Tiempo de entrega')}
+                          createEntityLabel="tiempo de entrega"
                           options={deliveryTimeOptions}
                           placeholder="Entrega..."
                           dropdownMinWidth={210}
@@ -1563,8 +1945,10 @@ export default function SalesQuoteIIModule({
                 <SmartCombobox
                   value={deliveryTimeInput}
                   onChange={setDeliveryTimeInput}
+                  onCreateCustom={val => handleQuickCreateCatalogOption('delivery_time', val, 'Tiempo de entrega')}
+                  createEntityLabel="tiempo de entrega"
                   options={deliveryTimeOptions}
-                  placeholder="Seleccionar o escribir tiempo de entrega..."
+                  placeholder="Seleccionar o escribir tiempo de entrega y Enter..."
                   inputClassName="font-bold text-slate-800 py-2.5"
                 />
               </div>

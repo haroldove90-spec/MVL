@@ -918,8 +918,228 @@ export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
   }
 }
 
+// ==========================================
+// 6. INVENTARIO / REFACCIONES (inventory)
+// ==========================================
+export async function fetchInventoryFromSupabase(): Promise<InventoryItem[]> {
+  try {
+    const { data, error } = await supabase
+      .from('inventory')
+      .select('*')
+      .order('name', { ascending: true });
+
+    if (error) {
+      console.warn('[dataSync] Error fetching inventory:', error.message);
+      return loadFromStorage<InventoryItem[]>('mvl_inventory', INITIAL_INVENTORY);
+    }
+
+    const local = loadFromStorage<InventoryItem[]>('mvl_inventory', INITIAL_INVENTORY);
+    if (data && data.length > 0) {
+      const mapped: InventoryItem[] = data.map(row => ({
+        id: row.id,
+        code: row.code || row.part_number || row.id,
+        name: row.name || '',
+        category: (row.category as any) || 'otros',
+        brand: row.brand || '',
+        partNumber: row.part_number || row.code || '',
+        stock: Number(row.stock) || 0,
+        minStock: Number(row.min_stock) || 1,
+        price: Number(row.price) || 0,
+        unit: row.unit || 'pza',
+        compatibleCodes: Array.isArray(row.compatible_codes) ? row.compatible_codes : []
+      }));
+
+      // Merge local items not yet in Supabase so no unsynced local item disappears
+      const map = new Map<string, InventoryItem>();
+      local.forEach(item => map.set(item.id, item));
+      mapped.forEach(item => map.set(item.id, item));
+      const merged = Array.from(map.values());
+      saveToStorage('mvl_inventory', merged);
+      return merged;
+    }
+
+    return local;
+  } catch (err) {
+    console.warn('[dataSync] Exception syncing inventory:', err);
+    return loadFromStorage<InventoryItem[]>('mvl_inventory', INITIAL_INVENTORY);
+  }
+}
+
+export async function persistInventoryItemToSupabase(item: InventoryItem): Promise<boolean> {
+  try {
+    const cleanCode = (item.code || item.partNumber || `SKU-${Date.now().toString().slice(-6)}`).trim().toUpperCase();
+    const payload = {
+      id: item.id,
+      code: cleanCode,
+      name: item.name.trim(),
+      category: item.category || 'otros',
+      brand: item.brand || '',
+      part_number: item.partNumber || cleanCode,
+      stock: Number(item.stock) || 0,
+      min_stock: Number(item.minStock) || 1,
+      price: Number(item.price) || 0,
+      currency: 'MXN',
+      unit: item.unit || 'pza',
+      compatible_codes: item.compatibleCodes || []
+    };
+
+    const { error } = await supabase
+      .from('inventory')
+      .upsert(payload, { onConflict: 'id' });
+
+    if (error) {
+      // Retry with unique code suffix if unique constraint on code triggered
+      if (error.message.toLowerCase().includes('code') || error.code === '23505') {
+        const retryPayload = {
+          ...payload,
+          code: `${cleanCode}-${Date.now().toString().slice(-4)}`
+        };
+        const { error: retryErr } = await supabase
+          .from('inventory')
+          .upsert(retryPayload, { onConflict: 'id' });
+        if (!retryErr) return true;
+      }
+      console.warn('[dataSync] Error saving inventory item to Supabase:', error.message);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn('[dataSync] Exception saving inventory item:', err);
+    return false;
+  }
+}
+
+// ==========================================
+// 7. OPCIONES PERSONALIZADAS DE CATÁLOGO (custom_catalog_options)
+// ==========================================
+export type CustomCatalogCategory =
+  | 'brand'
+  | 'delivery_time'
+  | 'concept'
+  | 'unit'
+  | 'capacity'
+  | 'voltage'
+  | 'plant'
+  | 'contact'
+  | 'electrical_material';
+
+export interface CustomCatalogOption {
+  id: string;
+  category: CustomCatalogCategory;
+  label: string;
+  metadata?: Record<string, any>;
+}
+
+const CUSTOM_CATALOG_STORAGE_KEY = 'mvl_custom_catalog_options';
+
+function normalizeCatalogKey(value: string): string {
+  return (value || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+}
+
+export function loadLocalCustomCatalogOptions(): CustomCatalogOption[] {
+  return loadFromStorage<CustomCatalogOption[]>(CUSTOM_CATALOG_STORAGE_KEY, []);
+}
+
+export async function fetchCustomCatalogOptionsFromSupabase(): Promise<CustomCatalogOption[]> {
+  const local = loadLocalCustomCatalogOptions();
+  try {
+    const { data, error } = await supabase
+      .from('custom_catalog_options')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (error || !data) {
+      return local;
+    }
+
+    const mergedMap = new Map<string, CustomCatalogOption>();
+    local.forEach(opt => {
+      mergedMap.set(`${opt.category}::${normalizeCatalogKey(opt.label)}`, opt);
+    });
+    data.forEach(row => {
+      if (row.category && row.label) {
+        const mapped: CustomCatalogOption = {
+          id: row.id,
+          category: row.category as CustomCatalogCategory,
+          label: String(row.label).trim(),
+          metadata: row.metadata && typeof row.metadata === 'object' ? row.metadata : {}
+        };
+        mergedMap.set(`${mapped.category}::${normalizeCatalogKey(mapped.label)}`, mapped);
+      }
+    });
+
+    const merged = Array.from(mergedMap.values());
+    saveToStorage(CUSTOM_CATALOG_STORAGE_KEY, merged);
+    return merged;
+  } catch (err) {
+    console.warn('[dataSync] Exception fetching custom catalog options:', err);
+    return local;
+  }
+}
+
+export async function persistCustomCatalogOptionToSupabase(
+  category: CustomCatalogCategory,
+  label: string,
+  metadata?: Record<string, any>
+): Promise<{ option: CustomCatalogOption; syncedToCloud: boolean }> {
+  const cleanLabel = label.trim();
+  const norm = normalizeCatalogKey(cleanLabel);
+  const current = loadLocalCustomCatalogOptions();
+  const existing = current.find(
+    o => o.category === category && normalizeCatalogKey(o.label) === norm
+  );
+
+  const option: CustomCatalogOption = existing
+    ? { ...existing, label: cleanLabel, metadata: { ...(existing.metadata || {}), ...(metadata || {}) } }
+    : {
+        id: `cco_${category}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        category,
+        label: cleanLabel,
+        metadata: metadata || {}
+      };
+
+  const nextList = existing
+    ? current.map(o => (o.id === existing.id ? option : o))
+    : [option, ...current];
+
+  saveToStorage(CUSTOM_CATALOG_STORAGE_KEY, nextList);
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('mvl:custom-catalog-updated', { detail: nextList }));
+  }
+
+  let syncedToCloud = false;
+  try {
+    const { error } = await supabase
+      .from('custom_catalog_options')
+      .upsert(
+        {
+          id: option.id,
+          category: option.category,
+          label: option.label,
+          metadata: option.metadata || {}
+        },
+        { onConflict: 'category,label' }
+      );
+
+    if (!error) {
+      syncedToCloud = true;
+    } else {
+      console.warn('[dataSync] Custom catalog option cloud sync notice:', error.message);
+    }
+  } catch (err) {
+    console.warn('[dataSync] Exception saving custom catalog option:', err);
+  }
+
+  return { option, syncedToCloud };
+}
+
 export function subscribeToAllChanges(
-  callback: (entity: 'clients' | 'equipment' | 'staff' | 'quotes', payload: any) => void
+  callback: (entity: 'clients' | 'equipment' | 'inventory' | 'staff' | 'quotes' | 'custom_catalog', payload: any) => void
 ): () => void {
   try {
     const channel = supabase
@@ -929,6 +1149,9 @@ export function subscribeToAllChanges(
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'equipment' }, (payload) => {
         callback('equipment', payload);
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'inventory' }, (payload) => {
+        callback('inventory', payload);
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'staff' }, (payload) => {
         callback('staff', payload);
@@ -942,6 +1165,9 @@ export function subscribeToAllChanges(
       .on('postgres_changes', { event: '*', schema: 'public', table: 'quotes_ii' }, (payload) => {
         callback('quotes', payload);
       })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'custom_catalog_options' }, (payload) => {
+        callback('custom_catalog', payload);
+      })
       .subscribe();
 
     return () => {
@@ -952,5 +1178,6 @@ export function subscribeToAllChanges(
     return () => {};
   }
 }
+
 
 

@@ -5,7 +5,7 @@
 
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, Search, X, Sparkles, Plus } from 'lucide-react';
+import { ChevronDown, Search, X, Sparkles, Plus, CheckCircle2, Database, Loader2 } from 'lucide-react';
 
 export interface SmartComboboxOption<T = any> {
   id: string;
@@ -23,6 +23,8 @@ interface SmartComboboxProps<T = any> {
   value: string;
   onChange: (value: string) => void;
   onSelectOption?: (option: SmartComboboxOption<T>) => void;
+  onCreateCustom?: (value: string) => Promise<boolean | void> | boolean | void;
+  createEntityLabel?: string;
   options: SmartComboboxOption<T>[];
   placeholder?: string;
   emptyMessage?: string;
@@ -62,6 +64,8 @@ export function SmartCombobox<T = any>({
   value,
   onChange,
   onSelectOption,
+  onCreateCustom,
+  createEntityLabel = 'registro',
   options,
   placeholder = 'Buscar o escribir...',
   emptyMessage = 'Sin coincidencias en catálogo',
@@ -79,6 +83,8 @@ export function SmartCombobox<T = any>({
   const [isOpen, setIsOpen] = useState(false);
   const [isTyping, setIsTyping] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState<number>(0);
+  const [isSavingCustom, setIsSavingCustom] = useState(false);
+  const [justSavedLabel, setJustSavedLabel] = useState<string | null>(null);
   const [dropdownRect, setDropdownRect] = useState<{
     top: number;
     left: number;
@@ -89,6 +95,15 @@ export function SmartCombobox<T = any>({
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const savedTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (savedTimerRef.current) {
+        window.clearTimeout(savedTimerRef.current);
+      }
+    };
+  }, []);
 
   // Filter options based on input when user is actively typing, or show all options when just opened via click/focus
   const filteredOptions = useMemo(() => {
@@ -108,18 +123,21 @@ export function SmartCombobox<T = any>({
     return matched.slice(0, maxResults);
   }, [options, value, isTyping, maxResults]);
 
-  const hasExactMatch = useMemo(() => {
+  const exactMatchOption = useMemo(() => {
     const normVal = normalizeText(value);
-    if (!normVal) return true;
-    return options.some(o => normalizeText(o.label) === normVal);
+    if (!normVal) return null;
+    return options.find(o => normalizeText(o.label) === normVal) || null;
   }, [options, value]);
+
+  const hasExactMatch = Boolean(exactMatchOption) || !value.trim();
+  const canCreateCustom = Boolean(allowCustom && onCreateCustom && value.trim().length > 0 && !hasExactMatch);
 
   const updatePosition = useCallback(() => {
     if (!containerRef.current) return;
     const rect = containerRef.current.getBoundingClientRect();
     const viewportHeight = window.innerHeight;
     const viewportWidth = window.innerWidth;
-    const estimatedHeight = 280;
+    const estimatedHeight = 290;
     const spaceBelow = viewportHeight - rect.bottom;
     const openUpward = spaceBelow < estimatedHeight && rect.top > estimatedHeight;
     const desiredWidth = Math.max(rect.width, dropdownMinWidth);
@@ -177,34 +195,99 @@ export function SmartCombobox<T = any>({
     setIsTyping(false);
   };
 
+  const triggerCreateCustom = async (rawValue: string) => {
+    const trimmed = rawValue.trim();
+    if (!trimmed || !onCreateCustom || isSavingCustom) return;
+
+    // Prevent duplicates if exact option exists
+    if (exactMatchOption) {
+      handleSelect(exactMatchOption);
+      return;
+    }
+
+    setIsSavingCustom(true);
+    try {
+      const result = await onCreateCustom(trimmed);
+      onChange(trimmed);
+      setIsOpen(false);
+      setIsTyping(false);
+      if (result !== false) {
+        setJustSavedLabel('Guardado en BD');
+        if (savedTimerRef.current) window.clearTimeout(savedTimerRef.current);
+        savedTimerRef.current = window.setTimeout(() => {
+          setJustSavedLabel(null);
+        }, 2600);
+      }
+    } catch (err) {
+      console.warn('[SmartCombobox] Error creating custom record:', err);
+    } finally {
+      setIsSavingCustom(false);
+    }
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (!isOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       e.preventDefault();
       setIsOpen(true);
       return;
     }
+
+    if (e.key === 'Enter') {
+      // Never submit the outer quote form when pressing Enter inside a SmartCombobox
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (exactMatchOption) {
+        handleSelect(exactMatchOption);
+        return;
+      }
+
+      if (isOpen) {
+        if (filteredOptions.length === 0) {
+          if (canCreateCustom) {
+            void triggerCreateCustom(value);
+          } else {
+            setIsOpen(false);
+            setIsTyping(false);
+          }
+          return;
+        }
+
+        // If user navigated down to the "Create new in BD" option
+        if (canCreateCustom && highlightedIndex === filteredOptions.length) {
+          void triggerCreateCustom(value);
+          return;
+        }
+
+        if (filteredOptions[highlightedIndex]) {
+          handleSelect(filteredOptions[highlightedIndex]);
+          return;
+        }
+      } else if (canCreateCustom) {
+        // Dropdown closed, user pressed Enter on a new typed value -> save to BD immediately
+        void triggerCreateCustom(value);
+        return;
+      }
+
+      setIsOpen(false);
+      setIsTyping(false);
+      return;
+    }
+
     if (!isOpen) return;
+
+    const totalItems = filteredOptions.length + (canCreateCustom && filteredOptions.length > 0 ? 1 : 0);
 
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       setHighlightedIndex(prev =>
-        filteredOptions.length > 0 ? (prev + 1) % filteredOptions.length : 0
+        totalItems > 0 ? (prev + 1) % totalItems : 0
       );
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       setHighlightedIndex(prev =>
-        filteredOptions.length > 0
-          ? (prev - 1 + filteredOptions.length) % filteredOptions.length
-          : 0
+        totalItems > 0 ? (prev - 1 + totalItems) % totalItems : 0
       );
-    } else if (e.key === 'Enter') {
-      if (filteredOptions[highlightedIndex] && isOpen) {
-        e.preventDefault();
-        handleSelect(filteredOptions[highlightedIndex]);
-      } else {
-        setIsOpen(false);
-        setIsTyping(false);
-      }
     } else if (e.key === 'Escape' || e.key === 'Tab') {
       setIsOpen(false);
       setIsTyping(false);
@@ -244,15 +327,15 @@ export function SmartCombobox<T = any>({
             className="bg-white border border-slate-200 rounded-xl shadow-2xl overflow-hidden flex flex-col animate-in fade-in duration-100"
           >
             {/* Header hint */}
-            <div className="px-2.5 py-1.5 bg-slate-50 border-b border-slate-100 flex items-center justify-between text-[10px] text-slate-500">
-              <span className="font-bold flex items-center gap-1">
-                <Sparkles className="w-3 h-3 text-[#0196C1]" />
+            <div className="px-2.5 py-1.5 bg-slate-50 border-b border-slate-100 flex items-center justify-between text-[10px] text-slate-500 gap-2">
+              <span className="font-bold flex items-center gap-1 truncate">
+                <Sparkles className="w-3 h-3 text-[#0196C1] shrink-0" />
                 {filteredOptions.length} {filteredOptions.length === 1 ? 'registro' : 'registros'}
                 {isTyping && value.trim() ? ' encontrados' : ' disponibles'}
               </span>
               {allowCustom && (
-                <span className="text-[9px] font-semibold text-slate-400">
-                  o escribe libremente
+                <span className="text-[9px] font-semibold text-emerald-700 shrink-0">
+                  {onCreateCustom ? 'Escribe + Enter para guardar en BD' : 'o escribe libremente'}
                 </span>
               )}
             </div>
@@ -262,7 +345,26 @@ export function SmartCombobox<T = any>({
               {filteredOptions.length === 0 ? (
                 <div className="px-3 py-3 text-xs text-slate-500 text-center">
                   <p className="font-medium">{emptyMessage}</p>
-                  {allowCustom && value.trim() && (
+                  {canCreateCustom ? (
+                    <button
+                      type="button"
+                      onMouseDown={e => {
+                        e.preventDefault();
+                        void triggerCreateCustom(value);
+                      }}
+                      className="mt-2 w-full px-2.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold cursor-pointer transition-colors flex items-center justify-between gap-2 shadow-xs"
+                    >
+                      <span className="flex items-center gap-1.5 min-w-0 truncate">
+                        <Database className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">
+                          Guardar {createEntityLabel}: <strong>"{value.trim()}"</strong>
+                        </span>
+                      </span>
+                      <span className="text-[9px] uppercase font-black bg-white/20 px-1.5 py-0.5 rounded shrink-0">
+                        Enter ↵
+                      </span>
+                    </button>
+                  ) : allowCustom && value.trim() ? (
                     <button
                       type="button"
                       onMouseDown={e => {
@@ -274,7 +376,7 @@ export function SmartCombobox<T = any>({
                     >
                       {customHintPrefix} "{value.trim()}"
                     </button>
-                  )}
+                  ) : null}
                 </div>
               ) : (
                 groupedEntries.map((grp, gIdx) => (
@@ -332,8 +434,41 @@ export function SmartCombobox<T = any>({
               )}
             </div>
 
-            {/* Custom free-text confirmation strip when typing a brand new value */}
-            {allowCustom && isTyping && value.trim() && !hasExactMatch && filteredOptions.length > 0 && (
+            {/* Inline Create & Save to Supabase strip when typing a brand new value alongside partial matches */}
+            {canCreateCustom && filteredOptions.length > 0 && (
+              <button
+                type="button"
+                onMouseEnter={() => setHighlightedIndex(filteredOptions.length)}
+                onMouseDown={e => {
+                  e.preventDefault();
+                  void triggerCreateCustom(value);
+                }}
+                className={`px-2.5 py-2 border-t text-left text-[11px] font-bold cursor-pointer flex items-center justify-between gap-2 transition-colors ${
+                  highlightedIndex === filteredOptions.length
+                    ? 'bg-emerald-600 text-white border-emerald-700'
+                    : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border-emerald-200'
+                }`}
+              >
+                <span className="truncate flex items-center gap-1.5">
+                  <Database className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">
+                    + Guardar nuevo {createEntityLabel}: <strong className="underline">{value.trim()}</strong>
+                  </span>
+                </span>
+                <span
+                  className={`text-[9px] uppercase font-black px-1.5 py-0.5 rounded shrink-0 ${
+                    highlightedIndex === filteredOptions.length
+                      ? 'bg-white/20 text-white'
+                      : 'bg-emerald-200/80 text-emerald-900'
+                  }`}
+                >
+                  Guardar BD ↵
+                </span>
+              </button>
+            )}
+
+            {/* Legacy free-text strip when onCreateCustom is not provided */}
+            {!onCreateCustom && allowCustom && isTyping && value.trim() && !hasExactMatch && filteredOptions.length > 0 && (
               <button
                 type="button"
                 onMouseDown={e => {
@@ -344,13 +479,13 @@ export function SmartCombobox<T = any>({
                 className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 border-t border-amber-200 text-left text-[11px] font-bold text-amber-900 cursor-pointer flex items-center justify-between gap-2"
               >
                 <span className="truncate">
-                  ✏️ {customHintPrefix} <strong className="underline">{value.trim()}</strong>
+                  {customHintPrefix} <strong className="underline">{value.trim()}</strong>
                 </span>
                 <span className="text-[9px] uppercase font-black text-amber-700 shrink-0">Manual</span>
               </button>
             )}
 
-            {/* Optional custom footer action (e.g. create new record) */}
+            {/* Optional custom footer action (e.g. open full modal) */}
             {footerAction && (
               <button
                 type="button"
@@ -402,13 +537,28 @@ export function SmartCombobox<T = any>({
           }}
           onKeyDown={handleKeyDown}
           autoComplete="off"
-          className={`w-full text-xs bg-white border border-slate-200 focus:border-[#0196C1] focus:ring-1 focus:ring-[#0196C1]/40 rounded-lg outline-none transition-colors ${
+          className={`w-full text-xs bg-white border ${
+            justSavedLabel
+              ? 'border-emerald-400 ring-1 ring-emerald-300'
+              : 'border-slate-200 focus:border-[#0196C1] focus:ring-1 focus:ring-[#0196C1]/40'
+          } rounded-lg outline-none transition-colors ${
             showSearchIcon ? 'pl-8' : 'pl-2.5'
           } ${clearable && value ? 'pr-12' : 'pr-7'} py-2 ${inputClassName}`}
         />
 
         <div className="absolute right-1.5 flex items-center gap-0.5">
-          {clearable && value && !disabled && (
+          {isSavingCustom && (
+            <Loader2 className="w-3.5 h-3.5 text-emerald-600 animate-spin mr-0.5" />
+          )}
+          {!isSavingCustom && justSavedLabel && (
+            <span
+              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-emerald-100 text-emerald-800 border border-emerald-200 rounded text-[9px] font-black whitespace-nowrap"
+              title="Registro guardado en la base de datos"
+            >
+              <CheckCircle2 className="w-2.5 h-2.5 shrink-0" /> BD
+            </span>
+          )}
+          {clearable && value && !disabled && !justSavedLabel && (
             <button
               type="button"
               tabIndex={-1}

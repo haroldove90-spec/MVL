@@ -374,6 +374,17 @@ CREATE TABLE IF NOT EXISTS public.catalog_items (
   updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 
+-- 14B. TABLA DE OPCIONES PERSONALIZADAS DE CATÁLOGO (custom_catalog_options)
+-- Guarda al vuelo marcas, tiempos de entrega, conceptos, capacidades, voltajes y unidades creadas desde Cotizaciones con Enter.
+CREATE TABLE IF NOT EXISTS public.custom_catalog_options (
+  id TEXT PRIMARY KEY,
+  category TEXT NOT NULL, -- 'brand', 'delivery_time', 'concept', 'unit', 'capacity', 'voltage', 'plant', 'contact', 'electrical_material'
+  label TEXT NOT NULL,
+  metadata JSONB DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (category, label)
+);
+
 -- 15. HABILITAR ROW LEVEL SECURITY (RLS) Y POLÍTICAS LIMPIAS EN TODAS LAS TABLAS
 ALTER TABLE public.user_accounts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.user_signatures ENABLE ROW LEVEL SECURITY;
@@ -389,6 +400,7 @@ ALTER TABLE public.expense_control ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.purchase_orders ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.catalog_categories ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.catalog_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.custom_catalog_options ENABLE ROW LEVEL SECURITY;
 
 DO $$
 DECLARE
@@ -396,7 +408,8 @@ DECLARE
   tables TEXT[] := ARRAY[
     'user_accounts', 'user_signatures', 'staff', 'clients', 'equipment',
     'inventory', 'work_orders', 'quotes', 'quotes_ii', 'customer_kits',
-    'expense_control', 'purchase_orders', 'catalog_categories', 'catalog_items'
+    'expense_control', 'purchase_orders', 'catalog_categories', 'catalog_items',
+    'custom_catalog_options'
   ];
 BEGIN
   FOREACH t IN ARRAY tables LOOP
@@ -417,7 +430,7 @@ DROP POLICY IF EXISTS "Lectura publica bucket face" ON storage.objects;
 DO $$
 DECLARE
   t TEXT;
-  rt_tables TEXT[] := ARRAY['clients', 'equipment', 'staff', 'user_accounts', 'user_signatures', 'quotes', 'quotes_ii'];
+  rt_tables TEXT[] := ARRAY['clients', 'equipment', 'inventory', 'staff', 'user_accounts', 'user_signatures', 'quotes', 'quotes_ii', 'custom_catalog_options'];
 BEGIN
   FOREACH t IN ARRAY rt_tables LOOP
     BEGIN
@@ -432,3 +445,4 @@ END $$;
 -- ============================================================================
 -- FIN DEL SCRIPT SQL COMPLETO PARA SUPABASE - MVL CONTROL INDUSTRIAL
 -- ============================================================================
+

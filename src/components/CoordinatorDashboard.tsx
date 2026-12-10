@@ -605,6 +605,7 @@ export default function CoordinatorDashboard({
           equipment={equipment}
           setEquipment={setEquipment}
           inventory={inventory}
+          setInventory={setInventory}
           staff={staff}
           workOrders={workOrders}
           setWorkOrders={setWorkOrders}
@@ -622,7 +623,9 @@ export default function CoordinatorDashboard({
           clients={clients}
           setClients={setClients || (() => {})}
           equipment={equipment}
+          setEquipment={setEquipment}
           inventory={inventory}
+          setInventory={setInventory}
           staff={staff}
           workOrders={workOrders}
           setWorkOrders={setWorkOrders}
@@ -668,6 +671,7 @@ export default function CoordinatorDashboard({
           equipment={equipment}
           setEquipment={setEquipment}
           inventory={inventory}
+          setInventory={setInventory}
           staff={staff}
           workOrders={workOrders}
           setWorkOrders={setWorkOrders}

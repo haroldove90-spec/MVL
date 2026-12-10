@@ -23,7 +23,9 @@ import {
 import { 
   fetchClientsFromSupabase, 
   fetchEquipmentFromSupabase, 
+  fetchInventoryFromSupabase,
   fetchStaffFromSupabase,
+  fetchCustomCatalogOptionsFromSupabase,
   subscribeToAllChanges
 } from './lib/dataSyncService';
 
@@ -150,10 +152,12 @@ export default function App() {
 
     async function loadCloudData() {
       try {
-        const [cloudClients, cloudEquipment, cloudStaff] = await Promise.all([
+        const [cloudClients, cloudEquipment, cloudInventory, cloudStaff] = await Promise.all([
           fetchClientsFromSupabase(),
           fetchEquipmentFromSupabase(),
-          fetchStaffFromSupabase()
+          fetchInventoryFromSupabase(),
+          fetchStaffFromSupabase(),
+          fetchCustomCatalogOptionsFromSupabase()
         ]);
 
         if (isMounted) {
@@ -162,6 +166,9 @@ export default function App() {
           }
           if (cloudEquipment && cloudEquipment.length > 0) {
             setEquipment(cloudEquipment);
+          }
+          if (cloudInventory && cloudInventory.length > 0) {
+            setInventory(cloudInventory);
           }
           if (cloudStaff && cloudStaff.length > 0) {
             setStaff(cloudStaff);
@@ -175,14 +182,20 @@ export default function App() {
     loadCloudData();
 
     // Subscribe to live changes across workstations
-    const unsubscribe = subscribeToAllChanges((entity, payload) => {
+    const unsubscribe = subscribeToAllChanges((entity) => {
       if (!isMounted) return;
       if (entity === 'clients') {
         fetchClientsFromSupabase().then(res => res && setClients(res));
       } else if (entity === 'equipment') {
         fetchEquipmentFromSupabase().then(res => res && setEquipment(res));
+      } else if (entity === 'inventory') {
+        fetchInventoryFromSupabase().then(res => res && setInventory(res));
       } else if (entity === 'staff') {
         fetchStaffFromSupabase().then(res => res && setStaff(res));
+      } else if (entity === 'custom_catalog') {
+        fetchCustomCatalogOptionsFromSupabase().then(res => {
+          window.dispatchEvent(new CustomEvent('mvl:custom-catalog-updated', { detail: res }));
+        });
       }
     });
 
