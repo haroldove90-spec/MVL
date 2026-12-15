@@ -51,6 +51,14 @@ interface SalesQuoteIIModuleProps {
   mode?: 'form_only' | 'list_only' | 'full';
 }
 
+const DEFAULT_SCOPE_NOTES =
+  '• Servicios especializados de mantenimiento preventivo y correctivo.\n' +
+  '• Incluye refacciones originales y mano de obra técnica calificada.\n' +
+  '• Garantía de 3 a 6 meses en refacciones y servicio.';
+
+const DEFAULT_COMMERCIAL_TERMS =
+  '30 días de crédito a partir de la fecha de Orden de Compra.';
+
 const stripEmbeddedSerialFromText = (raw: string): { cleanText: string; serial: string } => {
   let text = (raw || '').trim();
   let serial = '';
@@ -434,8 +442,8 @@ export default function SalesQuoteIIModule({
   const [plantName, setPlantName] = useState('');
   const [contactName, setContactName] = useState('');
   const [deliveryTimeInput, setDeliveryTimeInput] = useState('');
-  const [commercialTermsInput, setCommercialTermsInput] = useState('');
-  const [scopeNotesInput, setScopeNotesInput] = useState('');
+  const [commercialTermsInput, setCommercialTermsInput] = useState(DEFAULT_COMMERCIAL_TERMS);
+  const [scopeNotesInput, setScopeNotesInput] = useState(DEFAULT_SCOPE_NOTES);
   
   // Issuer Partners & User Signature persistence
   const [issuerPartners, setIssuerPartners] = useState<IssuerPartner[]>(() =>
@@ -573,8 +581,8 @@ export default function SalesQuoteIIModule({
     setPlantName('');
     setContactName('');
     setDeliveryTimeInput('');
-    setCommercialTermsInput('');
-    setScopeNotesInput('');
+    setCommercialTermsInput(DEFAULT_COMMERCIAL_TERMS);
+    setScopeNotesInput(DEFAULT_SCOPE_NOTES);
     setItems([]);
     setQuoteCurrency('MXN');
     setAgentName(loggedUserName || 'Asesor MVL');
@@ -876,7 +884,7 @@ export default function SalesQuoteIIModule({
         keywords: `${kit.partNumber} ${kit.referenceCode || ''} ${kit.equipmentModel || ''} ${kit.clientName || ''}`,
         data: {
           description: kit.description,
-          brand: selectedEquipmentObj?.brand || kit.referenceCode || 'OEM',
+          brand: kit.referenceCode || '',
           partNumber: kit.partNumber,
           unit: kit.unit || 'KIT',
           price: priceVal,
@@ -1238,16 +1246,17 @@ export default function SalesQuoteIIModule({
   const handleApplyCatalogItemToRow = (index: number, payload: CatalogItemPayload) => {
     setItems(prev => {
       const copy = [...prev];
-      const currentQty = copy[index]?.quantity || 1;
+      const currentQty = copy[index]?.quantity && copy[index].quantity > 0 ? copy[index].quantity : 1;
       copy[index] = {
         ...copy[index],
         description: payload.description,
         brand: payload.brand || copy[index]?.brand || '',
         partNumber: payload.partNumber || copy[index]?.partNumber || '',
-        unit: payload.unit || copy[index]?.unit || 'pza',
+        quantity: currentQty,
+        unit: payload.unit || copy[index]?.unit || '',
         catalogPrice: payload.price,
         total: Number((currentQty * payload.price).toFixed(2)),
-        deliveryTime: payload.deliveryTime || copy[index]?.deliveryTime || 'Inmediata'
+        deliveryTime: payload.deliveryTime || copy[index]?.deliveryTime || ''
       };
       return copy;
     });
@@ -1260,8 +1269,8 @@ export default function SalesQuoteIIModule({
     if (preset) {
       setQuoteConcept(preset.concept);
       setDeliveryTimeInput(preset.deliveryTime);
-      setCommercialTermsInput(preset.terms);
-      setScopeNotesInput(preset.scope);
+      setCommercialTermsInput(preset.terms || DEFAULT_COMMERCIAL_TERMS);
+      setScopeNotesInput(preset.scope || DEFAULT_SCOPE_NOTES);
       setItems(preset.items && preset.items.length > 0 ? JSON.parse(JSON.stringify(preset.items)) : []);
     }
   };
@@ -1271,20 +1280,20 @@ export default function SalesQuoteIIModule({
   const calculatedTax = useMemo(() => calculatedSubtotal * 0.16, [calculatedSubtotal]);
   const calculatedTotal = useMemo(() => calculatedSubtotal + calculatedTax, [calculatedSubtotal, calculatedTax]);
 
-  // Add Item
+  // Add Item (all fields start completely blank until user types or selects from catalog)
   const handleAddItem = () => {
     setItems(prev => [
       ...prev,
       {
         partida: prev.length + 1,
         description: '',
-        brand: selectedEquipmentObj?.brand || '',
-        quantity: 1,
-        unit: 'PZA',
+        brand: '',
+        quantity: 0,
+        unit: '',
         partNumber: '',
         catalogPrice: 0,
         total: 0,
-        deliveryTime: 'Inmediata'
+        deliveryTime: ''
       }
     ]);
   };
@@ -1319,8 +1328,8 @@ export default function SalesQuoteIIModule({
     setPlantName(q.plantName || '');
     setContactName(q.contactName || '');
     setDeliveryTimeInput(q.deliveryLeadTime || '');
-    setCommercialTermsInput(q.commercialConditions || '');
-    setScopeNotesInput(q.scopeNotes || '');
+    setCommercialTermsInput(q.commercialConditions || DEFAULT_COMMERCIAL_TERMS);
+    setScopeNotesInput(q.scopeNotes || DEFAULT_SCOPE_NOTES);
     if (q.itemsTable && q.itemsTable.length > 0) {
       setItems(q.itemsTable);
     } else if (q.items && q.items.length > 0) {
@@ -1924,20 +1933,21 @@ export default function SalesQuoteIIModule({
                       <td className="p-2">
                         <input
                           type="number"
-                          min="1"
-                          value={item.quantity}
-                          onChange={e => handleUpdateItem(index, 'quantity', Number(e.target.value) || 0)}
+                          min="0"
+                          value={item.quantity ? item.quantity : ''}
+                          onChange={e => handleUpdateItem(index, 'quantity', e.target.value === '' ? 0 : Number(e.target.value))}
+                          placeholder=""
                           className="w-full px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-center font-bold outline-none focus:border-[#0196C1]"
                         />
                       </td>
                       <td className="p-2">
                         <SmartCombobox
-                          value={item.unit || 'PZA'}
+                          value={item.unit || ''}
                           onChange={val => handleUpdateItem(index, 'unit', val)}
                           onCreateCustom={val => handleQuickCreateCatalogOption('unit', val.toUpperCase(), 'Unidad')}
                           createEntityLabel="unidad"
                           options={unitOptions}
-                          placeholder="PZA"
+                          placeholder="Unidad..."
                           dropdownMinWidth={130}
                           clearable={false}
                           inputClassName="px-2 py-1.5 bg-slate-50 text-center font-semibold"
@@ -1948,8 +1958,9 @@ export default function SalesQuoteIIModule({
                           type="number"
                           step="0.01"
                           min="0"
-                          value={item.catalogPrice}
-                          onChange={e => handleUpdateItem(index, 'catalogPrice', Number(e.target.value) || 0)}
+                          value={item.catalogPrice ? item.catalogPrice : ''}
+                          onChange={e => handleUpdateItem(index, 'catalogPrice', e.target.value === '' ? 0 : Number(e.target.value))}
+                          placeholder=""
                           className="w-full px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-right font-bold outline-none focus:border-[#0196C1]"
                         />
                       </td>
@@ -1958,7 +1969,7 @@ export default function SalesQuoteIIModule({
                       </td>
                       <td className="p-2">
                         <SmartCombobox
-                          value={item.deliveryTime || 'Inmediata'}
+                          value={item.deliveryTime || ''}
                           onChange={val => handleUpdateItem(index, 'deliveryTime', val)}
                           onCreateCustom={val => handleQuickCreateCatalogOption('delivery_time', val, 'Tiempo de entrega')}
                           createEntityLabel="tiempo de entrega"
@@ -1988,15 +1999,26 @@ export default function SalesQuoteIIModule({
           {/* Section 4: Technical Scopes, Delivery Time & Commercial Terms */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
-              <label className="block text-[10px] font-black text-slate-700 uppercase">
-                Alcances y Observaciones Técnicas (Viñetas del PDF):
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-[10px] font-black text-slate-700 uppercase">
+                  Alcances y Observaciones Técnicas (Viñetas del PDF):
+                </label>
+                {!scopeNotesInput.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => setScopeNotesInput(DEFAULT_SCOPE_NOTES)}
+                    className="text-[10px] font-bold text-[#0196C1] hover:underline cursor-pointer"
+                  >
+                    Restaurar texto sugerido
+                  </button>
+                )}
+              </div>
               <textarea
                 rows={5}
                 value={scopeNotesInput}
                 onChange={e => setScopeNotesInput(e.target.value)}
-                className="w-full text-xs p-2.5 bg-white border border-slate-200 rounded-lg outline-none font-sans leading-relaxed"
-                placeholder="Escribe los alcances técnicos detallados..."
+                className="w-full text-xs p-2.5 bg-white border border-slate-200 rounded-lg outline-none focus:border-[#0196C1] font-sans leading-relaxed"
+                placeholder="Escribe, edita o agrega los alcances técnicos detallados..."
               />
             </div>
 
@@ -2015,12 +2037,24 @@ export default function SalesQuoteIIModule({
               </div>
 
               <div>
-                <label className="block text-[10px] font-black text-slate-700 uppercase mb-1">Condiciones de Pago & Garantía:</label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-[10px] font-black text-slate-700 uppercase">Condiciones de Pago & Garantía:</label>
+                  {!commercialTermsInput.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => setCommercialTermsInput(DEFAULT_COMMERCIAL_TERMS)}
+                      className="text-[10px] font-bold text-[#0196C1] hover:underline cursor-pointer"
+                    >
+                      Restaurar texto sugerido
+                    </button>
+                  )}
+                </div>
                 <textarea
                   rows={2}
                   value={commercialTermsInput}
                   onChange={e => setCommercialTermsInput(e.target.value)}
-                  className="w-full text-xs p-2.5 bg-white border border-slate-200 rounded-lg outline-none"
+                  className="w-full text-xs p-2.5 bg-white border border-slate-200 rounded-lg outline-none focus:border-[#0196C1]"
+                  placeholder="Escribe, edita o agrega condiciones de pago y garantía..."
                 />
               </div>
 

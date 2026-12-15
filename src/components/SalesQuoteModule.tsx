@@ -657,9 +657,14 @@ export default function SalesQuoteModule({
   const [customItemUnit, setCustomItemUnit] = useState('pza');
   const [customItemPrice, setCustomItemPrice] = useState(0);
 
-  // Commercial Conditions & Delivery Times (clean until filled or preset clicked)
-  const [commercialConditions, setCommercialConditions] = useState<string>('');
-  const [scopeNotes, setScopeNotes] = useState<string>('');
+  // Commercial Conditions & Delivery Times (default editable legends always visible)
+  const DEFAULT_COMMERCIAL_CONDITIONS = '30 días de crédito a partir de la fecha de Orden de Compra.';
+  const DEFAULT_SCOPE_NOTES =
+    '• Servicios especializados de mantenimiento preventivo y correctivo.\n' +
+    '• Incluye refacciones originales y mano de obra técnica calificada.\n' +
+    '• Garantía de 3 a 6 meses en refacciones y servicio.';
+  const [commercialConditions, setCommercialConditions] = useState<string>(DEFAULT_COMMERCIAL_CONDITIONS);
+  const [scopeNotes, setScopeNotes] = useState<string>(DEFAULT_SCOPE_NOTES);
   const [quoteStatus, setQuoteStatus] = useState<Quote['status']>('pendiente_revision');
   const [deliveryLeadTimeOption, setDeliveryLeadTimeOption] = useState<'auto' | 'inmediato' | 'sobre_pedido' | 'manual'>('manual');
   const [manualDeliveryTime, setManualDeliveryTime] = useState('');
@@ -797,8 +802,8 @@ export default function SalesQuoteModule({
     setPolicyItems([]);
     setSupplyEquipmentItems([]);
     setSupplyElectricalItems([]);
-    setCommercialConditions('');
-    setScopeNotes('');
+    setCommercialConditions(DEFAULT_COMMERCIAL_CONDITIONS);
+    setScopeNotes(DEFAULT_SCOPE_NOTES);
     setManualDeliveryTime('');
     setDeliveryLeadTimeOption('manual');
     setQuoteStatus('pendiente_revision');
@@ -2042,8 +2047,8 @@ export default function SalesQuoteModule({
     setClientEmail(q.clientEmail || q.contactEmail || '');
     setManualDeliveryTime(q.deliveryLeadTime || '');
     setDiscountPercent(q.discountRequested || 0);
-    setCommercialConditions(q.commercialConditions || '');
-    setScopeNotes(q.scopeNotes || '');
+    setCommercialConditions(q.commercialConditions || DEFAULT_COMMERCIAL_CONDITIONS);
+    setScopeNotes(q.scopeNotes || DEFAULT_SCOPE_NOTES);
     setQuoteStatus(q.status || 'pendiente_revision');
     setQuoteCurrency(q.currency || 'MXN');
     
@@ -6280,13 +6285,13 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
                     const newPartida: QuoteItem = {
                       partida: editingCorrectiveItems.length + 1,
                       description: '',
-                      brand: eqBrand || 'MVL',
-                      quantity: 1,
-                      unit: 'pza',
+                      brand: '',
+                      quantity: 0,
+                      unit: '',
                       partNumber: '',
                       catalogPrice: 0,
                       total: 0,
-                      deliveryTime: 'Inmediata',
+                      deliveryTime: '',
                       inStock: true
                     };
                     setEditingCorrectiveItems([...editingCorrectiveItems, newPartida]);
@@ -6358,10 +6363,10 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
                           <td className="p-2">
                             <input
                               type="number"
-                              min="1"
-                              value={item.quantity}
+                              min="0"
+                              value={item.quantity ? item.quantity : ''}
                               onChange={e => {
-                                const qty = Math.max(1, parseInt(e.target.value) || 1);
+                                const qty = e.target.value === '' ? 0 : Math.max(0, parseInt(e.target.value) || 0);
                                 const copy = [...editingCorrectiveItems];
                                 copy[index] = {
                                   ...copy[index],
@@ -6376,12 +6381,13 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
                           <td className="p-2">
                             <input
                               type="text"
-                              value={item.unit || 'pza'}
+                              value={item.unit || ''}
                               onChange={e => {
                                 const copy = [...editingCorrectiveItems];
                                 copy[index] = { ...copy[index], unit: e.target.value };
                                 setEditingCorrectiveItems(copy);
                               }}
+                              placeholder="Unidad..."
                               className="w-full px-2 py-1 bg-slate-50 border border-slate-200 rounded text-xs text-center focus:ring-1 focus:ring-amber-500 focus:bg-white"
                             />
                           </td>
@@ -6389,9 +6395,9 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
                             <input
                               type="number"
                               step="0.01"
-                              value={item.catalogPrice}
+                              value={item.catalogPrice ? item.catalogPrice : ''}
                               onChange={e => {
-                                const price = Math.max(0, parseFloat(e.target.value) || 0);
+                                const price = e.target.value === '' ? 0 : Math.max(0, parseFloat(e.target.value) || 0);
                                 const copy = [...editingCorrectiveItems];
                                 copy[index] = {
                                   ...copy[index],
