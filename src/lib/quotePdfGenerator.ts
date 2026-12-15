@@ -283,14 +283,8 @@ export async function buildQuotePdf(quote: Quote): Promise<{ doc: jsPDF; fileNam
 
   let currentY = clientBoxY + clientBoxH + 2.5;
 
-  // Equipment Box (if technical details are present)
-  if (quote.equipmentDetails || quote.serviceHours) {
-    const eqH = 9;
-    doc.setFillColor(241, 245, 249); // slate-100
-    doc.setDrawColor(203, 213, 225);
-    doc.setLineWidth(0.2);
-    doc.roundedRect(margin, currentY, contentWidth, eqH, 1, 1, 'FD');
-
+  // Equipment Box (only display fields actually captured in the quote form — no hardcoded defaults or SERVICIO: Estándar)
+  if (quote.equipmentDetails) {
     const stripSerial = (raw: string): { clean: string; extracted: string } => {
       let text = (raw || '').trim();
       let extracted = '';
@@ -320,40 +314,49 @@ export async function buildQuotePdf(quote: Quote): Promise<{ doc: jsPDF; fileNam
       return str.trim();
     };
 
-    let brandModel = 'Compresor / Maquinaria Industrial';
-    let serial = (quote.equipmentDetails?.serialNumber || '').trim();
+    let serial = (quote.equipmentDetails.serialNumber || '').trim();
+    const bParsed = stripSerial(quote.equipmentDetails.brand || '');
+    const mParsed = stripSerial(quote.equipmentDetails.model || '');
+    if (!serial) serial = bParsed.extracted || mParsed.extracted || '';
 
-    if (quote.equipmentDetails) {
-      const bParsed = stripSerial(quote.equipmentDetails.brand || '');
-      const mParsed = stripSerial(quote.equipmentDetails.model || '');
-      if (!serial) serial = bParsed.extracted || mParsed.extracted || '';
+    const b = dedupeHalf(bParsed.clean);
+    const m = dedupeHalf(mParsed.clean);
+    let combined = '';
+    if (!b) combined = m;
+    else if (!m) combined = b;
+    else if (b.toLowerCase() === m.toLowerCase() || m.toLowerCase().startsWith(b.toLowerCase())) combined = m;
+    else if (b.toLowerCase().startsWith(m.toLowerCase())) combined = b;
+    else combined = `${b} ${m}`;
 
-      const b = dedupeHalf(bParsed.clean);
-      const m = dedupeHalf(mParsed.clean);
-      let combined = '';
-      if (!b) combined = m;
-      else if (!m) combined = b;
-      else if (b.toLowerCase() === m.toLowerCase() || m.toLowerCase().startsWith(b.toLowerCase())) combined = m;
-      else if (b.toLowerCase().startsWith(m.toLowerCase())) combined = b;
-      else combined = `${b} ${m}`;
-
-      if (serial) {
-        const escapedSerial = serial.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        combined = combined.replace(new RegExp(`\\s*${escapedSerial}\\s*$`, 'i'), '').trim();
-      }
-      brandModel = combined || 'Compresor / Maquinaria Industrial';
+    if (serial) {
+      const escapedSerial = serial.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      combined = combined.replace(new RegExp(`\\s*${escapedSerial}\\s*$`, 'i'), '').trim();
     }
 
-    const serialDisplay = serial || 'N/D';
-    const capacity = quote.equipmentDetails?.capacity || '50 HP';
-    const hours = quote.serviceHours ? `${quote.serviceHours} Horas` : (quote.serviceTypeCategory?.toUpperCase() || 'Estándar');
+    const brandModel = combined.trim();
+    const capacity = (quote.equipmentDetails.capacity || '').trim();
+    const voltage = (quote.equipmentDetails.voltage || '').trim();
 
-    doc.setFont('Helvetica', 'bold');
-    doc.setFontSize(7);
-    doc.setTextColor(30, 41, 59);
-    doc.text(`EQUIPO: ${brandModel}    |    SERIE: ${serialDisplay}    |    CAPACIDAD: ${capacity}    |    SERVICIO: ${hours}`, margin + 3, currentY + 5.8);
+    const segments: string[] = [];
+    if (brandModel) segments.push(`EQUIPO: ${brandModel}`);
+    if (serial) segments.push(`SERIE: ${serial}`);
+    if (capacity) segments.push(`CAPACIDAD: ${capacity}`);
+    if (voltage) segments.push(`VOLTAJE: ${voltage}`);
 
-    currentY += eqH + 2.5;
+    if (segments.length > 0) {
+      const eqH = 9;
+      doc.setFillColor(241, 245, 249); // slate-100
+      doc.setDrawColor(203, 213, 225);
+      doc.setLineWidth(0.2);
+      doc.roundedRect(margin, currentY, contentWidth, eqH, 1, 1, 'FD');
+
+      doc.setFont('Helvetica', 'bold');
+      doc.setFontSize(7);
+      doc.setTextColor(30, 41, 59);
+      doc.text(segments.join('    |    '), margin + 3, currentY + 5.8);
+
+      currentY += eqH + 2.5;
+    }
   }
 
   // Offer Concept Banner

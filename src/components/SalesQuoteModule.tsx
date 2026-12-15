@@ -2433,11 +2433,17 @@ export default function SalesQuoteModule({
     setQuoteStatus('pendiente_revision');
     
     if (q.equipmentDetails) {
-      setEqBrand(q.equipmentDetails.brand || 'Kaeser');
-      setEqModel(q.equipmentDetails.model || 'BSD 50');
-      setEqSerial(q.equipmentDetails.serialNumber || '1030');
-      setEqCapacity(q.equipmentDetails.capacity || '50 HP');
-      setEqVoltage(q.equipmentDetails.voltage || '220V 3F');
+      setEqBrand(q.equipmentDetails.brand || '');
+      setEqModel(q.equipmentDetails.model || '');
+      setEqSerial(q.equipmentDetails.serialNumber || '');
+      setEqCapacity(q.equipmentDetails.capacity || '');
+      setEqVoltage(q.equipmentDetails.voltage || '');
+    } else {
+      setEqBrand('');
+      setEqModel('');
+      setEqSerial('');
+      setEqCapacity('');
+      setEqVoltage('');
     }
 
     if (q.itemsTable && q.itemsTable.length > 0) {
