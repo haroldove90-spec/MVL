@@ -31,7 +31,6 @@ import { downloadSystemManualPdf } from '../lib/systemManualPdfGenerator';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts';
 import SalesCatalogModule from './SalesCatalogModule';
 import { Quote } from '../types';
-import { NotificationBellModal } from './NotificationBellModal';
 import { QuoteFullDetailModal } from './QuoteFullDetailModal';
 import { AdminQuoteEditorModal } from './AdminQuoteEditorModal';
 import { addNotification, getStoredNotifications, markNotificationAsRead, markAllNotificationsAsRead } from '../lib/notificationStore';
@@ -115,6 +114,17 @@ export default function AdminDashboard({
     }
   }, [activeTab]);
 
+  useEffect(() => {
+    const onLiveQuotesUpdate = () => {
+      if (activeTab === 'quote_authorizations') {
+        refreshAuthQuotes();
+      }
+      setRefreshTrigger(prev => prev + 1);
+    };
+    window.addEventListener('mvl:quotes-updated', onLiveQuotesUpdate);
+    return () => window.removeEventListener('mvl:quotes-updated', onLiveQuotesUpdate);
+  }, [activeTab]);
+
   const handleAdminAuthorizeQuote = async (q: Quote) => {
     const authorizedQuote: Quote = { ...q, status: 'autorizada' };
     await syncQuoteUpdateEverywhere(authorizedQuote);
@@ -122,15 +132,21 @@ export default function AdminDashboard({
       const exists = prev.some(item => item.id === q.id);
       return exists ? prev.map(item => (item.id === q.id ? authorizedQuote : item)) : [authorizedQuote, ...prev];
     });
+    window.dispatchEvent(new CustomEvent('mvl:quotes-updated', { detail: { updatedQuote: authorizedQuote } }));
 
     addNotification({
-      title: 'Cotización Autorizada por Dirección',
-      message: `La cotización ${q.folNum} para ${q.clientName} ha sido AUTORIZADA por el Administrador. Ya puedes descargar el PDF y compartirla por WhatsApp.`,
+      title: '¡Cotización Autorizada por Dirección!',
+      message: `La cotización ${q.folNum} para ${q.clientName} ha sido AUTORIZADA por el Administrador. Los botones de Descargar PDF y Compartir por WhatsApp ya están activos.`,
       type: 'quote_authorized',
       quoteFolNum: q.folNum,
+      quoteId: q.id,
+      clientName: q.clientName,
+      total: q.total,
+      currency: q.currency || 'MXN',
+      createdByName: q.agentName,
       targetRole: 'coordinator'
     });
-    playBeepSound();
+    playBeepSound('authorized');
     setAdminInspectingQuote(null);
     setAdminEditingQuote(null);
     setAuthActionNotice(`✅ Cotización ${q.folNum} autorizada y sincronizada. El Coordinador ya puede descargar el PDF y compartirla por WhatsApp.`);
@@ -145,16 +161,22 @@ export default function AdminDashboard({
       const exists = prev.some(item => item.id === finalQuote.id);
       return exists ? prev.map(item => (item.id === finalQuote.id ? finalQuote : item)) : [finalQuote, ...prev];
     });
+    window.dispatchEvent(new CustomEvent('mvl:quotes-updated', { detail: { updatedQuote: finalQuote } }));
 
     if (authorizeNow) {
       addNotification({
-        title: 'Cotización Editada y Autorizada por Dirección',
-        message: `El Administrador revisó, ajustó y AUTORIZÓ la cotización ${finalQuote.folNum} (${finalQuote.clientName}). Ya puedes descargar el PDF y enviarla por WhatsApp.`,
+        title: '¡Cotización Editada y Autorizada por Dirección!',
+        message: `El Administrador revisó, ajustó y AUTORIZÓ la cotización ${finalQuote.folNum} (${finalQuote.clientName}). Ya puedes descargar el PDF y compartirla por WhatsApp.`,
         type: 'quote_authorized',
         quoteFolNum: finalQuote.folNum,
+        quoteId: finalQuote.id,
+        clientName: finalQuote.clientName,
+        total: finalQuote.total,
+        currency: finalQuote.currency || 'MXN',
+        createdByName: finalQuote.agentName,
         targetRole: 'coordinator'
       });
-      playBeepSound();
+      playBeepSound('authorized');
     }
 
     setAdminEditingQuote(null);
@@ -174,11 +196,17 @@ export default function AdminDashboard({
       const exists = prev.some(item => item.id === q.id);
       return exists ? prev.map(item => (item.id === q.id ? rejectedQuote : item)) : [rejectedQuote, ...prev];
     });
+    window.dispatchEvent(new CustomEvent('mvl:quotes-updated', { detail: { updatedQuote: rejectedQuote } }));
     addNotification({
       title: 'Cotización Rechazada por Dirección',
       message: `La cotización ${q.folNum} (${q.clientName}) fue rechazada. Motivo: ${reason}`,
       type: 'general',
       quoteFolNum: q.folNum,
+      quoteId: q.id,
+      clientName: q.clientName,
+      total: q.total,
+      currency: q.currency || 'MXN',
+      createdByName: q.agentName,
       targetRole: 'coordinator'
     });
     setAdminEditingQuote(null);
@@ -1167,8 +1195,6 @@ export default function AdminDashboard({
             <Database className="w-4 h-4 text-emerald-400" />
             <span>SQL Supabase</span>
           </button>
-
-          <NotificationBellModal role="admin" />
         </div>
       </div>
 

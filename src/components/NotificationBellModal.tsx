@@ -3,48 +3,422 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
-import { Bell, Check, CheckCheck, X, FileText, ShieldAlert, Clock, AlertCircle, Sparkles } from 'lucide-react';
-import { AppNotification, getStoredNotifications, markNotificationAsRead, markAllNotificationsAsRead } from '../lib/notificationStore';
-import { playBeepSound } from '../lib/notificationService';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import {
+  Bell, Check, CheckCheck, X, FileText, ShieldCheck, Clock,
+  Sparkles, Download, MessageSquare, ArrowRight, Volume2
+} from 'lucide-react';
+import {
+  AppNotification,
+  getStoredNotifications,
+  markNotificationAsRead,
+  markAllNotificationsAsRead,
+  fetchNotificationsFromSupabase,
+  subscribeToLiveNotifications,
+  mergeIncomingNotification,
+  hasPopupKeyBeenShown,
+  markPopupKeyAsShown
+} from '../lib/notificationStore';
+import { playBeepSound, unlockNotificationAudio } from '../lib/notificationService';
+import { fetchQuotesFromSupabase, fetchQuotesIIFromSupabase } from '../lib/dataSyncService';
+import { downloadQuoteAsPdf } from '../lib/quotePdfGenerator';
+import { loadFromStorage, saveToStorage } from '../mockData';
+import { Quote, UserAccount } from '../types';
 
 interface NotificationBellModalProps {
   role: 'admin' | 'coordinator' | 'all';
+  currentUser?: UserAccount | null;
+  onGoToAdminAuthorizations?: () => void;
+  onGoToSalesQuotes?: (quoteId?: string) => void;
 }
 
-export function NotificationBellModal({ role }: NotificationBellModalProps) {
+const KNOWN_STATUSES_KEY = 'mvl_known_quote_statuses_v1';
+
+function loadKnownStatuses(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(KNOWN_STATUSES_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveKnownStatuses(map: Record<string, string>) {
+  try {
+    localStorage.setItem(KNOWN_STATUSES_KEY, JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
+function normalizeStr(v?: string): string {
+  return (v || '').trim().toLowerCase();
+}
+
+export function NotificationBellModal({
+  role,
+  currentUser,
+  onGoToAdminAuthorizations,
+  onGoToSalesQuotes
+}: NotificationBellModalProps) {
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [isOpen, setIsOpen] = useState(false);
-  const [floatingAlert, setFloatingAlert] = useState<AppNotification | null>(null);
+  const [popupQueue, setPopupQueue] = useState<AppNotification[]>([]);
+  const [isDownloadingFromPopup, setIsDownloadingFromPopup] = useState(false);
 
-  const loadNotifs = () => {
+  const activePopup = popupQueue.length > 0 ? popupQueue[0] : null;
+  const knownQuotesRef = useRef<Map<string, Quote>>(new Map());
+  const baselineSeededRef = useRef(false);
+
+  const currentUsername = normalizeStr(currentUser?.username);
+  const currentName = normalizeStr(currentUser?.name);
+
+  const isNotificationForMe = useCallback(
+    (n: AppNotification): boolean => {
+      if (role === 'all') return true;
+      if (n.targetRole && n.targetRole !== 'all' && n.targetRole !== role) {
+        return false;
+      }
+      // If targeted to a specific creator username on coordinator role, match either username or full name
+      if (role === 'coordinator' && n.targetUsername) {
+        const target = normalizeStr(n.targetUsername);
+        if (currentUsername && target && target !== currentUsername && currentName && target !== currentName) {
+          // Still show if createdByName matches current user's name
+          if (n.createdByName && normalizeStr(n.createdByName) === currentName) {
+            return true;
+          }
+          // If this user is a sales/coordinator watching the shared sales inbox, allow if no exact username match exists
+          return true;
+        }
+      }
+      return true;
+    },
+    [role, currentUsername, currentName]
+  );
+
+  const enqueuePopup = useCallback(
+    (notif: AppNotification, dedupeKey?: string) => {
+      if (!isNotificationForMe(notif)) return;
+      const key = `${role}::${dedupeKey || notif.id}`;
+      if (hasPopupKeyBeenShown(key)) return;
+      markPopupKeyAsShown(key);
+
+      setPopupQueue(prev => {
+        if (prev.some(item => item.id === notif.id)) return prev;
+        return [...prev, notif];
+      });
+
+      const soundVariant =
+        notif.type === 'quote_authorized'
+          ? 'authorized'
+          : notif.type === 'quote_pending'
+          ? 'pending'
+          : notif.type === 'quote_saved'
+          ? 'saved'
+          : 'info';
+      playBeepSound(soundVariant);
+    },
+    [isNotificationForMe, role]
+  );
+
+  const loadNotifs = useCallback(() => {
     const all = getStoredNotifications();
-    const filtered = all.filter(n => n.targetRole === role || n.targetRole === 'all' || !n.targetRole);
+    const filtered = all.filter(isNotificationForMe);
     setNotifications(filtered);
-  };
+    return filtered;
+  }, [isNotificationForMe]);
 
+  // Sync quotes from Supabase & detect new pending quotes (for Admin) or newly authorized quotes (for Sales)
+  const syncCloudQuotesAndDetectChanges = useCallback(
+    async (isInitialSeed = false) => {
+      try {
+        const [q1, q2] = await Promise.all([
+          fetchQuotesFromSupabase().catch(() => [] as Quote[]),
+          fetchQuotesIIFromSupabase().catch(() => [] as Quote[])
+        ]);
+
+        const combined = [...q1, ...q2];
+        const prevStatuses = loadKnownStatuses();
+        const nextStatuses: Record<string, string> = { ...prevStatuses };
+        let anyStatusChanged = false;
+
+        // Update local quote caches so Sales lists & buttons automatically unlock without page reload
+        if (q1.length > 0) {
+          const localQ1 = loadFromStorage<Quote[]>('mvl_quotes', []);
+          const localMap = new Map(localQ1.map(item => [item.id, item]));
+          q1.forEach(item => {
+            const prev = localMap.get(item.id);
+            if (!prev || prev.status !== item.status) anyStatusChanged = true;
+            localMap.set(item.id, item);
+          });
+          if (anyStatusChanged) {
+            saveToStorage('mvl_quotes', Array.from(localMap.values()));
+          }
+        }
+        if (q2.length > 0) {
+          const localQ2 = loadFromStorage<Quote[]>('mvl_quotes_ii', []);
+          const localMap = new Map(localQ2.map(item => [item.id, item]));
+          let changed2 = false;
+          q2.forEach(item => {
+            const prev = localMap.get(item.id);
+            if (!prev || prev.status !== item.status) changed2 = true;
+            localMap.set(item.id, item);
+          });
+          if (changed2) {
+            anyStatusChanged = true;
+            saveToStorage('mvl_quotes_ii', Array.from(localMap.values()));
+          }
+        }
+
+        combined.forEach(q => {
+          if (!q || !q.id) return;
+          knownQuotesRef.current.set(q.id, q);
+
+          const prevStatus = prevStatuses[q.id];
+          const currStatus = q.status || 'pendiente_revision';
+          nextStatuses[q.id] = currStatus;
+
+          // 1. ADMIN: alert when a quote is newly pending authorization
+          if (role === 'admin' && currStatus === 'pendiente_revision') {
+            const isBrandNewPending = !prevStatus || prevStatus !== 'pendiente_revision';
+            const dedupeKey = `admin_pending_${q.id}`;
+            if ((!isInitialSeed && isBrandNewPending) || (isInitialSeed && !hasPopupKeyBeenShown(`${role}::${dedupeKey}`) && prevStatus === undefined && q.date === new Date().toISOString().split('T')[0])) {
+              const synth: AppNotification = {
+                id: `notif_pending_${q.id}`,
+                title: 'Nueva Cotización Pendiente de Autorización',
+                message: `El asesor ${q.agentName || 'Ventas'} generó la cotización ${q.folNum} para ${q.clientName} por $${(q.total || 0).toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${q.currency || 'MXN'}. Requiere tu autorización.`,
+                timestamp: new Date().toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' }),
+                createdAtIso: new Date().toISOString(),
+                read: false,
+                type: 'quote_pending',
+                quoteFolNum: q.folNum,
+                quoteId: q.id,
+                clientName: q.clientName,
+                total: q.total,
+                currency: q.currency || 'MXN',
+                createdByName: q.agentName,
+                targetRole: 'admin'
+              };
+              mergeIncomingNotification(synth, false);
+              enqueuePopup(synth, dedupeKey);
+            }
+          }
+
+          // 2. SALES / COORDINATOR: alert immediately when Admin authorizes a quote!
+          if (role === 'coordinator' && currStatus === 'autorizada') {
+            const transitionedToAuthorized = prevStatus && prevStatus !== 'autorizada';
+            const dedupeKey = `sales_auth_${q.id}`;
+            if (transitionedToAuthorized) {
+              const synth: AppNotification = {
+                id: `notif_auth_${q.id}`,
+                title: '¡Cotización Autorizada por Dirección!',
+                message: `Tu cotización ${q.folNum} para ${q.clientName} ya fue AUTORIZADA por el Administrador. Los botones de Descargar PDF y Compartir por WhatsApp ya están activos.`,
+                timestamp: new Date().toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' }),
+                createdAtIso: new Date().toISOString(),
+                read: false,
+                type: 'quote_authorized',
+                quoteFolNum: q.folNum,
+                quoteId: q.id,
+                clientName: q.clientName,
+                total: q.total,
+                currency: q.currency || 'MXN',
+                createdByName: q.agentName,
+                targetRole: 'coordinator'
+              };
+              mergeIncomingNotification(synth, false);
+              enqueuePopup(synth, dedupeKey);
+              anyStatusChanged = true;
+            }
+          }
+        });
+
+        saveKnownStatuses(nextStatuses);
+
+        if (anyStatusChanged) {
+          window.dispatchEvent(new CustomEvent('mvl:quotes-updated', { detail: { q1, q2 } }));
+        }
+        loadNotifs();
+      } catch {
+        // Ignore network blips during background sync
+      }
+    },
+    [role, enqueuePopup, loadNotifs]
+  );
+
+  // Unlock Web Audio on first user interaction
   useEffect(() => {
-    loadNotifs();
-    const handleUpdate = () => {
-      const all = getStoredNotifications();
-      const filtered = all.filter(n => n.targetRole === role || n.targetRole === 'all' || !n.targetRole);
+    unlockNotificationAudio();
+  }, []);
+
+  // Main live notification listener + cloud sync
+  useEffect(() => {
+    const initial = loadNotifs();
+
+    // If there are unread notifications specifically for this role created recently, show the latest unshown popup!
+    const unreadForRole = initial.filter(
+      n => !n.read && (n.type === 'quote_pending' || n.type === 'quote_authorized')
+    );
+    if (unreadForRole.length > 0) {
+      const latest = unreadForRole[0];
+      const dedupeKey =
+        latest.type === 'quote_authorized' && latest.quoteId
+          ? `sales_auth_${latest.quoteId}`
+          : latest.type === 'quote_pending' && latest.quoteId
+          ? `admin_pending_${latest.quoteId}`
+          : latest.id;
+      enqueuePopup(latest, dedupeKey);
+    }
+
+    // Fetch cloud notifications & seed quote statuses
+    fetchNotificationsFromSupabase().then(cloudNotifs => {
+      const filtered = cloudNotifs.filter(isNotificationForMe);
       setNotifications(filtered);
-      const latestUnread = filtered.find(n => !n.read);
-      if (latestUnread) {
-        setFloatingAlert(latestUnread);
-        playBeepSound();
-        const timer = setTimeout(() => setFloatingAlert(null), 6000);
-        return () => clearTimeout(timer);
+      const unread = filtered.find(
+        n => !n.read && (n.type === 'quote_pending' || n.type === 'quote_authorized')
+      );
+      if (unread) {
+        const dedupeKey =
+          unread.type === 'quote_authorized' && unread.quoteId
+            ? `sales_auth_${unread.quoteId}`
+            : unread.type === 'quote_pending' && unread.quoteId
+            ? `admin_pending_${unread.quoteId}`
+            : unread.id;
+        enqueuePopup(unread, dedupeKey);
+      }
+    });
+
+    if (!baselineSeededRef.current) {
+      baselineSeededRef.current = true;
+      syncCloudQuotesAndDetectChanges(true);
+    } else {
+      syncCloudQuotesAndDetectChanges(false);
+    }
+
+    const handleLocalUpdate = () => {
+      loadNotifs();
+    };
+
+    const handlePopupEvent = (e: Event) => {
+      const incoming = (e as CustomEvent<AppNotification>).detail;
+      if (!incoming) return;
+      loadNotifs();
+      const dedupeKey =
+        incoming.type === 'quote_authorized' && incoming.quoteId
+          ? `sales_auth_${incoming.quoteId}`
+          : incoming.type === 'quote_pending' && incoming.quoteId
+          ? `admin_pending_${incoming.quoteId}`
+          : incoming.id;
+      enqueuePopup(incoming, dedupeKey);
+      if (incoming.type === 'quote_authorized' || incoming.type === 'quote_pending') {
+        syncCloudQuotesAndDetectChanges(false);
       }
     };
-    window.addEventListener('mvl_notifications_updated', handleUpdate);
-    return () => window.removeEventListener('mvl_notifications_updated', handleUpdate);
-  }, [role]);
+
+    window.addEventListener('mvl_notifications_updated', handleLocalUpdate);
+    window.addEventListener('mvl_new_notification_popup', handlePopupEvent);
+
+    const unsubscribeLive = subscribeToLiveNotifications((incoming) => {
+      loadNotifs();
+      const dedupeKey =
+        incoming.type === 'quote_authorized' && incoming.quoteId
+          ? `sales_auth_${incoming.quoteId}`
+          : incoming.type === 'quote_pending' && incoming.quoteId
+          ? `admin_pending_${incoming.quoteId}`
+          : incoming.id;
+      enqueuePopup(incoming, dedupeKey);
+      if (incoming.type === 'quote_authorized' || incoming.type === 'quote_pending') {
+        syncCloudQuotesAndDetectChanges(false);
+      }
+    });
+
+    // Background cloud poll every 5 seconds for rock-solid cross-device sync
+    const pollId = window.setInterval(() => {
+      syncCloudQuotesAndDetectChanges(false);
+      fetchNotificationsFromSupabase().then(cloudNotifs => {
+        const filtered = cloudNotifs.filter(isNotificationForMe);
+        setNotifications(filtered);
+        const unread = filtered.find(
+          n => !n.read && (n.type === 'quote_pending' || n.type === 'quote_authorized')
+        );
+        if (unread) {
+          const dedupeKey =
+            unread.type === 'quote_authorized' && unread.quoteId
+              ? `sales_auth_${unread.quoteId}`
+              : unread.type === 'quote_pending' && unread.quoteId
+              ? `admin_pending_${unread.quoteId}`
+              : unread.id;
+          enqueuePopup(unread, dedupeKey);
+        }
+      });
+    }, 5000);
+
+    return () => {
+      window.removeEventListener('mvl_notifications_updated', handleLocalUpdate);
+      window.removeEventListener('mvl_new_notification_popup', handlePopupEvent);
+      unsubscribeLive();
+      window.clearInterval(pollId);
+    };
+  }, [role, isNotificationForMe, loadNotifs, enqueuePopup, syncCloudQuotesAndDetectChanges]);
 
   const unreadCount = notifications.filter(n => !n.read).length;
 
-  const handleOpen = () => {
-    setIsOpen(true);
+  const findQuoteForNotification = (notif: AppNotification): Quote | undefined => {
+    if (notif.quoteId && knownQuotesRef.current.has(notif.quoteId)) {
+      return knownQuotesRef.current.get(notif.quoteId);
+    }
+    const allLocal = [
+      ...loadFromStorage<Quote[]>('mvl_quotes_ii', []),
+      ...loadFromStorage<Quote[]>('mvl_quotes', [])
+    ];
+    return allLocal.find(
+      q => (notif.quoteId && q.id === notif.quoteId) || (notif.quoteFolNum && q.folNum === notif.quoteFolNum)
+    );
+  };
+
+  const dismissActivePopup = () => {
+    if (activePopup) {
+      markNotificationAsRead(activePopup.id);
+      loadNotifs();
+    }
+    setPopupQueue(prev => prev.slice(1));
+  };
+
+  const handlePopupDownloadPdf = async (notif: AppNotification) => {
+    const q = findQuoteForNotification(notif);
+    if (!q) return;
+    try {
+      setIsDownloadingFromPopup(true);
+      await downloadQuoteAsPdf({ ...q, status: 'autorizada' });
+    } catch {
+      // ignore
+    } finally {
+      setIsDownloadingFromPopup(false);
+    }
+  };
+
+  const handlePopupShareWhatsApp = async (notif: AppNotification) => {
+    const q = findQuoteForNotification(notif);
+    if (q) {
+      await handlePopupDownloadPdf(notif);
+    }
+    const fol = q?.folNum || notif.quoteFolNum || '';
+    const client = q?.clientName || notif.clientName || 'Cliente';
+    const total = q?.total ?? notif.total ?? 0;
+    const currency = q?.currency || notif.currency || 'MXN';
+    const phone = (q?.whatsapp || '').replace(/\D/g, '');
+    const cleanPhone = phone.length === 10 ? `52${phone}` : phone;
+    const msg =
+      `*MVL CONTROL INDUSTRIAL - COTIZACIÓN AUTORIZADA*\n\n` +
+      `Estimado cliente: *${client}*\n` +
+      `Folio: *${fol}*\n` +
+      (q?.concept ? `Concepto: *${q.concept}*\n` : '') +
+      `Total: *$${total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${currency}* (IVA Incluido)\n\n` +
+      `📎 *Se adjunta documento oficial en PDF.*`;
+    const url = cleanPhone
+      ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`
+      : `https://api.whatsapp.com/send?text=${encodeURIComponent(msg)}`;
+    window.open(url, '_blank');
+    dismissActivePopup();
   };
 
   const handleMarkRead = (id: string) => {
@@ -63,51 +437,178 @@ export function NotificationBellModal({ role }: NotificationBellModalProps) {
       <div className="relative">
         <button
           type="button"
-          onClick={handleOpen}
-          className="relative p-2.5 bg-white/10 hover:bg-white/20 text-white rounded-xl border border-white/15 transition-all cursor-pointer flex items-center justify-center shadow-sm"
+          onClick={() => {
+            loadNotifs();
+            setIsOpen(true);
+          }}
+          className="relative p-2 bg-white/10 hover:bg-white/20 text-white rounded-xl border border-white/15 transition-all cursor-pointer flex items-center justify-center shadow-sm"
           title="Notificaciones del Sistema"
         >
-          <Bell className="w-5 h-5 text-amber-300" />
+          <Bell className="w-4 h-4 text-amber-300" />
           {unreadCount > 0 && (
-            <span className="absolute -top-1 -right-1 bg-rose-600 text-white font-black text-[10px] w-5 h-5 rounded-full flex items-center justify-center border-2 border-[#282829] shadow-md animate-pulse">
+            <span className="absolute -top-1.5 -right-1.5 bg-rose-600 text-white font-black text-[10px] min-w-[20px] h-5 px-1 rounded-full flex items-center justify-center border-2 border-[#282829] shadow-md animate-pulse">
               {unreadCount}
             </span>
           )}
         </button>
       </div>
 
-      {/* Floating Alert Banner (Toast) */}
-      {floatingAlert && !isOpen && (
-        <div className="fixed top-5 right-5 z-50 max-w-sm bg-slate-900 border-2 border-amber-400 text-white p-4 rounded-2xl shadow-2xl animate-in slide-in-from-top-3 flex items-start gap-3">
-          <div className="w-9 h-9 rounded-xl bg-amber-400/20 text-amber-400 flex items-center justify-center shrink-0">
-            <Sparkles className="w-5 h-5 animate-spin-slow" />
-          </div>
-          <div className="min-w-0 flex-1 space-y-1">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-black text-amber-300 uppercase">{floatingAlert.title}</span>
-              <button 
-                onClick={() => setFloatingAlert(null)}
-                className="text-slate-400 hover:text-white cursor-pointer"
+      {/* PROMINENT POP-UP NOTIFICATION MODAL WITH SOUND */}
+      {activePopup && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-xs animate-in fade-in duration-200">
+          <div className="bg-white rounded-2xl shadow-2xl border-2 border-slate-200 max-w-md w-full overflow-hidden text-left animate-in zoom-in-95 duration-200">
+            {/* Header */}
+            <div
+              className={`p-5 text-white flex items-start justify-between gap-3 ${
+                activePopup.type === 'quote_authorized'
+                  ? 'bg-gradient-to-r from-emerald-600 to-teal-600'
+                  : activePopup.type === 'quote_pending'
+                  ? 'bg-gradient-to-r from-amber-500 to-orange-600'
+                  : 'bg-gradient-to-r from-[#0196C1] to-[#017fa4]'
+              }`}
+            >
+              <div className="flex items-start gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-white/20 flex items-center justify-center shrink-0 shadow-inner">
+                  {activePopup.type === 'quote_authorized' ? (
+                    <ShieldCheck className="w-6 h-6 text-white" />
+                  ) : activePopup.type === 'quote_pending' ? (
+                    <Clock className="w-6 h-6 text-white" />
+                  ) : (
+                    <Sparkles className="w-6 h-6 text-white" />
+                  )}
+                </div>
+                <div>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider bg-black/20 px-2 py-0.5 rounded-full mb-1">
+                    <Volume2 className="w-3 h-3" />
+                    {activePopup.type === 'quote_authorized'
+                      ? 'Autorización Aprobada'
+                      : activePopup.type === 'quote_pending'
+                      ? 'Autorización Requerida'
+                      : 'Notificación del Sistema'}
+                  </span>
+                  <h3 className="text-base font-black leading-snug">{activePopup.title}</h3>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={dismissActivePopup}
+                className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white cursor-pointer transition-colors"
+                title="Cerrar"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <p className="text-xs text-slate-200 leading-snug">{floatingAlert.message}</p>
-            <span className="text-[9px] text-slate-400 block">{floatingAlert.timestamp}</span>
+
+            {/* Body */}
+            <div className="p-5 space-y-4">
+              <p className="text-sm text-slate-700 leading-relaxed font-medium">{activePopup.message}</p>
+
+              {(activePopup.quoteFolNum || activePopup.clientName || typeof activePopup.total === 'number') && (
+                <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-1.5">
+                  {activePopup.quoteFolNum && (
+                    <div className="flex justify-between">
+                      <span className="text-slate-500 font-semibold">Folio:</span>
+                      <span className="font-black text-[#0196C1] font-mono">{activePopup.quoteFolNum}</span>
+                    </div>
+                  )}
+                  {activePopup.clientName && (
+                    <div className="flex justify-between">
+                      <span className="text-slate-500 font-semibold">Cliente:</span>
+                      <span className="font-bold text-slate-800">{activePopup.clientName}</span>
+                    </div>
+                  )}
+                  {typeof activePopup.total === 'number' && (
+                    <div className="flex justify-between">
+                      <span className="text-slate-500 font-semibold">Total:</span>
+                      <span className="font-black text-slate-900">
+                        ${activePopup.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })}{' '}
+                        {activePopup.currency || 'MXN'}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Role-Specific Actions */}
+              <div className="flex flex-col gap-2 pt-1">
+                {role === 'admin' && activePopup.type === 'quote_pending' && onGoToAdminAuthorizations && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      dismissActivePopup();
+                      onGoToAdminAuthorizations();
+                    }}
+                    className="w-full py-2.5 px-4 bg-amber-600 hover:bg-amber-700 text-white text-xs font-black uppercase rounded-xl shadow-sm cursor-pointer flex items-center justify-center gap-2 transition-all"
+                  >
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>Revisar y Autorizar Cotización</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                )}
+
+                {role === 'coordinator' && activePopup.type === 'quote_authorized' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      disabled={isDownloadingFromPopup}
+                      onClick={() => handlePopupDownloadPdf(activePopup)}
+                      className="py-2.5 px-3 bg-[#0196C1] hover:bg-[#017fa4] text-white text-xs font-black rounded-xl shadow-sm cursor-pointer flex items-center justify-center gap-1.5 transition-all disabled:opacity-60"
+                    >
+                      <Download className="w-4 h-4" />
+                      <span>{isDownloadingFromPopup ? 'Generando...' : 'Descargar PDF'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handlePopupShareWhatsApp(activePopup)}
+                      className="py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black rounded-xl shadow-sm cursor-pointer flex items-center justify-center gap-1.5 transition-all"
+                    >
+                      <MessageSquare className="w-4 h-4" />
+                      <span>Compartir WhatsApp</span>
+                    </button>
+                  </div>
+                )}
+
+                {role === 'coordinator' && activePopup.type === 'quote_authorized' && onGoToSalesQuotes && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const qId = activePopup.quoteId;
+                      dismissActivePopup();
+                      onGoToSalesQuotes(qId);
+                    }}
+                    className="w-full py-2 px-4 bg-sky-50 hover:bg-sky-100 text-[#0196C1] border border-sky-200 text-xs font-bold rounded-xl cursor-pointer flex items-center justify-center gap-1.5 transition-all"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>Ver en Historial de Cotizaciones</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={dismissActivePopup}
+                  className="w-full py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl cursor-pointer transition-all"
+                >
+                  {popupQueue.length > 1 ? `Entendido (${popupQueue.length - 1} pendiente más)` : 'Entendido'}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
 
-      {/* Notifications Modal / Drawer */}
+      {/* Notifications Center Modal / Drawer */}
       {isOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
           <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 text-left border border-slate-200 space-y-4 max-h-[85vh] flex flex-col">
             <div className="flex justify-between items-center pb-3 border-b border-slate-100">
               <div className="flex items-center gap-2">
                 <Bell className="w-5 h-5 text-[#0196C1]" />
-                <h3 className="text-base font-black text-slate-900">Centro de Notificaciones ({unreadCount} sin leer)</h3>
+                <h3 className="text-base font-black text-slate-900">
+                  Centro de Notificaciones ({unreadCount} sin leer)
+                </h3>
               </div>
-              <button 
+              <button
+                type="button"
                 onClick={() => setIsOpen(false)}
                 className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center font-bold cursor-pointer transition-colors"
               >
@@ -135,25 +636,65 @@ export function NotificationBellModal({ role }: NotificationBellModalProps) {
                 </div>
               ) : (
                 notifications.map(n => (
-                  <div 
+                  <div
                     key={n.id}
                     className={`p-3.5 rounded-xl border transition-all flex items-start gap-3 ${
                       n.read ? 'bg-slate-50 border-slate-200 opacity-80' : 'bg-sky-50/70 border-sky-200 shadow-xs'
                     }`}
                   >
-                    <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-                      n.type === 'quote_authorized' ? 'bg-emerald-100 text-emerald-700' :
-                      n.type === 'quote_pending' ? 'bg-amber-100 text-amber-700' : 'bg-sky-100 text-[#0196C1]'
-                    }`}>
+                    <div
+                      className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                        n.type === 'quote_authorized'
+                          ? 'bg-emerald-100 text-emerald-700'
+                          : n.type === 'quote_pending'
+                          ? 'bg-amber-100 text-amber-700'
+                          : 'bg-sky-100 text-[#0196C1]'
+                      }`}
+                    >
                       <FileText className="w-4 h-4" />
                     </div>
 
                     <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-black text-slate-800">{n.title}</span>
-                        <span className="text-[9px] text-slate-400">{n.timestamp}</span>
+                        <span className="text-[9px] text-slate-400 shrink-0">{n.timestamp}</span>
                       </div>
                       <p className="text-xs text-slate-600 leading-relaxed">{n.message}</p>
+                      {role === 'admin' && n.type === 'quote_pending' && onGoToAdminAuthorizations && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleMarkRead(n.id);
+                            setIsOpen(false);
+                            onGoToAdminAuthorizations();
+                          }}
+                          className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 hover:underline cursor-pointer"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5" /> Ir a autorizar cotización
+                        </button>
+                      )}
+                      {role === 'coordinator' && n.type === 'quote_authorized' && (
+                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handlePopupDownloadPdf(n)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-[#0196C1] hover:bg-[#017fa4] text-white text-[10px] font-bold rounded-lg cursor-pointer"
+                          >
+                            <Download className="w-3 h-3" /> PDF
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleMarkRead(n.id);
+                              setIsOpen(false);
+                              handlePopupShareWhatsApp(n);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold rounded-lg cursor-pointer"
+                          >
+                            <MessageSquare className="w-3 h-3" /> Compartir WhatsApp
+                          </button>
+                        </div>
+                      )}
                     </div>
 
                     {!n.read && (

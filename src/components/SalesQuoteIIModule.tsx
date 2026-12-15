@@ -24,6 +24,7 @@ import {
 } from '../lib/dataSyncService';
 import { getCurrentUser } from '../lib/authService';
 import { addNotification } from '../lib/notificationStore';
+import { playBeepSound } from '../lib/notificationService';
 import { DigitalSignaturePad, CorporateSignatureData } from './DigitalSignaturePad';
 import { downloadQuoteAsPdf } from '../lib/quotePdfGenerator';
 import { SmartCombobox, SmartComboboxOption } from './SmartCombobox';
@@ -48,6 +49,7 @@ interface SalesQuoteIIModuleProps {
   workOrders?: WorkOrder[];
   setWorkOrders?: React.Dispatch<React.SetStateAction<WorkOrder[]>>;
   currentUser?: UserAccount | null;
+  activeRole?: string;
   mode?: 'form_only' | 'list_only' | 'full';
 }
 
@@ -142,14 +144,16 @@ export default function SalesQuoteIIModule({
   workOrders,
   setWorkOrders,
   currentUser,
+  activeRole: propActiveRole,
   mode = 'full'
 }: SalesQuoteIIModuleProps) {
   const activeLoggedUser = currentUser || getCurrentUser();
   const loggedUserName = activeLoggedUser?.name || 'Asesor MVL';
-  const activeRole = activeLoggedUser?.role || 'coordinator';
-  const isAdminUser = activeRole === 'admin';
+  const effectivePanelRole = propActiveRole || loadFromStorage<string>('mvl_active_role', activeLoggedUser?.role || 'coordinator') || 'coordinator';
+  const isAdminUser = effectivePanelRole === 'admin';
   const [activeView, setActiveView] = useState<'form' | 'list'>(mode === 'list_only' ? 'list' : 'form');
   const [selectedQuoteForPreview, setSelectedQuoteForPreview] = useState<Quote | null>(null);
+  const [savedPendingModalQuote, setSavedPendingModalQuote] = useState<Quote | null>(null);
   const [isRefreshingQuotes, setIsRefreshingQuotes] = useState(false);
   const [authLockNotice, setAuthLockNotice] = useState<string | null>(null);
   const [inlineSaveToast, setInlineSaveToast] = useState<string | null>(null);
@@ -351,6 +355,11 @@ export default function SalesQuoteIIModule({
 
   useEffect(() => {
     handleRefreshQuotesFromCloud();
+    const onLiveQuotesUpdate = () => {
+      handleRefreshQuotesFromCloud();
+    };
+    window.addEventListener('mvl:quotes-updated', onLiveQuotesUpdate);
+    return () => window.removeEventListener('mvl:quotes-updated', onLiveQuotesUpdate);
   }, []);
 
   // Customer kits catalog for smart product/kit lookup
@@ -1387,7 +1396,7 @@ export default function SalesQuoteIIModule({
       tax: calculatedTax,
       total: calculatedTotal,
       currency: quoteCurrency,
-      status: isAdminUser ? 'autorizada' : 'pendiente_revision', // Coordinators always require Admin authorization
+      status: 'pendiente_revision', // Every quote created/updated in Ventas MUST be authorized by Admin
       quoteCategory: 'personalizado',
       agentName: agentName || selectedPartner?.name || loggedUserName,
       plantName: plantName.trim() || undefined,
@@ -1432,6 +1441,7 @@ export default function SalesQuoteIIModule({
       itemsTable: items
     };
 
+    const wasEditing = Boolean(editingQuoteId);
     if (editingQuoteId) {
       setQuotes(prev => {
         const updated = prev.map(q => q.id === editingQuoteId ? quotePayload : q);
@@ -1447,24 +1457,36 @@ export default function SalesQuoteIIModule({
         return updated;
       });
       setSuccessNotice(
-        isAdminUser
-          ? `✅ Cotización II ${folNumInput} registrada con éxito.`
-          : `✅ Cotización II ${folNumInput} registrada y enviada a Dirección para autorización. El PDF y WhatsApp se habilitarán al ser autorizada.`
+        `✅ Cotización II ${folNumInput} guardada y enviada a Dirección para autorización. El PDF y WhatsApp se activarán automáticamente al ser autorizada.`
       );
     }
 
     // Sync to cloud
     persistQuoteIIToSupabase(quotePayload).catch(err => console.warn('Supabase sync error:', err));
     persistUserSignatureToSupabase(usernameKey, corporateSignature).catch(() => {});
+    window.dispatchEvent(new CustomEvent('mvl:quotes-updated', { detail: { updatedQuote: quotePayload } }));
 
-    // Trigger Notification with Beep for Admin review
-    addNotification({
-      title: editingQuoteId ? 'Cotización II Actualizada' : 'Nueva Cotización II Creada (Requiere Autorización)',
-      message: `${loggedUserName || agentName} ${editingQuoteId ? 'actualizó' : 'generó'} la cotización ${folNumInput} (${resolvedClientName}) por $${calculatedTotal.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${quoteCurrency}.`,
-      type: 'quote_pending',
-      quoteFolNum: folNumInput,
-      targetRole: 'admin'
-    });
+    // Trigger Notification with Sound for Admin review (real-time across devices)
+    addNotification(
+      {
+        title: wasEditing ? 'Cotización II Actualizada (Pendiente de Autorización)' : 'Nueva Cotización Pendiente de Autorización',
+        message: `${loggedUserName || agentName} ${wasEditing ? 'actualizó' : 'creó'} la cotización ${folNumInput} (${resolvedClientName}) por $${calculatedTotal.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${quoteCurrency}. Requiere tu autorización.`,
+        type: 'quote_pending',
+        quoteFolNum: folNumInput,
+        quoteId: quotePayload.id,
+        clientName: resolvedClientName,
+        total: calculatedTotal,
+        currency: quoteCurrency,
+        createdByUsername: activeLoggedUser?.username,
+        createdByName: loggedUserName || agentName,
+        targetRole: 'admin'
+      },
+      { playSound: false, showLocalPopup: false }
+    );
+
+    // Show immediate Pop-Up with Sound to Sales user confirming saved & awaiting Admin authorization
+    playBeepSound('saved');
+    setSavedPendingModalQuote(quotePayload);
 
     resetNewQuoteForm();
     setActiveView('list');
@@ -2233,7 +2255,7 @@ export default function SalesQuoteIIModule({
       <QuoteFullDetailModal
         quote={selectedQuoteForPreview}
         onClose={() => setSelectedQuoteForPreview(null)}
-        userRole={activeRole}
+        userRole={effectivePanelRole}
         isDownloadingPdf={Boolean(selectedQuoteForPreview && isDownloadingPdf === selectedQuoteForPreview.id)}
         onDownloadPdf={handleDownloadPdf}
         onShareWhatsApp={handleShareWhatsApp}
@@ -2593,6 +2615,71 @@ export default function SalesQuoteIIModule({
                 className="px-5 py-2.5 bg-[#0196C1] hover:bg-[#017fa4] text-white rounded-xl text-xs font-black uppercase tracking-wider cursor-pointer shadow-md"
               >
                 Guardar y Seleccionar Cliente
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* POP-UP MODAL: COTIZACIÓN GUARDADA EN ESPERA DE AUTORIZACIÓN */}
+      {savedPendingModalQuote && (
+        <div className="fixed inset-0 z-[65] flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-xs animate-in fade-in duration-200">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-200">
+            <div className="p-5 bg-gradient-to-r from-[#0196C1] to-[#017fa4] text-white flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center shrink-0">
+                  <CheckCircle2 className="w-6 h-6 text-white" />
+                </div>
+                <div>
+                  <h3 className="font-black text-base leading-tight">¡Cotización Guardada Correctamente!</h3>
+                  <p className="text-xs text-cyan-100 mt-0.5">
+                    Folio: <span className="font-black text-white">{savedPendingModalQuote.folNum}</span>
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSavedPendingModalQuote(null)}
+                className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl space-y-1.5">
+                <div className="flex items-center gap-2 text-amber-900 font-black text-xs">
+                  <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>En espera de autorización del Administrador</span>
+                </div>
+                <p className="text-xs text-amber-800 leading-relaxed">
+                  Tu cotización fue enviada a Dirección y ya se notificó al Administrador. Recibirás una alerta con sonido y los botones de <strong>Descargar PDF</strong> y <strong>Compartir por WhatsApp</strong> se activarán automáticamente en cuanto sea autorizada.
+                </p>
+              </div>
+
+              <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-1.5">
+                <div className="flex justify-between">
+                  <span className="text-slate-500 font-semibold">Cliente:</span>
+                  <span className="font-bold text-slate-800">{savedPendingModalQuote.clientName}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500 font-semibold">Partidas:</span>
+                  <span className="font-bold text-slate-800">{savedPendingModalQuote.itemsTable?.length || 0}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500 font-semibold">Total Cotizado:</span>
+                  <span className="font-black text-[#0196C1]">
+                    ${savedPendingModalQuote.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} {savedPendingModalQuote.currency || 'MXN'}
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setSavedPendingModalQuote(null)}
+                className="w-full py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white text-xs font-black uppercase rounded-xl cursor-pointer shadow-sm transition-all"
+              >
+                Entendido
               </button>
             </div>
           </div>

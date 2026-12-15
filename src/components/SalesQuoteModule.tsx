@@ -25,6 +25,7 @@ import {
 import { FACEBOOK_LOGO_URL, FACEBOOK_LOGO_FALLBACK_URL } from '../lib/supabase';
 import { getCurrentUser } from './../lib/authService';
 import { addNotification } from '../lib/notificationStore';
+import { playBeepSound } from '../lib/notificationService';
 import jsPDF from 'jspdf';
 import { downloadQuoteAsPdf } from '../lib/quotePdfGenerator';
 import { TechnicalDocViewerModal, TechnicalDocViewerModalProps } from './TechnicalDocViewerModal';
@@ -54,6 +55,7 @@ interface SalesQuoteModuleProps {
   setWorkOrders?: React.Dispatch<React.SetStateAction<WorkOrder[]>>;
   mode?: 'form_only' | 'list_only' | 'full';
   currentUser?: UserAccount | null;
+  activeRole?: string;
 }
 
 interface QuickTemplate {
@@ -304,12 +306,13 @@ export default function SalesQuoteModule({
   workOrders = [],
   setWorkOrders,
   mode = 'full',
-  currentUser
+  currentUser,
+  activeRole: propActiveRole
 }: SalesQuoteModuleProps) {
   const activeLoggedUser = currentUser || getCurrentUser();
   const loggedUserName = activeLoggedUser?.name || '';
-  const activeRole = activeLoggedUser?.role || 'coordinator';
-  const isAdminUser = activeRole === 'admin';
+  const effectivePanelRole = propActiveRole || loadFromStorage<string>('mvl_active_role', activeLoggedUser?.role || 'coordinator') || 'coordinator';
+  const isAdminUser = effectivePanelRole === 'admin';
   const [quotes, setQuotes] = useState<Quote[]>(() =>
     loadFromStorage<Quote[]>('mvl_quotes', INITIAL_QUOTES)
   );
@@ -390,9 +393,14 @@ export default function SalesQuoteModule({
     }
   };
 
-  // Sync quotes from Supabase on mount
+  // Sync quotes from Supabase on mount and on live Admin authorization updates
   useEffect(() => {
     handleRefreshQuotesFromCloud();
+    const onLiveQuotesUpdate = () => {
+      handleRefreshQuotesFromCloud();
+    };
+    window.addEventListener('mvl:quotes-updated', onLiveQuotesUpdate);
+    return () => window.removeEventListener('mvl:quotes-updated', onLiveQuotesUpdate);
   }, []);
 
   const [isDownloadingPdf, setIsDownloadingPdf] = useState<string | null>(null);
@@ -2538,10 +2546,10 @@ export default function SalesQuoteModule({
       defaultConcept = `Propuesta Económica Personalizada${eqLabel ? ` - ${eqLabel}` : ''}`;
     }
 
-    // Coordinators ALWAYS submit as 'pendiente_revision' (or 'draft' if saving draft) so Admin must authorize
+    // Every newly created non-draft quote ALWAYS requires Admin authorization ('pendiente_revision')
     const resolvedStatus: Quote['status'] = isDraftOrPendingInventory
       ? 'draft'
-      : isAdminUser
+      : editingQuoteId && isAdminUser
       ? quoteStatus
       : 'pendiente_revision';
 
@@ -2782,15 +2790,26 @@ export default function SalesQuoteModule({
     saveToStorage('mvl_quotes', updated);
     persistQuoteToSupabase(newQ).catch(err => console.warn('Error syncing new quote to cloud:', err));
     persistUserSignatureToSupabase(usernameKey, corporateSignature).catch(() => {});
+    window.dispatchEvent(new CustomEvent('mvl:quotes-updated', { detail: { updatedQuote: newQ } }));
 
     if (!isDraftOrPendingInventory) {
-      addNotification({
-        title: 'Nueva Cotización Pendiente de Autorización',
-        message: `El asesor ${newQ.agentName || loggedUserName || 'Asesor MVL'} generó la cotización ${newQ.folNum} (${newQ.clientName}) por $${newQ.total.toLocaleString('es-MX')} ${newQ.currency || 'MXN'}. Requiere revisión de Dirección.`,
-        type: 'quote_pending',
-        quoteFolNum: newQ.folNum,
-        targetRole: 'admin'
-      });
+      addNotification(
+        {
+          title: 'Nueva Cotización Pendiente de Autorización',
+          message: `El asesor ${newQ.agentName || loggedUserName || 'Asesor MVL'} generó la cotización ${newQ.folNum} (${newQ.clientName}) por $${newQ.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${newQ.currency || 'MXN'}. Requiere tu autorización.`,
+          type: 'quote_pending',
+          quoteFolNum: newQ.folNum,
+          quoteId: newQ.id,
+          clientName: newQ.clientName,
+          total: newQ.total,
+          currency: newQ.currency || 'MXN',
+          createdByUsername: activeLoggedUser?.username,
+          createdByName: newQ.agentName || loggedUserName || 'Asesor MVL',
+          targetRole: 'admin'
+        },
+        { playSound: false, showLocalPopup: false }
+      );
+      playBeepSound('saved');
     }
 
     if (isDraftOrPendingInventory) {
@@ -2803,13 +2822,7 @@ export default function SalesQuoteModule({
       } else {
         setDraftSavedNotice(`✅ Cotización ${newQ.folNum} registrada y enviada a revisión de Dirección. El PDF y WhatsApp se habilitarán al ser autorizada.`);
       }
-      // Only auto-download if user is Admin or quote is already authorized
-      if (canCoordinatorUseQuoteActions(newQ)) {
-        handleDownloadPdf(newQ);
-        setDownloadSuccessNotice(`✅ Cotización ${newQ.folNum} registrada y descargada en PDF.`);
-      } else {
-        setDownloadSuccessNotice(`✅ Cotización ${newQ.folNum} registrada y enviada a Dirección para autorización. Podrás descargarla o compartirla por WhatsApp en cuanto sea autorizada.`);
-      }
+      setDownloadSuccessNotice(`✅ Cotización ${newQ.folNum} registrada y enviada a Dirección para autorización. Podrás descargarla o compartirla por WhatsApp en cuanto sea autorizada.`);
       setPostCreationPromptQuote(newQ);
     }
   };
@@ -6210,7 +6223,7 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
       <QuoteFullDetailModal
         quote={selectedQuoteForPreview}
         onClose={() => setSelectedQuoteForPreview(null)}
-        userRole={activeRole}
+        userRole={effectivePanelRole}
         isDownloadingPdf={Boolean(selectedQuoteForPreview && isDownloadingPdf === selectedQuoteForPreview.id)}
         onDownloadPdf={handleDownloadPdf}
         onShareWhatsApp={handleShareQuoteWhatsApp}

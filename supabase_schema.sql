@@ -385,6 +385,25 @@ CREATE TABLE IF NOT EXISTS public.custom_catalog_options (
   UNIQUE (category, label)
 );
 
+-- 14C. TABLA DE NOTIFICACIONES EN TIEMPO REAL (app_notifications)
+CREATE TABLE IF NOT EXISTS public.app_notifications (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  type TEXT NOT NULL DEFAULT 'general',
+  read BOOLEAN NOT NULL DEFAULT false,
+  quote_fol_num TEXT,
+  quote_id TEXT,
+  client_name TEXT,
+  total NUMERIC(14,2),
+  currency TEXT DEFAULT 'MXN',
+  created_by_username TEXT,
+  created_by_name TEXT,
+  target_role TEXT DEFAULT 'all',
+  target_username TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- 15. HABILITAR ROW LEVEL SECURITY (RLS) Y POLÍTICAS LIMPIAS EN TODAS LAS TABLAS
 ALTER TABLE public.user_accounts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.user_signatures ENABLE ROW LEVEL SECURITY;
@@ -401,6 +420,7 @@ ALTER TABLE public.purchase_orders ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.catalog_categories ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.catalog_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.custom_catalog_options ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.app_notifications ENABLE ROW LEVEL SECURITY;
 
 DO $$
 DECLARE
@@ -409,7 +429,7 @@ DECLARE
     'user_accounts', 'user_signatures', 'staff', 'clients', 'equipment',
     'inventory', 'work_orders', 'quotes', 'quotes_ii', 'customer_kits',
     'expense_control', 'purchase_orders', 'catalog_categories', 'catalog_items',
-    'custom_catalog_options'
+    'custom_catalog_options', 'app_notifications'
   ];
 BEGIN
   FOREACH t IN ARRAY tables LOOP
@@ -430,7 +450,7 @@ DROP POLICY IF EXISTS "Lectura publica bucket face" ON storage.objects;
 DO $$
 DECLARE
   t TEXT;
-  rt_tables TEXT[] := ARRAY['clients', 'equipment', 'inventory', 'staff', 'user_accounts', 'user_signatures', 'quotes', 'quotes_ii', 'custom_catalog_options'];
+  rt_tables TEXT[] := ARRAY['clients', 'equipment', 'inventory', 'staff', 'user_accounts', 'user_signatures', 'quotes', 'quotes_ii', 'custom_catalog_options', 'app_notifications'];
 BEGIN
   FOREACH t IN ARRAY rt_tables LOOP
     BEGIN

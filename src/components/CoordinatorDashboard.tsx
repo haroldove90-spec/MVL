@@ -16,7 +16,6 @@ import {
 import SalesQuoteModule from './SalesQuoteModule';
 import SalesQuoteIIModule from './SalesQuoteIIModule';
 import { SalesAgendaModule } from './SalesAgendaModule';
-import { NotificationBellModal } from './NotificationBellModal';
 import { getStoredNotifications, markNotificationAsRead, markAllNotificationsAsRead, addNotification } from '../lib/notificationStore';
 
 export type CoordinatorFilterType = 
@@ -294,7 +293,6 @@ export default function CoordinatorDashboard({
           <Bell className="w-4 h-4 text-cyan-300" />
           <span>Notificaciones</span>
         </button>
-        <NotificationBellModal role="coordinator" />
         <button
           type="button"
           onClick={() => setStatusFilter('tutorial')}
@@ -610,6 +608,7 @@ export default function CoordinatorDashboard({
           workOrders={workOrders}
           setWorkOrders={setWorkOrders}
           currentUser={currentUser}
+          activeRole="coordinator"
           mode="form_only"
         />
       </div>
@@ -630,6 +629,7 @@ export default function CoordinatorDashboard({
           workOrders={workOrders}
           setWorkOrders={setWorkOrders}
           currentUser={currentUser}
+          activeRole="coordinator"
           mode="full"
         />
       </div>
@@ -676,6 +676,7 @@ export default function CoordinatorDashboard({
           workOrders={workOrders}
           setWorkOrders={setWorkOrders}
           currentUser={currentUser}
+          activeRole="coordinator"
           mode="list_only"
         />
       </div>

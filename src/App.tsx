@@ -39,6 +39,7 @@ import PDFReportView from './components/PDFReportView';
 import PWAInstallBtn from './components/PWAInstallBtn';
 import LoginScreen from './components/LoginScreen';
 import SystemPresentationModal from './components/SystemPresentationModal';
+import { NotificationBellModal } from './components/NotificationBellModal';
 
 export default function App() {
   // --- Persistent core states ---
@@ -192,6 +193,8 @@ export default function App() {
         fetchInventoryFromSupabase().then(res => res && setInventory(res));
       } else if (entity === 'staff') {
         fetchStaffFromSupabase().then(res => res && setStaff(res));
+      } else if (entity === 'quotes') {
+        window.dispatchEvent(new CustomEvent('mvl:quotes-updated', { detail: { source: 'realtime' } }));
       } else if (entity === 'custom_catalog') {
         fetchCustomCatalogOptionsFromSupabase().then(res => {
           window.dispatchEvent(new CustomEvent('mvl:custom-catalog-updated', { detail: res }));
@@ -301,6 +304,18 @@ export default function App() {
               </div>
             </div>
             <div className="flex items-center gap-2">
+              <NotificationBellModal
+                role={effectiveRole === 'admin' ? 'admin' : effectiveRole === 'coordinator' ? 'coordinator' : 'all'}
+                currentUser={currentUser}
+                onGoToAdminAuthorizations={() => {
+                  setActiveRole('admin');
+                  setAdminTab('quote_authorizations');
+                }}
+                onGoToSalesQuotes={(quoteId) => {
+                  setActiveRole('coordinator');
+                  setCoordFilter(quoteId && quoteId.startsWith('q_ii_') ? 'quotes_ii' : 'all');
+                }}
+              />
               <button
                 type="button"
                 onClick={() => setShowPresentationModal(true)}
