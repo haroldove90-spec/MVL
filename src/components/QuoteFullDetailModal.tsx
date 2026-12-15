@@ -356,32 +356,74 @@ export const QuoteFullDetailModal: React.FC<QuoteFullDetailModalProps> = ({
           </div>
 
           {/* Technical Equipment Details (only if user filled any) */}
-          {hasEquipmentDetails && quote.equipmentDetails && (
-            <div className="p-3.5 bg-slate-50/70 rounded-xl border border-slate-200 text-xs grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div>
-                <span className="text-[9px] font-extrabold text-slate-400 uppercase block">Equipo / Marca y Modelo</span>
-                <span className="font-bold text-slate-800">
-                  {[quote.equipmentDetails.brand, quote.equipmentDetails.model].filter(Boolean).join(' ') || '—'}
-                </span>
+          {hasEquipmentDetails && quote.equipmentDetails && (() => {
+            const stripEmbeddedSerial = (raw: string): { clean: string; extracted: string } => {
+              let text = (raw || '').trim();
+              let extracted = '';
+              const patterns = [
+                /\(\s*(?:serie|no\.?\s*de\s*serie|s\/n|sn)\s*[:#-]?\s*([^)]+)\)/i,
+                /\|\s*(?:serie|no\.?\s*de\s*serie|s\/n|sn)\s*[:#-]?\s*([^|]+)$/i,
+                /(?:^|\s)(?:serie|s\/n|sn)\s*[:#-]?\s*([a-z0-9\-_/]+)$/i
+              ];
+              for (const regex of patterns) {
+                const match = text.match(regex);
+                if (match) {
+                  if (!extracted && match[1]) extracted = match[1].trim();
+                  text = text.replace(regex, ' ').replace(/\s+/g, ' ').trim();
+                }
+              }
+              return { clean: text, extracted };
+            };
+            const dedupeHalf = (str: string): string => {
+              const words = str.trim().split(/\s+/).filter(Boolean);
+              if (words.length >= 2 && words.length % 2 === 0) {
+                const half = words.length / 2;
+                const first = words.slice(0, half).join(' ');
+                const second = words.slice(half).join(' ');
+                if (first.toLowerCase() === second.toLowerCase()) return first;
+              }
+              return str.trim();
+            };
+
+            const bParsed = stripEmbeddedSerial(quote.equipmentDetails.brand || '');
+            const mParsed = stripEmbeddedSerial(quote.equipmentDetails.model || '');
+            const cleanSerial = (quote.equipmentDetails.serialNumber || bParsed.extracted || mParsed.extracted || '').trim();
+            const b = dedupeHalf(bParsed.clean);
+            const m = dedupeHalf(mParsed.clean);
+            let cleanName = '';
+            if (!b) cleanName = m;
+            else if (!m) cleanName = b;
+            else if (b.toLowerCase() === m.toLowerCase() || m.toLowerCase().startsWith(b.toLowerCase())) cleanName = m;
+            else if (b.toLowerCase().startsWith(m.toLowerCase())) cleanName = b;
+            else cleanName = `${b} ${m}`;
+
+            return (
+              <div className="p-3.5 bg-slate-50/70 rounded-xl border border-slate-200 text-xs grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <span className="text-[9px] font-extrabold text-slate-400 uppercase block">Equipo / Marca y Modelo</span>
+                  <span className="font-bold text-slate-800">
+                    {cleanName || '—'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[9px] font-extrabold text-slate-400 uppercase block">No. de Serie</span>
+                  <span className="font-mono font-black text-[#0196C1]">
+                    {cleanSerial || '—'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[9px] font-extrabold text-slate-400 uppercase block">Capacidad / Voltaje</span>
+                  <span className="font-bold text-slate-800">
+                    {[quote.equipmentDetails.capacity, quote.equipmentDetails.voltage].filter(Boolean).join(' • ') || '—'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[9px] font-extrabold text-slate-400 uppercase block">Tipo de Equipo</span>
+                  <span className="font-bold text-slate-800">{quote.equipmentDetails.equipmentType || '—'}</span>
+                </div>
               </div>
-              <div>
-                <span className="text-[9px] font-extrabold text-slate-400 uppercase block">No. de Serie</span>
-                <span className="font-mono font-black text-[#0196C1]">
-                  {quote.equipmentDetails.serialNumber || '—'}
-                </span>
-              </div>
-              <div>
-                <span className="text-[9px] font-extrabold text-slate-400 uppercase block">Capacidad / Voltaje</span>
-                <span className="font-bold text-slate-800">
-                  {[quote.equipmentDetails.capacity, quote.equipmentDetails.voltage].filter(Boolean).join(' • ') || '—'}
-                </span>
-              </div>
-              <div>
-                <span className="text-[9px] font-extrabold text-slate-400 uppercase block">Tipo de Equipo</span>
-                <span className="font-bold text-slate-800">{quote.equipmentDetails.equipmentType || '—'}</span>
-              </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* Attachments if present */}
           {(quote.equipmentPlatePhotoUrl || quote.equipmentManualPdfUrl) && onInspectAttachment && (

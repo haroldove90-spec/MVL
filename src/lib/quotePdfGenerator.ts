@@ -291,17 +291,67 @@ export async function buildQuotePdf(quote: Quote): Promise<{ doc: jsPDF; fileNam
     doc.setLineWidth(0.2);
     doc.roundedRect(margin, currentY, contentWidth, eqH, 1, 1, 'FD');
 
-    const brandModel = quote.equipmentDetails
-      ? `${quote.equipmentDetails.brand || ''} ${quote.equipmentDetails.model || ''}`.trim()
-      : 'Compresor / Maquinaria Industrial';
-    const serial = quote.equipmentDetails?.serialNumber || 'N/D';
+    const stripSerial = (raw: string): { clean: string; extracted: string } => {
+      let text = (raw || '').trim();
+      let extracted = '';
+      const patterns = [
+        /\(\s*(?:serie|no\.?\s*de\s*serie|s\/n|sn)\s*[:#-]?\s*([^)]+)\)/i,
+        /\|\s*(?:serie|no\.?\s*de\s*serie|s\/n|sn)\s*[:#-]?\s*([^|]+)$/i,
+        /(?:^|\s)(?:serie|s\/n|sn)\s*[:#-]?\s*([a-z0-9\-_/]+)$/i
+      ];
+      for (const regex of patterns) {
+        const match = text.match(regex);
+        if (match) {
+          if (!extracted && match[1]) extracted = match[1].trim();
+          text = text.replace(regex, ' ').replace(/\s+/g, ' ').trim();
+        }
+      }
+      return { clean: text, extracted };
+    };
+
+    const dedupeHalf = (str: string): string => {
+      const words = str.trim().split(/\s+/).filter(Boolean);
+      if (words.length >= 2 && words.length % 2 === 0) {
+        const half = words.length / 2;
+        const first = words.slice(0, half).join(' ');
+        const second = words.slice(half).join(' ');
+        if (first.toLowerCase() === second.toLowerCase()) return first;
+      }
+      return str.trim();
+    };
+
+    let brandModel = 'Compresor / Maquinaria Industrial';
+    let serial = (quote.equipmentDetails?.serialNumber || '').trim();
+
+    if (quote.equipmentDetails) {
+      const bParsed = stripSerial(quote.equipmentDetails.brand || '');
+      const mParsed = stripSerial(quote.equipmentDetails.model || '');
+      if (!serial) serial = bParsed.extracted || mParsed.extracted || '';
+
+      const b = dedupeHalf(bParsed.clean);
+      const m = dedupeHalf(mParsed.clean);
+      let combined = '';
+      if (!b) combined = m;
+      else if (!m) combined = b;
+      else if (b.toLowerCase() === m.toLowerCase() || m.toLowerCase().startsWith(b.toLowerCase())) combined = m;
+      else if (b.toLowerCase().startsWith(m.toLowerCase())) combined = b;
+      else combined = `${b} ${m}`;
+
+      if (serial) {
+        const escapedSerial = serial.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        combined = combined.replace(new RegExp(`\\s*${escapedSerial}\\s*$`, 'i'), '').trim();
+      }
+      brandModel = combined || 'Compresor / Maquinaria Industrial';
+    }
+
+    const serialDisplay = serial || 'N/D';
     const capacity = quote.equipmentDetails?.capacity || '50 HP';
     const hours = quote.serviceHours ? `${quote.serviceHours} Horas` : (quote.serviceTypeCategory?.toUpperCase() || 'Estándar');
 
     doc.setFont('Helvetica', 'bold');
     doc.setFontSize(7);
     doc.setTextColor(30, 41, 59);
-    doc.text(`EQUIPO: ${brandModel}    |    SERIE: ${serial}    |    CAPACIDAD: ${capacity}    |    SERVICIO: ${hours}`, margin + 3, currentY + 5.8);
+    doc.text(`EQUIPO: ${brandModel}    |    SERIE: ${serialDisplay}    |    CAPACIDAD: ${capacity}    |    SERVICIO: ${hours}`, margin + 3, currentY + 5.8);
 
     currentY += eqH + 2.5;
   }
