@@ -307,13 +307,14 @@ export default function App() {
               <NotificationBellModal
                 role={effectiveRole === 'admin' ? 'admin' : effectiveRole === 'coordinator' ? 'coordinator' : 'all'}
                 currentUser={currentUser}
+                clients={clients}
                 onGoToAdminAuthorizations={() => {
                   setActiveRole('admin');
                   setAdminTab('quote_authorizations');
                 }}
-                onGoToSalesQuotes={(quoteId) => {
+                onGoToSalesQuotes={() => {
                   setActiveRole('coordinator');
-                  setCoordFilter(quoteId && quoteId.startsWith('q_ii_') ? 'quotes_ii' : 'all');
+                  setCoordFilter('quote_authorizations');
                 }}
               />
               <button

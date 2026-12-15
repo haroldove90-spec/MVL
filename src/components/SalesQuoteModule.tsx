@@ -28,6 +28,7 @@ import { addNotification } from '../lib/notificationStore';
 import { playBeepSound } from '../lib/notificationService';
 import jsPDF from 'jspdf';
 import { downloadQuoteAsPdf } from '../lib/quotePdfGenerator';
+import { buildQuoteWhatsAppUrl } from '../lib/whatsappShare';
 import { TechnicalDocViewerModal, TechnicalDocViewerModalProps } from './TechnicalDocViewerModal';
 import { SendQuoteEmailModal } from './SendQuoteEmailModal';
 import { DigitalSignaturePad, CorporateSignatureData } from './DigitalSignaturePad';
@@ -2937,21 +2938,9 @@ export default function SalesQuoteModule({
     return `${baseUrl}?quote=${encodeURIComponent(q.folNum || q.id)}`;
   };
 
-  // WhatsApp Message Generator (No external links, summary with attached PDF notification)
+  // WhatsApp Message Generator (Auto-detects client WhatsApp from quote or clients directory)
   const generateWhatsAppUrl = (q: Quote) => {
-    const phone = (q.whatsapp || '4774047421').replace(/\D/g, '');
-    const cleanPhone = phone.length === 10 ? `52${phone}` : phone;
-    const msg = `*MVL CONTROL INDUSTRIAL - COTIZACIÓN OFICIAL*\n\n` +
-      `Estimado cliente: *${q.clientName}*\n` +
-      `Folio: *${q.folNum}*\n` +
-      `Concepto: *${q.concept}*\n` +
-      `Total: *$${q.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${q.currency || 'MXN'}* (IVA Incluido)\n` +
-      `Tiempo de Entrega: *${q.deliveryLeadTime || 'Inmediata'}*\n` +
-      `Asesor Responsable: *${q.agentName || loggedUserName || 'Asesor Comercial MVL'}*\n` +
-      `Socio Emisor: *${q.issuerPartnerBusinessName || 'MVL Control y Mantenimiento'}*\n\n` +
-      `📎 *Se adjunta documento oficial en PDF con desglose técnico y condiciones comerciales.*\n\n` +
-      `_MVL Maquinaria & Control Industrial - Calidad y Servicio Garantizado_`;
-    return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`;
+    return buildQuoteWhatsAppUrl(q, clients, loggedUserName).url;
   };
 
   // Direct 1-click PDF download with authorization gate for Coordinators

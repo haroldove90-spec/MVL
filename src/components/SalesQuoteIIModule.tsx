@@ -27,6 +27,7 @@ import { addNotification } from '../lib/notificationStore';
 import { playBeepSound } from '../lib/notificationService';
 import { DigitalSignaturePad, CorporateSignatureData } from './DigitalSignaturePad';
 import { downloadQuoteAsPdf } from '../lib/quotePdfGenerator';
+import { buildQuoteWhatsAppUrl } from '../lib/whatsappShare';
 import { SmartCombobox, SmartComboboxOption } from './SmartCombobox';
 import { QuoteFullDetailModal, isQuoteAuthorizedStatus } from './QuoteFullDetailModal';
 import { 
@@ -1403,6 +1404,12 @@ export default function SalesQuoteIIModule({
       clientRfc: clientRfcInput.trim() || selectedClient?.rfc || '',
       contactName: contactName.trim() || undefined,
       contactEmail: contactEmailInput.trim() || selectedClient?.contacts?.[0]?.email || selectedClient?.email || undefined,
+      whatsapp:
+        selectedClient?.whatsapp ||
+        selectedClient?.contacts?.find(c => c.name?.toLowerCase() === contactName.trim().toLowerCase())?.phone ||
+        selectedClient?.contacts?.[0]?.phone ||
+        selectedClient?.phone ||
+        undefined,
       deliveryLeadTime: deliveryTimeInput.trim() || undefined,
       commercialConditions: commercialTermsInput.trim() || undefined,
       scopeNotes: scopeNotesInput.trim() || undefined,
@@ -1517,20 +1524,13 @@ export default function SalesQuoteIIModule({
       return;
     }
     handleDownloadPdf(q);
-    const phone = (q.whatsapp || '').replace(/\D/g, '');
-    const cleanPhone = phone.length === 10 ? `52${phone}` : phone;
-    const msg = `*MVL CONTROL INDUSTRIAL - COTIZACIÓN OFICIAL*\n\n` +
-      `Estimado cliente: *${q.clientName}*\n` +
-      `Folio: *${q.folNum}*\n` +
-      `Concepto: *${q.concept}*\n` +
-      `Total: *$${q.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${q.currency || 'MXN'}* (IVA Incluido)\n` +
-      (q.deliveryLeadTime ? `Tiempo de Entrega: *${q.deliveryLeadTime}*\n` : '') +
-      `Asesor Responsable: *${q.agentName || loggedUserName || 'Asesor Comercial MVL'}*\n\n` +
-      `📎 *Se adjunta documento oficial en PDF con desglose técnico y condiciones comerciales.*`;
-    const url = cleanPhone
-      ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`
-      : `https://api.whatsapp.com/send?text=${encodeURIComponent(msg)}`;
-    window.open(url, '_blank');
+    const wa = buildQuoteWhatsAppUrl(q, clients, loggedUserName);
+    window.open(wa.url, '_blank', 'noopener,noreferrer');
+    if (wa.hasClientPhone) {
+      setSuccessNotice(`📲 Abriendo WhatsApp del cliente ${q.clientName} (${wa.phoneDisplay}) y descargando PDF ${q.folNum}.`);
+    } else {
+      setSuccessNotice(`📲 Se descargó el PDF ${q.folNum} y se abrió WhatsApp para elegir el contacto del cliente.`);
+    }
   };
 
   // Search & Filter State in List

@@ -6,7 +6,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Bell, Check, CheckCheck, X, FileText, ShieldCheck, Clock,
-  Sparkles, Download, MessageSquare, ArrowRight, Volume2
+  Sparkles, Download, MessageSquare, ArrowRight, Volume2, Phone
 } from 'lucide-react';
 import {
   AppNotification,
@@ -21,31 +21,36 @@ import {
 } from '../lib/notificationStore';
 import { playBeepSound, unlockNotificationAudio } from '../lib/notificationService';
 import { fetchQuotesFromSupabase, fetchQuotesIIFromSupabase } from '../lib/dataSyncService';
+import { supabase } from '../lib/supabase';
 import { downloadQuoteAsPdf } from '../lib/quotePdfGenerator';
+import { buildQuoteWhatsAppUrl, resolveClientWhatsApp } from '../lib/whatsappShare';
 import { loadFromStorage, saveToStorage } from '../mockData';
-import { Quote, UserAccount } from '../types';
+import { Client, Quote, UserAccount } from '../types';
 
 interface NotificationBellModalProps {
   role: 'admin' | 'coordinator' | 'all';
   currentUser?: UserAccount | null;
+  clients?: Client[];
   onGoToAdminAuthorizations?: () => void;
   onGoToSalesQuotes?: (quoteId?: string) => void;
 }
 
-const KNOWN_STATUSES_KEY = 'mvl_known_quote_statuses_v1';
+function getKnownStatusesKey(role: string): string {
+  return `mvl_known_quote_statuses_v2_${role}`;
+}
 
-function loadKnownStatuses(): Record<string, string> {
+function loadKnownStatuses(role: string): Record<string, string> {
   try {
-    const raw = localStorage.getItem(KNOWN_STATUSES_KEY);
+    const raw = localStorage.getItem(getKnownStatusesKey(role));
     return raw ? JSON.parse(raw) : {};
   } catch {
     return {};
   }
 }
 
-function saveKnownStatuses(map: Record<string, string>) {
+function saveKnownStatuses(role: string, map: Record<string, string>) {
   try {
-    localStorage.setItem(KNOWN_STATUSES_KEY, JSON.stringify(map));
+    localStorage.setItem(getKnownStatusesKey(role), JSON.stringify(map));
   } catch {
     // ignore
   }
@@ -58,6 +63,7 @@ function normalizeStr(v?: string): string {
 export function NotificationBellModal({
   role,
   currentUser,
+  clients,
   onGoToAdminAuthorizations,
   onGoToSalesQuotes
 }: NotificationBellModalProps) {
@@ -68,7 +74,9 @@ export function NotificationBellModal({
 
   const activePopup = popupQueue.length > 0 ? popupQueue[0] : null;
   const knownQuotesRef = useRef<Map<string, Quote>>(new Map());
-  const baselineSeededRef = useRef(false);
+  const inMemoryStatusesRef = useRef<Record<string, string>>({});
+  const baselineSeededRoleRef = useRef<string | null>(null);
+  const isSyncingRef = useRef(false);
 
   const currentUsername = normalizeStr(currentUser?.username);
   const currentName = normalizeStr(currentUser?.name);
@@ -79,15 +87,12 @@ export function NotificationBellModal({
       if (n.targetRole && n.targetRole !== 'all' && n.targetRole !== role) {
         return false;
       }
-      // If targeted to a specific creator username on coordinator role, match either username or full name
       if (role === 'coordinator' && n.targetUsername) {
         const target = normalizeStr(n.targetUsername);
         if (currentUsername && target && target !== currentUsername && currentName && target !== currentName) {
-          // Still show if createdByName matches current user's name
           if (n.createdByName && normalizeStr(n.createdByName) === currentName) {
             return true;
           }
-          // If this user is a sales/coordinator watching the shared sales inbox, allow if no exact username match exists
           return true;
         }
       }
@@ -128,9 +133,11 @@ export function NotificationBellModal({
     return filtered;
   }, [isNotificationForMe]);
 
-  // Sync quotes from Supabase & detect new pending quotes (for Admin) or newly authorized quotes (for Sales)
+  // Sync quotes from Supabase & detect new pending quotes (Admin) or newly authorized quotes (Sales) in real time without refresh
   const syncCloudQuotesAndDetectChanges = useCallback(
     async (isInitialSeed = false) => {
+      if (isSyncingRef.current) return;
+      isSyncingRef.current = true;
       try {
         const [q1, q2] = await Promise.all([
           fetchQuotesFromSupabase().catch(() => [] as Quote[]),
@@ -138,20 +145,25 @@ export function NotificationBellModal({
         ]);
 
         const combined = [...q1, ...q2];
-        const prevStatuses = loadKnownStatuses();
+        const persistedStatuses = loadKnownStatuses(role);
+        const prevStatuses: Record<string, string> = {
+          ...persistedStatuses,
+          ...inMemoryStatusesRef.current
+        };
         const nextStatuses: Record<string, string> = { ...prevStatuses };
-        let anyStatusChanged = false;
+        let anyQuoteCacheChanged = false;
 
-        // Update local quote caches so Sales lists & buttons automatically unlock without page reload
         if (q1.length > 0) {
           const localQ1 = loadFromStorage<Quote[]>('mvl_quotes', []);
           const localMap = new Map(localQ1.map(item => [item.id, item]));
+          let changed1 = false;
           q1.forEach(item => {
             const prev = localMap.get(item.id);
-            if (!prev || prev.status !== item.status) anyStatusChanged = true;
+            if (!prev || prev.status !== item.status || prev.total !== item.total) changed1 = true;
             localMap.set(item.id, item);
           });
-          if (anyStatusChanged) {
+          if (changed1) {
+            anyQuoteCacheChanged = true;
             saveToStorage('mvl_quotes', Array.from(localMap.values()));
           }
         }
@@ -161,14 +173,16 @@ export function NotificationBellModal({
           let changed2 = false;
           q2.forEach(item => {
             const prev = localMap.get(item.id);
-            if (!prev || prev.status !== item.status) changed2 = true;
+            if (!prev || prev.status !== item.status || prev.total !== item.total) changed2 = true;
             localMap.set(item.id, item);
           });
           if (changed2) {
-            anyStatusChanged = true;
+            anyQuoteCacheChanged = true;
             saveToStorage('mvl_quotes_ii', Array.from(localMap.values()));
           }
         }
+
+        const todayStr = new Date().toISOString().split('T')[0];
 
         combined.forEach(q => {
           if (!q || !q.id) return;
@@ -178,11 +192,11 @@ export function NotificationBellModal({
           const currStatus = q.status || 'pendiente_revision';
           nextStatuses[q.id] = currStatus;
 
-          // 1. ADMIN: alert when a quote is newly pending authorization
+          // 1. ADMIN: pop up + sound whenever a quote is newly pending authorization
           if (role === 'admin' && currStatus === 'pendiente_revision') {
             const isBrandNewPending = !prevStatus || prevStatus !== 'pendiente_revision';
             const dedupeKey = `admin_pending_${q.id}`;
-            if ((!isInitialSeed && isBrandNewPending) || (isInitialSeed && !hasPopupKeyBeenShown(`${role}::${dedupeKey}`) && prevStatus === undefined && q.date === new Date().toISOString().split('T')[0])) {
+            if ((!isInitialSeed && isBrandNewPending) || (isInitialSeed && prevStatus === undefined && q.date === todayStr)) {
               const synth: AppNotification = {
                 id: `notif_pending_${q.id}`,
                 title: 'Nueva Cotización Pendiente de Autorización',
@@ -201,12 +215,13 @@ export function NotificationBellModal({
               };
               mergeIncomingNotification(synth, false);
               enqueuePopup(synth, dedupeKey);
+              anyQuoteCacheChanged = true;
             }
           }
 
-          // 2. SALES / COORDINATOR: alert immediately when Admin authorizes a quote!
+          // 2. SALES / COORDINATOR: pop up + sound immediately when Admin authorizes a quote!
           if (role === 'coordinator' && currStatus === 'autorizada') {
-            const transitionedToAuthorized = prevStatus && prevStatus !== 'autorizada';
+            const transitionedToAuthorized = prevStatus !== undefined && prevStatus !== 'autorizada';
             const dedupeKey = `sales_auth_${q.id}`;
             if (transitionedToAuthorized) {
               const synth: AppNotification = {
@@ -227,19 +242,22 @@ export function NotificationBellModal({
               };
               mergeIncomingNotification(synth, false);
               enqueuePopup(synth, dedupeKey);
-              anyStatusChanged = true;
+              anyQuoteCacheChanged = true;
             }
           }
         });
 
-        saveKnownStatuses(nextStatuses);
+        inMemoryStatusesRef.current = nextStatuses;
+        saveKnownStatuses(role, nextStatuses);
 
-        if (anyStatusChanged) {
-          window.dispatchEvent(new CustomEvent('mvl:quotes-updated', { detail: { q1, q2 } }));
+        if (anyQuoteCacheChanged) {
+          window.dispatchEvent(new CustomEvent('mvl:quotes-updated', { detail: { q1, q2, source: 'cloud_sync' } }));
         }
         loadNotifs();
       } catch {
-        // Ignore network blips during background sync
+        // Ignore transient network blips
+      } finally {
+        isSyncingRef.current = false;
       }
     },
     [role, enqueuePopup, loadNotifs]
@@ -250,52 +268,41 @@ export function NotificationBellModal({
     unlockNotificationAudio();
   }, []);
 
-  // Main live notification listener + cloud sync
+  // Main real-time notification engine (Zero-Refresh: Broadcast + Postgres Realtime + Fast 3s Poll + Window Focus)
   useEffect(() => {
+    inMemoryStatusesRef.current = loadKnownStatuses(role);
+
+    const checkUnreadAndPopup = (list: AppNotification[]) => {
+      const unreadForRole = list.filter(
+        n => !n.read && (n.type === 'quote_pending' || n.type === 'quote_authorized')
+      );
+      unreadForRole.slice(0, 3).forEach(notif => {
+        const dedupeKey =
+          notif.type === 'quote_authorized' && notif.quoteId
+            ? `sales_auth_${notif.quoteId}`
+            : notif.type === 'quote_pending' && notif.quoteId
+            ? `admin_pending_${notif.quoteId}`
+            : notif.id;
+        enqueuePopup(notif, dedupeKey);
+      });
+    };
+
     const initial = loadNotifs();
+    checkUnreadAndPopup(initial);
 
-    // If there are unread notifications specifically for this role created recently, show the latest unshown popup!
-    const unreadForRole = initial.filter(
-      n => !n.read && (n.type === 'quote_pending' || n.type === 'quote_authorized')
-    );
-    if (unreadForRole.length > 0) {
-      const latest = unreadForRole[0];
-      const dedupeKey =
-        latest.type === 'quote_authorized' && latest.quoteId
-          ? `sales_auth_${latest.quoteId}`
-          : latest.type === 'quote_pending' && latest.quoteId
-          ? `admin_pending_${latest.quoteId}`
-          : latest.id;
-      enqueuePopup(latest, dedupeKey);
-    }
-
-    // Fetch cloud notifications & seed quote statuses
     fetchNotificationsFromSupabase().then(cloudNotifs => {
       const filtered = cloudNotifs.filter(isNotificationForMe);
       setNotifications(filtered);
-      const unread = filtered.find(
-        n => !n.read && (n.type === 'quote_pending' || n.type === 'quote_authorized')
-      );
-      if (unread) {
-        const dedupeKey =
-          unread.type === 'quote_authorized' && unread.quoteId
-            ? `sales_auth_${unread.quoteId}`
-            : unread.type === 'quote_pending' && unread.quoteId
-            ? `admin_pending_${unread.quoteId}`
-            : unread.id;
-        enqueuePopup(unread, dedupeKey);
-      }
+      checkUnreadAndPopup(filtered);
     });
 
-    if (!baselineSeededRef.current) {
-      baselineSeededRef.current = true;
-      syncCloudQuotesAndDetectChanges(true);
-    } else {
-      syncCloudQuotesAndDetectChanges(false);
-    }
+    const isFirstForRole = baselineSeededRoleRef.current !== role;
+    baselineSeededRoleRef.current = role;
+    syncCloudQuotesAndDetectChanges(isFirstForRole);
 
     const handleLocalUpdate = () => {
-      loadNotifs();
+      const latest = loadNotifs();
+      checkUnreadAndPopup(latest);
     };
 
     const handlePopupEvent = (e: Event) => {
@@ -314,9 +321,31 @@ export function NotificationBellModal({
       }
     };
 
+    const handleQuotesUpdatedEvent = (e: Event) => {
+      const detail = (e as CustomEvent<any>).detail;
+      // Avoid self-loop when we ourselves dispatched cloud_sync
+      if (detail?.source === 'cloud_sync') return;
+      syncCloudQuotesAndDetectChanges(false);
+    };
+
+    const handleFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        syncCloudQuotesAndDetectChanges(false);
+        fetchNotificationsFromSupabase().then(cloudNotifs => {
+          const filtered = cloudNotifs.filter(isNotificationForMe);
+          setNotifications(filtered);
+          checkUnreadAndPopup(filtered);
+        });
+      }
+    };
+
     window.addEventListener('mvl_notifications_updated', handleLocalUpdate);
     window.addEventListener('mvl_new_notification_popup', handlePopupEvent);
+    window.addEventListener('mvl:quotes-updated', handleQuotesUpdatedEvent);
+    window.addEventListener('focus', handleFocusOrVisible);
+    document.addEventListener('visibilitychange', handleFocusOrVisible);
 
+    // Real-time Broadcast & app_notifications listener
     const unsubscribeLive = subscribeToLiveNotifications((incoming) => {
       loadNotifs();
       const dedupeKey =
@@ -331,31 +360,42 @@ export function NotificationBellModal({
       }
     });
 
-    // Background cloud poll every 5 seconds for rock-solid cross-device sync
+    // Direct Postgres Realtime listener on quotes & quotes_ii for instant zero-refresh popups
+    let quotesRtChannel: ReturnType<typeof supabase.channel> | null = null;
+    try {
+      quotesRtChannel = supabase
+        .channel(`mvl_quotes_live_watch_${role}_${Date.now()}`)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'quotes' }, () => {
+          syncCloudQuotesAndDetectChanges(false);
+        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'quotes_ii' }, () => {
+          syncCloudQuotesAndDetectChanges(false);
+        })
+        .subscribe();
+    } catch {
+      quotesRtChannel = null;
+    }
+
+    // Fast 3-second background cloud poll as guaranteed fallback even if Realtime websocket is sleeping
     const pollId = window.setInterval(() => {
       syncCloudQuotesAndDetectChanges(false);
       fetchNotificationsFromSupabase().then(cloudNotifs => {
         const filtered = cloudNotifs.filter(isNotificationForMe);
         setNotifications(filtered);
-        const unread = filtered.find(
-          n => !n.read && (n.type === 'quote_pending' || n.type === 'quote_authorized')
-        );
-        if (unread) {
-          const dedupeKey =
-            unread.type === 'quote_authorized' && unread.quoteId
-              ? `sales_auth_${unread.quoteId}`
-              : unread.type === 'quote_pending' && unread.quoteId
-              ? `admin_pending_${unread.quoteId}`
-              : unread.id;
-          enqueuePopup(unread, dedupeKey);
-        }
+        checkUnreadAndPopup(filtered);
       });
-    }, 5000);
+    }, 3000);
 
     return () => {
       window.removeEventListener('mvl_notifications_updated', handleLocalUpdate);
       window.removeEventListener('mvl_new_notification_popup', handlePopupEvent);
+      window.removeEventListener('mvl:quotes-updated', handleQuotesUpdatedEvent);
+      window.removeEventListener('focus', handleFocusOrVisible);
+      document.removeEventListener('visibilitychange', handleFocusOrVisible);
       unsubscribeLive();
+      if (quotesRtChannel) {
+        supabase.removeChannel(quotesRtChannel);
+      }
       window.clearInterval(pollId);
     };
   }, [role, isNotificationForMe, loadNotifs, enqueuePopup, syncCloudQuotesAndDetectChanges]);
@@ -400,23 +440,28 @@ export function NotificationBellModal({
     const q = findQuoteForNotification(notif);
     if (q) {
       await handlePopupDownloadPdf(notif);
+      const { url } = buildQuoteWhatsAppUrl(q, clients, currentUser?.name);
+      window.open(url, '_blank');
+      dismissActivePopup();
+      return;
     }
-    const fol = q?.folNum || notif.quoteFolNum || '';
-    const client = q?.clientName || notif.clientName || 'Cliente';
-    const total = q?.total ?? notif.total ?? 0;
-    const currency = q?.currency || notif.currency || 'MXN';
-    const phone = (q?.whatsapp || '').replace(/\D/g, '');
-    const cleanPhone = phone.length === 10 ? `52${phone}` : phone;
-    const msg =
-      `*MVL CONTROL INDUSTRIAL - COTIZACIÓN AUTORIZADA*\n\n` +
-      `Estimado cliente: *${client}*\n` +
-      `Folio: *${fol}*\n` +
-      (q?.concept ? `Concepto: *${q.concept}*\n` : '') +
-      `Total: *$${total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${currency}* (IVA Incluido)\n\n` +
-      `📎 *Se adjunta documento oficial en PDF.*`;
-    const url = cleanPhone
-      ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`
-      : `https://api.whatsapp.com/send?text=${encodeURIComponent(msg)}`;
+
+    const fallbackQuote: Quote = {
+      id: notif.quoteId || 'q_notif',
+      folNum: notif.quoteFolNum || '',
+      clientId: '',
+      clientName: notif.clientName || 'Cliente',
+      date: new Date().toISOString().split('T')[0],
+      validUntil: '',
+      concept: '',
+      subtotal: notif.total || 0,
+      tax: 0,
+      total: notif.total || 0,
+      currency: (notif.currency as any) || 'MXN',
+      status: 'autorizada',
+      agentName: notif.createdByName || currentUser?.name
+    };
+    const { url } = buildQuoteWhatsAppUrl(fallbackQuote, clients, currentUser?.name);
     window.open(url, '_blank');
     dismissActivePopup();
   };
@@ -430,6 +475,20 @@ export function NotificationBellModal({
     markAllNotificationsAsRead(role);
     loadNotifs();
   };
+
+  const activePopupQuote = activePopup ? findQuoteForNotification(activePopup) : undefined;
+  const activePopupWhatsApp = activePopup
+    ? resolveClientWhatsApp(
+        activePopupQuote || {
+          clientId: '',
+          clientName: activePopup.clientName || '',
+          contactName: '',
+          whatsapp: '',
+          clientWhatsapp: ''
+        },
+        clients
+      )
+    : null;
 
   return (
     <>
@@ -526,6 +585,14 @@ export function NotificationBellModal({
                       </span>
                     </div>
                   )}
+                  {role === 'coordinator' && activePopup.type === 'quote_authorized' && activePopupWhatsApp?.display && (
+                    <div className="flex justify-between pt-1 border-t border-slate-200/80">
+                      <span className="text-slate-500 font-semibold flex items-center gap-1">
+                        <Phone className="w-3 h-3 text-emerald-600" /> WhatsApp Cliente:
+                      </span>
+                      <span className="font-mono font-bold text-emerald-700">{activePopupWhatsApp.display}</span>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -563,7 +630,7 @@ export function NotificationBellModal({
                       className="py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black rounded-xl shadow-sm cursor-pointer flex items-center justify-center gap-1.5 transition-all"
                     >
                       <MessageSquare className="w-4 h-4" />
-                      <span>Compartir WhatsApp</span>
+                      <span>WhatsApp Cliente</span>
                     </button>
                   </div>
                 )}
@@ -579,7 +646,7 @@ export function NotificationBellModal({
                     className="w-full py-2 px-4 bg-sky-50 hover:bg-sky-100 text-[#0196C1] border border-sky-200 text-xs font-bold rounded-xl cursor-pointer flex items-center justify-center gap-1.5 transition-all"
                   >
                     <FileText className="w-3.5 h-3.5" />
-                    <span>Ver en Historial de Cotizaciones</span>
+                    <span>Ver en Estatus de Autorizaciones</span>
                   </button>
                 )}
 
@@ -691,7 +758,7 @@ export function NotificationBellModal({
                             }}
                             className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold rounded-lg cursor-pointer"
                           >
-                            <MessageSquare className="w-3 h-3" /> Compartir WhatsApp
+                            <MessageSquare className="w-3 h-3" /> WhatsApp Cliente
                           </button>
                         </div>
                       )}

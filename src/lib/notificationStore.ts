@@ -104,24 +104,60 @@ async function persistNotificationToSupabase(notif: AppNotification) {
   }
 }
 
+let liveBroadcastChannel: ReturnType<typeof supabase.channel> | null = null;
+let liveBroadcastSubscribed = false;
+const liveBroadcastListeners = new Set<(notif: AppNotification) => void>();
+
+function ensurePersistentBroadcastChannel() {
+  if (liveBroadcastChannel) return liveBroadcastChannel;
+  try {
+    liveBroadcastChannel = supabase
+      .channel('mvl_live_notifications_v2', {
+        config: { broadcast: { self: false } }
+      })
+      .on('broadcast', { event: 'notification' }, ({ payload }) => {
+        if (payload && payload.id) {
+          const notif = payload as AppNotification;
+          mergeIncomingNotification(notif, false);
+          liveBroadcastListeners.forEach(cb => {
+            try {
+              cb(notif);
+            } catch {
+              // ignore
+            }
+          });
+        }
+      })
+      .subscribe((status) => {
+        liveBroadcastSubscribed = status === 'SUBSCRIBED';
+      });
+  } catch {
+    liveBroadcastChannel = null;
+  }
+  return liveBroadcastChannel;
+}
+
 async function broadcastLiveNotification(notif: AppNotification) {
   try {
-    const channel = supabase.channel('mvl_live_notifications_broadcast');
-    channel.subscribe((status) => {
-      if (status === 'SUBSCRIBED') {
+    const channel = ensurePersistentBroadcastChannel();
+    if (!channel) return;
+    if (liveBroadcastSubscribed) {
+      await channel.send({
+        type: 'broadcast',
+        event: 'notification',
+        payload: notif
+      });
+    } else {
+      window.setTimeout(() => {
         channel
           .send({
             type: 'broadcast',
             event: 'notification',
             payload: notif
           })
-          .finally(() => {
-            setTimeout(() => {
-              supabase.removeChannel(channel);
-            }, 500);
-          });
-      }
-    });
+          .catch(() => {});
+      }, 600);
+    }
   } catch {
     // Ignore broadcast transport issues
   }
@@ -215,25 +251,12 @@ export function subscribeToLiveNotifications(
 ): () => void {
   const cleanups: Array<() => void> = [];
 
-  // 1. Supabase Realtime Broadcast (works immediately across devices even without extra SQL)
-  try {
-    const broadcastChannel = supabase
-      .channel('mvl_live_notifications_broadcast')
-      .on('broadcast', { event: 'notification' }, ({ payload }) => {
-        if (payload && payload.id) {
-          const added = mergeIncomingNotification(payload as AppNotification, false);
-          if (added) {
-            onIncoming(payload as AppNotification);
-          }
-        }
-      })
-      .subscribe();
-    cleanups.push(() => {
-      supabase.removeChannel(broadcastChannel);
-    });
-  } catch {
-    // ignore
-  }
+  // 1. Persistent Supabase Realtime Broadcast (works immediately across devices even without extra SQL)
+  ensurePersistentBroadcastChannel();
+  liveBroadcastListeners.add(onIncoming);
+  cleanups.push(() => {
+    liveBroadcastListeners.delete(onIncoming);
+  });
 
   // 2. Supabase Postgres Changes on app_notifications table (if created)
   try {

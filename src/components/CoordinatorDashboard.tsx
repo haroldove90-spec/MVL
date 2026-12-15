@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { WorkOrder, Staff, Client, Equipment, InventoryItem, Quote, UserAccount } from '../types';
 import { loadFromStorage } from '../mockData';
 import { getCurrentUser } from '../lib/authService';
@@ -11,12 +11,17 @@ import {
   Calendar, Plus, Clock, FileCheck, CheckCircle2, 
   MapPin, UserCheck, AlertCircle, FileEdit, Eye, Check,
   BookOpen, HelpCircle, Lightbulb, PlayCircle, ChevronRight, Wrench, ShieldCheck,
-  Package, Layers, LayoutGrid, Bell, CheckCheck, FileText, Star, Sparkles, Zap, Building2, Award
+  Package, Layers, LayoutGrid, Bell, CheckCheck, FileText, Star, Sparkles, Zap, Building2, Award,
+  Download, MessageSquare, Lock, RefreshCw, Phone
 } from 'lucide-react';
 import SalesQuoteModule from './SalesQuoteModule';
 import SalesQuoteIIModule from './SalesQuoteIIModule';
 import { SalesAgendaModule } from './SalesAgendaModule';
 import { getStoredNotifications, markNotificationAsRead, markAllNotificationsAsRead, addNotification } from '../lib/notificationStore';
+import { fetchQuotesFromSupabase, fetchQuotesIIFromSupabase } from '../lib/dataSyncService';
+import { downloadQuoteAsPdf } from '../lib/quotePdfGenerator';
+import { buildQuoteWhatsAppUrl, resolveClientWhatsApp } from '../lib/whatsappShare';
+import { QuoteFullDetailModal, isQuoteAuthorizedStatus } from './QuoteFullDetailModal';
 
 export type CoordinatorFilterType = 
   | 'commercial_panel'
@@ -72,6 +77,145 @@ export default function CoordinatorDashboard({
   const [localStatusFilter, setLocalStatusFilter] = useState<CoordinatorFilterType>('quotes');
   const statusFilter = propStatusFilter !== undefined ? propStatusFilter : localStatusFilter;
   const setStatusFilter = propSetStatusFilter !== undefined ? propSetStatusFilter : setLocalStatusFilter;
+
+  // Live reactive state for Quote Authorizations & Notifications (zero refresh needed)
+  const mergeQuoteSources = useCallback((primary: Quote[], secondary: Quote[]): Quote[] => {
+    const map = new Map<string, Quote>();
+    [...secondary, ...primary].forEach(q => {
+      if (!q || !q.id) return;
+      map.set(q.id, q);
+    });
+    return Array.from(map.values()).sort((a, b) => {
+      const dateA = a.date || '';
+      const dateB = b.date || '';
+      if (dateB !== dateA) return dateB.localeCompare(dateA);
+      return (b.folNum || b.id).localeCompare(a.folNum || a.id);
+    });
+  }, []);
+
+  const [authQuotes, setAuthQuotes] = useState<Quote[]>(() => {
+    const localQ1 = loadFromStorage<Quote[]>('mvl_quotes', []);
+    const localQ2 = loadFromStorage<Quote[]>('mvl_quotes_ii', []);
+    return mergeQuoteSources(localQ2, localQ1);
+  });
+  const [authSubFilter, setAuthSubFilter] = useState<'all' | 'pending' | 'authorized'>('all');
+  const [isSyncingAuthQuotes, setIsSyncingAuthQuotes] = useState(false);
+  const [downloadingAuthQuoteId, setDownloadingAuthQuoteId] = useState<string | null>(null);
+  const [inspectingAuthQuote, setInspectingAuthQuote] = useState<Quote | null>(null);
+  const [authActionToast, setAuthActionToast] = useState<{ type: 'success' | 'info' | 'warning'; text: string } | null>(null);
+  const [, setNotifTick] = useState(0);
+
+  const showAuthToast = useCallback((type: 'success' | 'info' | 'warning', text: string) => {
+    setAuthActionToast({ type, text });
+    window.setTimeout(() => {
+      setAuthActionToast(prev => (prev?.text === text ? null : prev));
+    }, 4500);
+  }, []);
+
+  const syncAuthQuotesFromCloud = useCallback(async (showSpinner = false) => {
+    if (showSpinner) setIsSyncingAuthQuotes(true);
+    try {
+      const localQ1 = loadFromStorage<Quote[]>('mvl_quotes', []);
+      const localQ2 = loadFromStorage<Quote[]>('mvl_quotes_ii', []);
+      const [cloudQ1, cloudQ2] = await Promise.all([
+        fetchQuotesFromSupabase().catch(() => null),
+        fetchQuotesIIFromSupabase().catch(() => null),
+      ]);
+      const combined = mergeQuoteSources(
+        [...(cloudQ2 || localQ2)],
+        [...(cloudQ1 || localQ1)]
+      );
+      setAuthQuotes(combined);
+      setInspectingAuthQuote(prev => {
+        if (!prev) return null;
+        return combined.find(item => item.id === prev.id) || prev;
+      });
+    } finally {
+      if (showSpinner) setIsSyncingAuthQuotes(false);
+    }
+  }, [mergeQuoteSources]);
+
+  useEffect(() => {
+    const handleQuotesUpdated = (e: Event) => {
+      const custom = e as CustomEvent<{ updatedQuote?: Quote }>;
+      if (custom?.detail?.updatedQuote) {
+        const uq = custom.detail.updatedQuote;
+        setAuthQuotes(prev => {
+          const exists = prev.some(item => item.id === uq.id);
+          return exists ? prev.map(item => (item.id === uq.id ? uq : item)) : [uq, ...prev];
+        });
+        setInspectingAuthQuote(prev => (prev && prev.id === uq.id ? uq : prev));
+      } else {
+        const localQ1 = loadFromStorage<Quote[]>('mvl_quotes', []);
+        const localQ2 = loadFromStorage<Quote[]>('mvl_quotes_ii', []);
+        setAuthQuotes(mergeQuoteSources(localQ2, localQ1));
+      }
+      syncAuthQuotesFromCloud(false);
+    };
+
+    const handleNotificationsUpdated = () => {
+      setNotifTick(t => t + 1);
+      syncAuthQuotesFromCloud(false);
+    };
+
+    const handleFocus = () => {
+      setNotifTick(t => t + 1);
+      syncAuthQuotesFromCloud(false);
+    };
+
+    syncAuthQuotesFromCloud(false);
+    window.addEventListener('mvl:quotes-updated', handleQuotesUpdated);
+    window.addEventListener('mvl_notifications_updated', handleNotificationsUpdated);
+    window.addEventListener('storage', handleNotificationsUpdated);
+    window.addEventListener('focus', handleFocus);
+
+    const pollInterval = window.setInterval(() => {
+      if (statusFilter === 'quote_authorizations' || statusFilter === 'notifications') {
+        syncAuthQuotesFromCloud(false);
+      }
+    }, 5000);
+
+    return () => {
+      window.removeEventListener('mvl:quotes-updated', handleQuotesUpdated);
+      window.removeEventListener('mvl_notifications_updated', handleNotificationsUpdated);
+      window.removeEventListener('storage', handleNotificationsUpdated);
+      window.removeEventListener('focus', handleFocus);
+      window.clearInterval(pollInterval);
+    };
+  }, [statusFilter, syncAuthQuotesFromCloud, mergeQuoteSources]);
+
+  const handleDownloadAuthorizedPdf = async (q: Quote) => {
+    if (!isQuoteAuthorizedStatus(q.status)) {
+      showAuthToast('warning', `⏳ La cotización ${q.folNum} aún está pendiente de autorización por Dirección.`);
+      return;
+    }
+    try {
+      setDownloadingAuthQuoteId(q.id);
+      await downloadQuoteAsPdf(q);
+      showAuthToast('success', `✅ Cotización ${q.folNum} descargada en PDF correctamente.`);
+    } catch (err) {
+      console.error('Error downloading authorized quote PDF:', err);
+      showAuthToast('warning', 'Ocurrió un error al generar el PDF. Intenta nuevamente.');
+    } finally {
+      setDownloadingAuthQuoteId(null);
+    }
+  };
+
+  const handleShareAuthorizedWhatsApp = async (q: Quote) => {
+    if (!isQuoteAuthorizedStatus(q.status)) {
+      showAuthToast('warning', `⏳ La cotización ${q.folNum} debe ser autorizada por Dirección antes de compartirse por WhatsApp.`);
+      return;
+    }
+    const wa = buildQuoteWhatsAppUrl(q, clients, currentUser?.name || getCurrentUser()?.name);
+    // Download PDF so the sales agent can attach it immediately in WhatsApp
+    handleDownloadAuthorizedPdf(q);
+    window.open(wa.url, '_blank', 'noopener,noreferrer');
+    if (wa.hasClientPhone) {
+      showAuthToast('success', `📲 Abriendo WhatsApp del cliente ${q.clientName} (${wa.phoneDisplay}) y descargando PDF ${q.folNum}.`);
+    } else {
+      showAuthToast('info', `📲 El cliente ${q.clientName} no tiene WhatsApp registrado en el directorio; se abrió WhatsApp para seleccionar contacto y se descargó el PDF.`);
+    }
+  };
 
   // Filtered orders
   const filteredOrders = workOrders.filter(o => {
@@ -524,18 +668,32 @@ export default function CoordinatorDashboard({
                     <span className="text-[10px] font-medium text-slate-400">{n.timestamp}</span>
                   </div>
                   <p className="text-xs text-slate-700 leading-relaxed">{n.message}</p>
-                  {!n.read && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        markNotificationAsRead(n.id);
-                        setStatusFilter('notifications');
-                      }}
-                      className="mt-2 text-[11px] font-bold text-[#0196C1] hover:underline flex items-center gap-1 cursor-pointer"
-                    >
-                      <Check className="w-3.5 h-3.5" /> Marcar como leída
-                    </button>
-                  )}
+                  <div className="flex items-center gap-3 mt-2 flex-wrap">
+                    {!n.read && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          markNotificationAsRead(n.id);
+                          setNotifTick(t => t + 1);
+                        }}
+                        className="text-[11px] font-bold text-[#0196C1] hover:underline flex items-center gap-1 cursor-pointer"
+                      >
+                        <Check className="w-3.5 h-3.5" /> Marcar como leída
+                      </button>
+                    )}
+                    {(n.type === 'quote_authorized' || n.type === 'quote_pending') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          markNotificationAsRead(n.id);
+                          setStatusFilter('quote_authorizations');
+                        }}
+                        className="text-[11px] font-black text-emerald-700 hover:text-emerald-800 hover:underline flex items-center gap-1 cursor-pointer"
+                      >
+                        <FileCheck className="w-3.5 h-3.5" /> Ir a Estatus de Autorizaciones (PDF / WhatsApp)
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             ))
@@ -546,31 +704,125 @@ export default function CoordinatorDashboard({
   }
 
   if (statusFilter === 'quote_authorizations') {
-    const allQuotes = loadFromStorage<Quote[]>('mvl_quotes_ii', loadFromStorage<Quote[]>('mvl_quotes', []));
+    const pendingCount = authQuotes.filter(q => !isQuoteAuthorizedStatus(q.status) && q.status !== 'rejected').length;
+    const authorizedCount = authQuotes.filter(q => isQuoteAuthorizedStatus(q.status)).length;
+    const visibleQuotes = authQuotes.filter(q => {
+      if (authSubFilter === 'pending') return !isQuoteAuthorizedStatus(q.status) && q.status !== 'rejected';
+      if (authSubFilter === 'authorized') return isQuoteAuthorizedStatus(q.status);
+      return true;
+    });
+
     return (
       <div className="bg-white p-6 rounded-2xl border border-slate-200/90 shadow-xs space-y-4 text-left">
-        <div className="flex justify-between items-center pb-3 border-b border-slate-100">
+        <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 pb-4 border-b border-slate-100">
           <div>
-            <span className="text-[10px] font-black uppercase text-amber-600 tracking-wider">Estatus de Autorizaciones</span>
-            <h2 className="text-lg font-black text-slate-800">Cotizaciones Pendientes de Autorización por Dirección</h2>
-            <p className="text-xs text-slate-500">Revisa el estado de aprobación de tus cotizaciones enviadas al Administrador.</p>
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] font-black uppercase text-amber-600 tracking-wider">Estatus de Autorizaciones</span>
+              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                En tiempo real
+              </span>
+            </div>
+            <h2 className="text-lg font-black text-slate-800 mt-0.5">Cotizaciones Pendientes y Autorizadas por Dirección</h2>
+            <p className="text-xs text-slate-500">
+              Al ser autorizada por Administración, se activan automáticamente los botones para <strong>Descargar PDF</strong> y <strong>Compartir por WhatsApp del cliente</strong>.
+            </p>
           </div>
+          <button
+            type="button"
+            onClick={() => syncAuthQuotesFromCloud(true)}
+            disabled={isSyncingAuthQuotes}
+            className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer self-start sm:self-auto"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isSyncingAuthQuotes ? 'animate-spin text-[#0196C1]' : ''}`} />
+            {isSyncingAuthQuotes ? 'Sincronizando...' : 'Actualizar'}
+          </button>
         </div>
 
+        {/* Filter Tabs */}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setAuthSubFilter('all')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
+              authSubFilter === 'all'
+                ? 'bg-slate-900 text-white shadow-xs'
+                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+            }`}
+          >
+            Todas ({authQuotes.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setAuthSubFilter('authorized')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center gap-1.5 ${
+              authSubFilter === 'authorized'
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
+            }`}
+          >
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            Autorizadas ({authorizedCount})
+          </button>
+          <button
+            type="button"
+            onClick={() => setAuthSubFilter('pending')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center gap-1.5 ${
+              authSubFilter === 'pending'
+                ? 'bg-amber-500 text-white shadow-xs'
+                : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
+            }`}
+          >
+            <Clock className="w-3.5 h-3.5" />
+            Pendientes ({pendingCount})
+          </button>
+        </div>
+
+        {authActionToast && (
+          <div
+            className={`px-4 py-3 rounded-xl text-xs font-bold border flex items-center justify-between gap-2 ${
+              authActionToast.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : authActionToast.type === 'warning'
+                ? 'bg-amber-50 border-amber-200 text-amber-800'
+                : 'bg-sky-50 border-sky-200 text-sky-800'
+            }`}
+          >
+            <span>{authActionToast.text}</span>
+            <button
+              type="button"
+              onClick={() => setAuthActionToast(null)}
+              className="text-[11px] font-black opacity-70 hover:opacity-100 cursor-pointer"
+            >
+              Cerrar
+            </button>
+          </div>
+        )}
+
         <div className="space-y-3">
-          {allQuotes.length === 0 ? (
+          {visibleQuotes.length === 0 ? (
             <div className="p-12 text-center text-slate-400 text-xs italic">
-              No hay cotizaciones registradas.
+              No hay cotizaciones registradas en esta vista.
             </div>
           ) : (
-            allQuotes.map(q => {
-              const isPending = q.status === 'pendiente_revision' || !q.status || q.status === 'draft';
-              const isAuthorized = q.status === 'autorizada' || q.status === 'approved';
+            visibleQuotes.map(q => {
+              const isAuthorized = isQuoteAuthorizedStatus(q.status);
+              const isPending = !isAuthorized && q.status !== 'rejected';
+              const waInfo = resolveClientWhatsApp(q, clients);
+              const isThisDownloading = downloadingAuthQuoteId === q.id;
+
               return (
-                <div key={q.id} className={`p-4 rounded-xl border flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 ${
-                  isPending ? 'bg-amber-50/60 border-amber-200' : 'bg-white border-slate-200'
-                }`}>
-                  <div className="space-y-1">
+                <div
+                  key={q.id}
+                  className={`p-4 rounded-xl border transition-all flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 ${
+                    isAuthorized
+                      ? 'bg-emerald-50/35 border-emerald-200/90 hover:border-emerald-300'
+                      : isPending
+                      ? 'bg-amber-50/60 border-amber-200'
+                      : 'bg-white border-slate-200'
+                  }`}
+                >
+                  <div className="space-y-1.5 flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-xs font-black text-[#0196C1] uppercase bg-sky-100 px-2 py-0.5 rounded">{q.folNum}</span>
                       <span className="text-xs font-bold text-slate-800">{q.clientName}</span>
@@ -581,15 +833,96 @@ export default function CoordinatorDashboard({
                       ) : (
                         <span className="text-[9px] font-black uppercase bg-slate-100 text-slate-800 px-2 py-0.5 rounded">{q.status}</span>
                       )}
+                      {Boolean(waInfo.cleanDigits) && (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-white border border-emerald-200 px-2 py-0.5 rounded">
+                          <Phone className="w-3 h-3" />
+                          WA: {waInfo.display}
+                        </span>
+                      )}
                     </div>
-                    <p className="text-xs text-slate-600">{q.concept}</p>
-                    <p className="text-[10px] text-slate-500">Total: <strong>${q.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} {q.currency || 'MXN'}</strong> • Asesor: {q.agentName || 'Ventas'}</p>
+                    <p className="text-xs text-slate-700 font-medium">{q.concept}</p>
+                    <p className="text-[11px] text-slate-500">
+                      Total: <strong className="text-slate-800">${(q.total || 0).toLocaleString('es-MX', { minimumFractionDigits: 2 })} {q.currency || 'MXN'}</strong>
+                      {' • '}Asesor: {q.agentName || 'Ventas'}
+                      {q.date ? ` • Fecha: ${q.date}` : ''}
+                    </p>
+                  </div>
+
+                  {/* Action Buttons */}
+                  <div className="flex flex-wrap items-center gap-2 shrink-0 w-full lg:w-auto justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setInspectingAuthQuote(q)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                      title="Ver cotización completa y partidas"
+                    >
+                      <Eye className="w-3.5 h-3.5 text-[#0196C1]" />
+                      Ver Detalle
+                    </button>
+
+                    {isAuthorized ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadAuthorizedPdf(q)}
+                          disabled={isThisDownloading}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#0196C1] hover:bg-[#017fa4] text-white rounded-xl text-xs font-black shadow-xs transition-all cursor-pointer disabled:opacity-60"
+                          title={`Descargar PDF oficial de ${q.folNum}`}
+                        >
+                          <Download className={`w-3.5 h-3.5 ${isThisDownloading ? 'animate-bounce' : ''}`} />
+                          {isThisDownloading ? 'Generando...' : 'Descargar PDF'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleShareAuthorizedWhatsApp(q)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black shadow-xs transition-all cursor-pointer"
+                          title={
+                            waInfo.cleanDigits
+                              ? `Enviar cotización por WhatsApp al cliente (${waInfo.display})`
+                              : 'Abrir WhatsApp para compartir cotización con el cliente'
+                          }
+                        >
+                          <MessageSquare className="w-3.5 h-3.5" />
+                          WhatsApp Cliente
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          disabled
+                          className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 text-slate-400 border border-slate-200 rounded-xl text-xs font-bold cursor-not-allowed"
+                          title="Disponible automáticamente al ser autorizada por Administración"
+                        >
+                          <Lock className="w-3.5 h-3.5" />
+                          PDF
+                        </button>
+                        <button
+                          type="button"
+                          disabled
+                          className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 text-slate-400 border border-slate-200 rounded-xl text-xs font-bold cursor-not-allowed"
+                          title="Disponible automáticamente al ser autorizada por Administración"
+                        >
+                          <Lock className="w-3.5 h-3.5" />
+                          WhatsApp
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               );
             })
           )}
         </div>
+
+        <QuoteFullDetailModal
+          quote={inspectingAuthQuote}
+          onClose={() => setInspectingAuthQuote(null)}
+          userRole="coordinator"
+          isDownloadingPdf={Boolean(inspectingAuthQuote && downloadingAuthQuoteId === inspectingAuthQuote.id)}
+          onDownloadPdf={handleDownloadAuthorizedPdf}
+          onShareWhatsApp={handleShareAuthorizedWhatsApp}
+        />
       </div>
     );
   }
