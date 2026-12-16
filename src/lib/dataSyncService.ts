@@ -641,6 +641,7 @@ function unpackCorporateSignatureAndMeta(rawSig: any): {
     discountRequested?: number;
     discountAmount?: number;
     clientAddress?: string;
+    clientPhone?: string;
     whatsapp?: string;
   };
 } {
@@ -659,6 +660,7 @@ function packCorporateSignatureWithMeta(q: Quote): any {
   if (typeof q.discountRequested === 'number' && q.discountRequested > 0) meta.discountRequested = q.discountRequested;
   if (typeof q.discountAmount === 'number' && q.discountAmount > 0) meta.discountAmount = q.discountAmount;
   if (q.clientAddress || q.plantAddress) meta.clientAddress = q.clientAddress || q.plantAddress;
+  if (q.clientPhone) meta.clientPhone = q.clientPhone;
   if (q.whatsapp || q.clientWhatsapp) meta.whatsapp = q.whatsapp || q.clientWhatsapp;
 
   const hasMeta = Object.keys(meta).length > 0;
@@ -716,6 +718,7 @@ export async function fetchQuotesFromSupabase(): Promise<Quote[]> {
           contactRole: row.contact_role || '',
           contactEmail: row.contact_email || '',
           clientEmail: row.contact_email || '',
+          clientPhone: meta?.clientPhone || resolvedWhatsapp,
           whatsapp: resolvedWhatsapp,
           issuerPartnerId: row.issuer_partner_id || 'partner_1',
           issuerPartnerBusinessName: row.issuer_partner_business_name || '',
@@ -787,6 +790,7 @@ export async function fetchQuotesIIFromSupabase(): Promise<Quote[]> {
           contactName: row.contact_name || '',
           contactEmail: row.contact_email || '',
           clientEmail: row.contact_email || '',
+          clientPhone: meta?.clientPhone || resolvedWhatsapp,
           whatsapp: resolvedWhatsapp,
           issuerPartnerId: row.issuer_partner_id || 'partner_1',
           issuerPartnerBusinessName: row.issuer_partner_business_name || '',

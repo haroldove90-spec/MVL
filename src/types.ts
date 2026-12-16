@@ -146,6 +146,7 @@ export interface Quote {
   crmGiro?: string;
   whatsapp?: string;
   clientWhatsapp?: string;
+  clientPhone?: string;
   clientEmail?: string;
   itemsTable?: QuoteItem[];
   items?: QuoteItem[];

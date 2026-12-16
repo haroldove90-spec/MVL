@@ -205,8 +205,13 @@ export async function buildQuotePdf(quote: Quote): Promise<{ doc: jsPDF; fileNam
   // Client & Service Details Box (dynamically expands if address/email/phone are present)
   const resolvedClientAddr = (quote.clientAddress || quote.plantAddress || '').trim();
   const resolvedClientEmail = (quote.contactEmail || quote.clientEmail || '').trim();
-  const resolvedClientPhone = (quote.whatsapp || quote.clientWhatsapp || '').trim();
-  const hasExtraClientContactRow = Boolean(resolvedClientAddr || resolvedClientEmail || resolvedClientPhone);
+  const resolvedClientPhone = (quote.clientPhone || '').trim();
+  const resolvedClientWa = (quote.whatsapp || quote.clientWhatsapp || '').trim();
+  const combinedPhoneWa =
+    resolvedClientPhone && resolvedClientWa && resolvedClientPhone !== resolvedClientWa
+      ? `Tel: ${resolvedClientPhone} / WA: ${resolvedClientWa}`
+      : resolvedClientPhone || resolvedClientWa;
+  const hasExtraClientContactRow = Boolean(resolvedClientAddr || resolvedClientEmail || combinedPhoneWa);
 
   const clientBoxY = 33;
   const clientBoxH = hasExtraClientContactRow ? 33 : 25;
@@ -314,7 +319,7 @@ export async function buildQuotePdf(quote: Quote): Promise<{ doc: jsPDF; fileNam
       doc.setTextColor(51, 65, 85);
       doc.text(resolvedClientEmail.slice(0, 38), col2X, row3ValY);
     }
-    if (resolvedClientPhone) {
+    if (combinedPhoneWa) {
       doc.setFont('Helvetica', 'bold');
       doc.setFontSize(6);
       doc.setTextColor(148, 163, 184);
@@ -322,7 +327,7 @@ export async function buildQuotePdf(quote: Quote): Promise<{ doc: jsPDF; fileNam
       doc.setFont('Helvetica', 'bold');
       doc.setFontSize(6.8);
       doc.setTextColor(51, 65, 85);
-      doc.text(resolvedClientPhone.slice(0, 32), col3X, row3ValY);
+      doc.text(combinedPhoneWa.slice(0, 38), col3X, row3ValY);
     }
   }
 

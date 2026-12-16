@@ -37,7 +37,7 @@ import {
   FileCheck, Shield, DollarSign, Wrench, ChevronRight, Eye, Printer, X, Sparkles,
   Copy, Search, Filter, Check, RefreshCw, Cpu, Zap, ShoppingCart,
   Camera, FileDown, Layers, Award, BookmarkPlus, Hash, Edit3, Trash2,
-  SlidersHorizontal, Download, Settings, Box, Users, Lock, MessageSquare
+  SlidersHorizontal, Download, Settings, Box, Users, Lock, MessageSquare, MessageCircle
 } from 'lucide-react';
 
 interface SalesQuoteIIModuleProps {
@@ -387,6 +387,7 @@ export default function SalesQuoteIIModule({
   const [clientAddressInput, setClientAddressInput] = useState('');
   const [contactEmailInput, setContactEmailInput] = useState('');
   const [clientPhoneInput, setClientPhoneInput] = useState('');
+  const [clientWhatsappInput, setClientWhatsappInput] = useState('');
   const [discountType, setDiscountType] = useState<'percent' | 'amount'>('percent');
   const [discountValue, setDiscountValue] = useState<number>(0);
   const selectedClient = selectedClientId ? clients.find(c => c.id === selectedClientId) : undefined;
@@ -440,7 +441,8 @@ export default function SalesQuoteIIModule({
     setClientRfcInput(created.rfc);
     setClientAddressInput([created.address, created.city].filter(Boolean).join(', '));
     setContactEmailInput(created.contacts[0]?.email || created.email || '');
-    setClientPhoneInput(created.whatsapp || created.phone || created.contacts[0]?.phone || '');
+    setClientPhoneInput(created.phone || created.contacts[0]?.phone || '');
+    setClientWhatsappInput(created.whatsapp || created.phone || created.contacts[0]?.phone || '');
     if (created.plants[0]?.name) setPlantName(created.plants[0].name);
     if (created.contacts[0]?.name) setContactName(created.contacts[0].name);
     showInlineSaveToast(`Cliente "${created.name}" registrado y guardado en Supabase.`);
@@ -609,6 +611,7 @@ export default function SalesQuoteIIModule({
     setClientAddressInput('');
     setContactEmailInput('');
     setClientPhoneInput('');
+    setClientWhatsappInput('');
     setDiscountType('percent');
     setDiscountValue(0);
     setEquipmentInput('');
@@ -1080,8 +1083,8 @@ export default function SalesQuoteIIModule({
       companyName: name,
       rfc: clientRfcInput.trim().toUpperCase() || '',
       email: contactEmailInput.trim() || '',
-      phone: clientPhoneInput.trim() || '',
-      whatsapp: clientPhoneInput.trim() || '',
+      phone: clientPhoneInput.trim() || clientWhatsappInput.trim() || '',
+      whatsapp: clientWhatsappInput.trim() || clientPhoneInput.trim() || '',
       city: 'León, Gto.',
       address: clientAddressInput.trim() || '',
       giro: 'Industrial',
@@ -1090,7 +1093,7 @@ export default function SalesQuoteIIModule({
         ? [{ id: `p_${Date.now()}`, name: plantName.trim(), address: clientAddressInput.trim(), city: 'León, Gto.' }]
         : [],
       contacts: contactName.trim()
-        ? [{ name: contactName.trim(), role: 'Contacto', phone: clientPhoneInput.trim(), email: contactEmailInput.trim(), isMainContact: true }]
+        ? [{ name: contactName.trim(), role: 'Contacto', phone: clientPhoneInput.trim() || clientWhatsappInput.trim(), email: contactEmailInput.trim(), isMainContact: true }]
         : []
     };
 
@@ -1381,7 +1384,13 @@ export default function SalesQuoteIIModule({
     if (e.key !== 'Enter') return;
     e.preventDefault();
     const cleanRfc = clientRfcInput.trim().toUpperCase();
-    if (!cleanRfc || !selectedClient) return;
+    if (!cleanRfc) return;
+    if (!selectedClient) {
+      if (clientNameInput.trim()) {
+        await handleQuickCreateClient(clientNameInput);
+      }
+      return;
+    }
     const updatedClient: Client = { ...selectedClient, rfc: cleanRfc };
     const updatedClients = clients.map(c => (c.id === updatedClient.id ? updatedClient : c));
     setAllClients(updatedClients);
@@ -1393,25 +1402,37 @@ export default function SalesQuoteIIModule({
 
   const handleSaveClientContactFieldOnEnter = async (
     e: React.KeyboardEvent<HTMLInputElement>,
-    field: 'address' | 'email' | 'phone',
+    field: 'address' | 'email' | 'phone' | 'whatsapp',
     rawValue: string
   ) => {
     if (e.key !== 'Enter') return;
     e.preventDefault();
     const cleanVal = rawValue.trim();
-    if (!cleanVal || !selectedClient) return;
+    if (!cleanVal) return;
+    if (!selectedClient) {
+      if (clientNameInput.trim()) {
+        await handleQuickCreateClient(clientNameInput);
+      }
+      return;
+    }
     const updatedClient: Client = {
       ...selectedClient,
       ...(field === 'address' ? { address: cleanVal } : {}),
       ...(field === 'email' ? { email: cleanVal } : {}),
-      ...(field === 'phone' ? { phone: cleanVal, whatsapp: cleanVal } : {})
+      ...(field === 'phone' ? { phone: cleanVal, whatsapp: selectedClient.whatsapp || clientWhatsappInput.trim() || cleanVal } : {}),
+      ...(field === 'whatsapp' ? { whatsapp: cleanVal, phone: selectedClient.phone || clientPhoneInput.trim() || cleanVal } : {})
     };
     const updatedClients = clients.map(c => (c.id === updatedClient.id ? updatedClient : c));
     setAllClients(updatedClients);
     saveToStorage('mvl_clients', updatedClients);
     setClients(updatedClients);
     await persistClientToSupabase(updatedClient);
-    const labelMap = { address: 'Domicilio', email: 'Correo electrónico', phone: 'Teléfono / WhatsApp' };
+    const labelMap = {
+      address: 'Dirección del cliente',
+      email: 'Correo electrónico',
+      phone: 'Teléfono',
+      whatsapp: 'WhatsApp'
+    };
     showInlineSaveToast(`${labelMap[field]} actualizado en "${selectedClient.name}" (Supabase).`);
   };
 
@@ -1429,7 +1450,8 @@ export default function SalesQuoteIIModule({
     const mainContact = found.contacts?.find(c => c.isMainContact) || found.contacts?.[0];
     setContactName(mainContact?.name || '');
     setContactEmailInput(mainContact?.email || found.email || '');
-    setClientPhoneInput(found.whatsapp || mainContact?.phone || found.phone || '');
+    setClientPhoneInput(mainContact?.phone || found.phone || found.whatsapp || '');
+    setClientWhatsappInput(found.whatsapp || mainContact?.phone || found.phone || '');
 
     const firstEq = equipment.find(eq => eq.clientId === found.id);
     if (firstEq) {
@@ -1543,7 +1565,8 @@ export default function SalesQuoteIIModule({
     setClientRfcInput(q.clientRfc || '');
     setClientAddressInput(q.clientAddress || q.plantAddress || '');
     setContactEmailInput(q.contactEmail || q.clientEmail || '');
-    setClientPhoneInput(q.whatsapp || q.clientWhatsapp || '');
+    setClientPhoneInput(q.clientPhone || q.whatsapp || q.clientWhatsapp || '');
+    setClientWhatsappInput(q.whatsapp || q.clientWhatsapp || q.clientPhone || '');
     setPlantName(q.plantName || '');
     setContactName(q.contactName || '');
     setDeliveryTimeInput(q.deliveryLeadTime || '');
@@ -1638,12 +1661,25 @@ export default function SalesQuoteIIModule({
       contactName: contactName.trim() || undefined,
       contactEmail: contactEmailInput.trim() || selectedClient?.contacts?.[0]?.email || selectedClient?.email || undefined,
       clientEmail: contactEmailInput.trim() || selectedClient?.contacts?.[0]?.email || selectedClient?.email || undefined,
+      clientPhone:
+        clientPhoneInput.trim() ||
+        selectedClient?.contacts?.find(c => c.name?.toLowerCase() === contactName.trim().toLowerCase())?.phone ||
+        selectedClient?.contacts?.[0]?.phone ||
+        selectedClient?.phone ||
+        clientWhatsappInput.trim() ||
+        undefined,
       whatsapp:
+        clientWhatsappInput.trim() ||
         clientPhoneInput.trim() ||
         selectedClient?.whatsapp ||
         selectedClient?.contacts?.find(c => c.name?.toLowerCase() === contactName.trim().toLowerCase())?.phone ||
         selectedClient?.contacts?.[0]?.phone ||
         selectedClient?.phone ||
+        undefined,
+      clientWhatsapp:
+        clientWhatsappInput.trim() ||
+        clientPhoneInput.trim() ||
+        selectedClient?.whatsapp ||
         undefined,
       deliveryLeadTime: deliveryTimeInput.trim() || undefined,
       commercialConditions: commercialTermsInput.trim() || undefined,
@@ -2098,9 +2134,12 @@ export default function SalesQuoteIIModule({
               />
             </div>
 
-            {/* Row 3: Auto-synced Client RFC, Email & Phone / WhatsApp */}
+            {/* Row 3: Auto-synced Client RFC, Phone(s) & WhatsApp */}
             <div>
-              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1">RFC del Cliente:</label>
+              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between">
+                <span>RFC del Cliente:</span>
+                {(selectedClient || clientNameInput.trim()) && <span className="text-[9px] font-bold text-emerald-700">Enter = Guardar BD</span>}
+              </label>
               <input
                 type="text"
                 value={clientRfcInput}
@@ -2113,46 +2152,61 @@ export default function SalesQuoteIIModule({
 
             <div>
               <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between">
-                <span className="flex items-center gap-1"><Mail className="w-3 h-3 text-[#0196C1]" /> Correo Electrónico:</span>
-                {selectedClient && <span className="text-[9px] font-bold text-emerald-700">Enter = Guardar BD</span>}
-              </label>
-              <input
-                type="email"
-                value={contactEmailInput}
-                onChange={e => setContactEmailInput(e.target.value)}
-                onKeyDown={e => handleSaveClientContactFieldOnEnter(e, 'email', contactEmailInput)}
-                placeholder="correo@empresa.com"
-                className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg font-bold text-slate-800 outline-none focus:border-[#0196C1]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between">
-                <span className="flex items-center gap-1"><Phone className="w-3 h-3 text-emerald-600" /> Teléfono / WhatsApp:</span>
-                {selectedClient && <span className="text-[9px] font-bold text-emerald-700">Enter = Guardar BD</span>}
+                <span className="flex items-center gap-1"><Phone className="w-3 h-3 text-[#0196C1]" /> Teléfono(s) del Cliente:</span>
+                {(selectedClient || clientNameInput.trim()) && <span className="text-[9px] font-bold text-emerald-700">Enter = Guardar BD</span>}
               </label>
               <input
                 type="tel"
                 value={clientPhoneInput}
                 onChange={e => setClientPhoneInput(e.target.value)}
                 onKeyDown={e => handleSaveClientContactFieldOnEnter(e, 'phone', clientPhoneInput)}
-                placeholder="Ej. 477 123 4567"
+                placeholder="Ej. 477 123 4567 (Escribir + Enter)"
                 className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg font-bold text-slate-800 outline-none focus:border-[#0196C1]"
               />
             </div>
 
-            {/* Row 4: Full-width Auto-synced Client Address */}
-            <div className="sm:col-span-3">
+            <div>
               <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between">
-                <span className="flex items-center gap-1"><Building2 className="w-3 h-3 text-[#0196C1]" /> Domicilio del Cliente:</span>
-                {selectedClient && <span className="text-[9px] font-bold text-emerald-700">Enter = Guardar BD</span>}
+                <span className="flex items-center gap-1"><MessageCircle className="w-3 h-3 text-emerald-600" /> WhatsApp del Cliente:</span>
+                {(selectedClient || clientNameInput.trim()) && <span className="text-[9px] font-bold text-emerald-700">Enter = Guardar BD</span>}
+              </label>
+              <input
+                type="tel"
+                value={clientWhatsappInput}
+                onChange={e => setClientWhatsappInput(e.target.value)}
+                onKeyDown={e => handleSaveClientContactFieldOnEnter(e, 'whatsapp', clientWhatsappInput)}
+                placeholder="Ej. 477 987 6543 (Escribir + Enter)"
+                className="w-full text-xs p-2 bg-white border border-emerald-200 rounded-lg font-bold text-slate-800 outline-none focus:border-emerald-500"
+              />
+            </div>
+
+            {/* Row 4: Auto-synced Client Address (2 cols) & Email (1 col) */}
+            <div className="sm:col-span-2">
+              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between">
+                <span className="flex items-center gap-1"><Building2 className="w-3 h-3 text-[#0196C1]" /> Dirección del Cliente:</span>
+                {(selectedClient || clientNameInput.trim()) && <span className="text-[9px] font-bold text-emerald-700">Enter = Guardar BD</span>}
               </label>
               <input
                 type="text"
                 value={clientAddressInput}
                 onChange={e => setClientAddressInput(e.target.value)}
                 onKeyDown={e => handleSaveClientContactFieldOnEnter(e, 'address', clientAddressInput)}
-                placeholder="Calle, número, colonia, ciudad..."
+                placeholder="Calle, número, colonia, ciudad... (Escribir + Enter)"
+                className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg font-bold text-slate-800 outline-none focus:border-[#0196C1]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between">
+                <span className="flex items-center gap-1"><Mail className="w-3 h-3 text-[#0196C1]" /> Correo Electrónico:</span>
+                {(selectedClient || clientNameInput.trim()) && <span className="text-[9px] font-bold text-emerald-700">Enter = Guardar BD</span>}
+              </label>
+              <input
+                type="email"
+                value={contactEmailInput}
+                onChange={e => setContactEmailInput(e.target.value)}
+                onKeyDown={e => handleSaveClientContactFieldOnEnter(e, 'email', contactEmailInput)}
+                placeholder="correo@empresa.com (Escribir + Enter)"
                 className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg font-bold text-slate-800 outline-none focus:border-[#0196C1]"
               />
             </div>
@@ -2198,7 +2252,10 @@ export default function SalesQuoteIIModule({
                 onChange={setContactName}
                 onSelectOption={opt => {
                   if (opt.data?.email) setContactEmailInput(opt.data.email);
-                  if (opt.data?.phone) setClientPhoneInput(opt.data.phone);
+                  if (opt.data?.phone) {
+                    setClientPhoneInput(opt.data.phone);
+                    if (!clientWhatsappInput.trim()) setClientWhatsappInput(opt.data.phone);
+                  }
                 }}
                 onCreateCustom={handleQuickCreateContact}
                 createEntityLabel="contacto"

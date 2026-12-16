@@ -74,7 +74,7 @@ export default function CoordinatorDashboard({
   const [observations, setObservations] = useState('');
 
   // Active filter with parent-control fallback
-  const [localStatusFilter, setLocalStatusFilter] = useState<CoordinatorFilterType>('quotes');
+  const [localStatusFilter, setLocalStatusFilter] = useState<CoordinatorFilterType>('quotes_ii');
   const statusFilter = propStatusFilter !== undefined ? propStatusFilter : localStatusFilter;
   const setStatusFilter = propSetStatusFilter !== undefined ? propSetStatusFilter : setLocalStatusFilter;
 
@@ -335,19 +335,6 @@ export default function CoordinatorDashboard({
 
       <button
         type="button"
-        onClick={() => setStatusFilter('quotes')}
-        className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-          statusFilter === 'quotes' 
-            ? 'bg-[#0196C1] text-white shadow-xs' 
-            : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-        }`}
-      >
-        <FileCheck className="w-4 h-4 text-emerald-400" />
-        <span>1. Cotizaciones & Ventas</span>
-      </button>
-
-      <button
-        type="button"
         onClick={() => setStatusFilter('customer_kits')}
         className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
           statusFilter === 'customer_kits' 
@@ -592,7 +579,7 @@ export default function CoordinatorDashboard({
             <div className="space-y-2.5">
               <button
                 type="button"
-                onClick={() => setStatusFilter('quotes')}
+                onClick={() => setStatusFilter('quotes_ii')}
                 className="w-full py-2.5 px-4 bg-[#0196C1] hover:bg-[#017fa4] text-white text-xs font-bold rounded-xl shadow-xs transition-all cursor-pointer flex items-center justify-between"
               >
                 <span>+ Nueva Cotización</span>
@@ -927,28 +914,7 @@ export default function CoordinatorDashboard({
     );
   }
 
-  if (statusFilter === 'quotes') {
-    return (
-      <div className="space-y-4">
-        <SalesQuoteModule
-          clients={clients}
-          setClients={setClients || (() => {})}
-          equipment={equipment}
-          setEquipment={setEquipment}
-          inventory={inventory}
-          setInventory={setInventory}
-          staff={staff}
-          workOrders={workOrders}
-          setWorkOrders={setWorkOrders}
-          currentUser={currentUser}
-          activeRole="coordinator"
-          mode="form_only"
-        />
-      </div>
-    );
-  }
-
-  if (statusFilter === 'quotes_ii') {
+  if (statusFilter === 'quotes' || statusFilter === 'quotes_ii') {
     return (
       <div className="space-y-4">
         <SalesQuoteIIModule
@@ -991,7 +957,7 @@ export default function CoordinatorDashboard({
           </div>
           <button
             type="button"
-            onClick={() => setStatusFilter('quotes')}
+            onClick={() => setStatusFilter('quotes_ii')}
             className="px-4 py-2.5 bg-[#0196C1] hover:bg-[#017fa4] text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer transition-all"
           >
             + Nueva Cotización
