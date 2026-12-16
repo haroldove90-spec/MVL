@@ -2035,11 +2035,88 @@ export default function SalesQuoteIIModule({
               </div>
             </div>
 
-            {/* Row 2: Smart Equipment, Serial Number (SN) & Plant */}
+            {/* Row 2: Auto-synced Client RFC, Phone(s) & WhatsApp */}
             <div>
-              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between">
-                <span>Equipo / Maquinaria (Opcional):</span>
-                <span className="text-[9px] font-bold text-emerald-700">Escribe + Enter = Guardar BD</span>
+              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between gap-1">
+                <span>RFC del Cliente:</span>
+                {(selectedClient || clientNameInput.trim()) && <span className="text-[9px] font-bold text-emerald-700 whitespace-nowrap">Enter = Guardar BD</span>}
+              </label>
+              <input
+                type="text"
+                value={clientRfcInput}
+                onChange={e => setClientRfcInput(e.target.value.toUpperCase())}
+                onKeyDown={handleSaveClientRfcOnEnter}
+                placeholder="XAXX010101000 (Enter para guardar)"
+                className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg font-mono font-bold text-slate-800 outline-none focus:border-[#0196C1]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between gap-1">
+                <span className="flex items-center gap-1"><Phone className="w-3 h-3 text-[#0196C1]" /> Teléfono(s) del Cliente:</span>
+                {(selectedClient || clientNameInput.trim()) && <span className="text-[9px] font-bold text-emerald-700 whitespace-nowrap">Enter = Guardar BD</span>}
+              </label>
+              <input
+                type="tel"
+                value={clientPhoneInput}
+                onChange={e => setClientPhoneInput(e.target.value)}
+                onKeyDown={e => handleSaveClientContactFieldOnEnter(e, 'phone', clientPhoneInput)}
+                placeholder="Ej. 477 123 4567 (Escribir + Enter)"
+                className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg font-bold text-slate-800 outline-none focus:border-[#0196C1]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between gap-1">
+                <span className="flex items-center gap-1"><MessageCircle className="w-3 h-3 text-emerald-600" /> WhatsApp del Cliente:</span>
+                {(selectedClient || clientNameInput.trim()) && <span className="text-[9px] font-bold text-emerald-700 whitespace-nowrap">Enter = Guardar BD</span>}
+              </label>
+              <input
+                type="tel"
+                value={clientWhatsappInput}
+                onChange={e => setClientWhatsappInput(e.target.value)}
+                onKeyDown={e => handleSaveClientContactFieldOnEnter(e, 'whatsapp', clientWhatsappInput)}
+                placeholder="Ej. 477 987 6543 (Escribir + Enter)"
+                className="w-full text-xs p-2 bg-white border border-emerald-200 rounded-lg font-bold text-slate-800 outline-none focus:border-emerald-500"
+              />
+            </div>
+
+            {/* Row 3: Auto-synced Client Address (2 cols) & Email (1 col) */}
+            <div className="sm:col-span-2">
+              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between gap-1">
+                <span className="flex items-center gap-1"><Building2 className="w-3 h-3 text-[#0196C1]" /> Dirección del Cliente:</span>
+                {(selectedClient || clientNameInput.trim()) && <span className="text-[9px] font-bold text-emerald-700 whitespace-nowrap">Enter = Guardar BD</span>}
+              </label>
+              <input
+                type="text"
+                value={clientAddressInput}
+                onChange={e => setClientAddressInput(e.target.value)}
+                onKeyDown={e => handleSaveClientContactFieldOnEnter(e, 'address', clientAddressInput)}
+                placeholder="Calle, número, colonia, ciudad... (Escribir + Enter)"
+                className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg font-bold text-slate-800 outline-none focus:border-[#0196C1]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between gap-1">
+                <span className="flex items-center gap-1"><Mail className="w-3 h-3 text-[#0196C1]" /> Correo Electrónico:</span>
+                {(selectedClient || clientNameInput.trim()) && <span className="text-[9px] font-bold text-emerald-700 whitespace-nowrap">Enter = Guardar BD</span>}
+              </label>
+              <input
+                type="email"
+                value={contactEmailInput}
+                onChange={e => setContactEmailInput(e.target.value)}
+                onKeyDown={e => handleSaveClientContactFieldOnEnter(e, 'email', contactEmailInput)}
+                placeholder="correo@empresa.com (Escribir + Enter)"
+                className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg font-bold text-slate-800 outline-none focus:border-[#0196C1]"
+              />
+            </div>
+
+            {/* Row 4: Smart Equipment, Serial Number (SN) & Plant */}
+            <div>
+              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between gap-1">
+                <span>Equipo / Maquinaria:</span>
+                <span className="text-[9px] font-bold text-emerald-700 whitespace-nowrap">Enter = Guardar BD</span>
               </label>
               <SmartCombobox
                 value={equipmentInput}
@@ -2076,9 +2153,9 @@ export default function SalesQuoteIIModule({
             </div>
 
             <div>
-              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between">
-                <span>Número de Serie (SN) del Equipo:</span>
-                <span className="text-[9px] font-bold text-emerald-700">Escribe + Enter = Guardar BD</span>
+              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between gap-1">
+                <span>Número de Serie (SN):</span>
+                <span className="text-[9px] font-bold text-emerald-700 whitespace-nowrap">Enter = Guardar BD</span>
               </label>
               <SmartCombobox
                 value={equipmentSerialInput}
@@ -2114,7 +2191,10 @@ export default function SalesQuoteIIModule({
             </div>
 
             <div>
-              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1">Planta / Sucursal:</label>
+              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between gap-1">
+                <span>Planta / Sucursal:</span>
+                <span className="text-[9px] font-bold text-emerald-700 whitespace-nowrap">Enter = Guardar BD</span>
+              </label>
               <SmartCombobox
                 value={plantName}
                 onChange={setPlantName}
@@ -2131,83 +2211,6 @@ export default function SalesQuoteIIModule({
                 options={plantOptions}
                 placeholder="Seleccionar o escribir planta y Enter..."
                 inputClassName="font-bold text-slate-800 py-2"
-              />
-            </div>
-
-            {/* Row 3: Auto-synced Client RFC, Phone(s) & WhatsApp */}
-            <div>
-              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between">
-                <span>RFC del Cliente:</span>
-                {(selectedClient || clientNameInput.trim()) && <span className="text-[9px] font-bold text-emerald-700">Enter = Guardar BD</span>}
-              </label>
-              <input
-                type="text"
-                value={clientRfcInput}
-                onChange={e => setClientRfcInput(e.target.value.toUpperCase())}
-                onKeyDown={handleSaveClientRfcOnEnter}
-                placeholder="XAXX010101000 (Enter para guardar)"
-                className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg font-mono font-bold text-slate-800 outline-none focus:border-[#0196C1]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between">
-                <span className="flex items-center gap-1"><Phone className="w-3 h-3 text-[#0196C1]" /> Teléfono(s) del Cliente:</span>
-                {(selectedClient || clientNameInput.trim()) && <span className="text-[9px] font-bold text-emerald-700">Enter = Guardar BD</span>}
-              </label>
-              <input
-                type="tel"
-                value={clientPhoneInput}
-                onChange={e => setClientPhoneInput(e.target.value)}
-                onKeyDown={e => handleSaveClientContactFieldOnEnter(e, 'phone', clientPhoneInput)}
-                placeholder="Ej. 477 123 4567 (Escribir + Enter)"
-                className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg font-bold text-slate-800 outline-none focus:border-[#0196C1]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between">
-                <span className="flex items-center gap-1"><MessageCircle className="w-3 h-3 text-emerald-600" /> WhatsApp del Cliente:</span>
-                {(selectedClient || clientNameInput.trim()) && <span className="text-[9px] font-bold text-emerald-700">Enter = Guardar BD</span>}
-              </label>
-              <input
-                type="tel"
-                value={clientWhatsappInput}
-                onChange={e => setClientWhatsappInput(e.target.value)}
-                onKeyDown={e => handleSaveClientContactFieldOnEnter(e, 'whatsapp', clientWhatsappInput)}
-                placeholder="Ej. 477 987 6543 (Escribir + Enter)"
-                className="w-full text-xs p-2 bg-white border border-emerald-200 rounded-lg font-bold text-slate-800 outline-none focus:border-emerald-500"
-              />
-            </div>
-
-            {/* Row 4: Auto-synced Client Address (2 cols) & Email (1 col) */}
-            <div className="sm:col-span-2">
-              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between">
-                <span className="flex items-center gap-1"><Building2 className="w-3 h-3 text-[#0196C1]" /> Dirección del Cliente:</span>
-                {(selectedClient || clientNameInput.trim()) && <span className="text-[9px] font-bold text-emerald-700">Enter = Guardar BD</span>}
-              </label>
-              <input
-                type="text"
-                value={clientAddressInput}
-                onChange={e => setClientAddressInput(e.target.value)}
-                onKeyDown={e => handleSaveClientContactFieldOnEnter(e, 'address', clientAddressInput)}
-                placeholder="Calle, número, colonia, ciudad... (Escribir + Enter)"
-                className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg font-bold text-slate-800 outline-none focus:border-[#0196C1]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between">
-                <span className="flex items-center gap-1"><Mail className="w-3 h-3 text-[#0196C1]" /> Correo Electrónico:</span>
-                {(selectedClient || clientNameInput.trim()) && <span className="text-[9px] font-bold text-emerald-700">Enter = Guardar BD</span>}
-              </label>
-              <input
-                type="email"
-                value={contactEmailInput}
-                onChange={e => setContactEmailInput(e.target.value)}
-                onKeyDown={e => handleSaveClientContactFieldOnEnter(e, 'email', contactEmailInput)}
-                placeholder="correo@empresa.com (Escribir + Enter)"
-                className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg font-bold text-slate-800 outline-none focus:border-[#0196C1]"
               />
             </div>
           </div>
