@@ -1438,7 +1438,7 @@ export default function AdminDashboard({
           });
 
           return (
-        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-5 text-left" key={refreshTrigger}>
+        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-5 text-left">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-slate-100 pb-4">
             <div>
               <span className="text-[10px] font-black uppercase text-amber-600 tracking-wider">Módulo de Dirección</span>
@@ -1606,12 +1606,15 @@ export default function AdminDashboard({
           </div>
 
           {/* FULL ADMIN QUOTE EDITOR MODAL (Edit all fields, items, totals, authorize or reject) */}
-          <AdminQuoteEditorModal
-            quote={adminEditingQuote}
-            onClose={() => setAdminEditingQuote(null)}
-            onSave={handleAdminSaveEditedQuote}
-            onReject={handleAdminRejectQuote}
-          />
+          {adminEditingQuote && (
+            <AdminQuoteEditorModal
+              key={adminEditingQuote.id}
+              quote={adminEditingQuote}
+              onClose={() => setAdminEditingQuote(null)}
+              onSave={handleAdminSaveEditedQuote}
+              onReject={handleAdminRejectQuote}
+            />
+          )}
 
           {/* FULL ADMIN QUOTE INSPECTOR MODAL (All captured fields & items) */}
           <QuoteFullDetailModal

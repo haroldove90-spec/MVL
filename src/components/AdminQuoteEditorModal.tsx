@@ -22,8 +22,31 @@ export const AdminQuoteEditorModal: React.FC<AdminQuoteEditorModalProps> = ({
   onReject
 }) => {
   if (!quote) return null;
+  return (
+    <AdminQuoteEditorModalContent
+      key={quote.id}
+      quote={quote}
+      onClose={onClose}
+      onSave={onSave}
+      onReject={onReject}
+    />
+  );
+};
 
-  const issuerPartners = loadFromStorage<IssuerPartner[]>('mvl_issuer_partners', INITIAL_ISSUER_PARTNERS);
+interface AdminQuoteEditorModalContentProps extends Omit<AdminQuoteEditorModalProps, 'quote'> {
+  quote: Quote;
+}
+
+const AdminQuoteEditorModalContent: React.FC<AdminQuoteEditorModalContentProps> = ({
+  quote,
+  onClose,
+  onSave,
+  onReject
+}) => {
+  const issuerPartners = useMemo(
+    () => loadFromStorage<IssuerPartner[]>('mvl_issuer_partners', INITIAL_ISSUER_PARTNERS),
+    []
+  );
 
   const initialItems: QuoteItem[] = useMemo(() => {
     const raw =
@@ -51,7 +74,8 @@ export const AdminQuoteEditorModal: React.FC<AdminQuoteEditorModalProps> = ({
   const [contactName, setContactName] = useState(quote.contactName || '');
   const [contactRole, setContactRole] = useState(quote.contactRole || '');
   const [contactEmail, setContactEmail] = useState(quote.contactEmail || quote.clientEmail || '');
-  const [whatsapp, setWhatsapp] = useState(quote.whatsapp || '');
+  const [clientPhone, setClientPhone] = useState(quote.clientPhone || quote.whatsapp || quote.clientWhatsapp || '');
+  const [whatsapp, setWhatsapp] = useState(quote.whatsapp || quote.clientWhatsapp || quote.clientPhone || '');
 
   const [agentName, setAgentName] = useState(quote.agentName || '');
   const [concept, setConcept] = useState(quote.concept || '');
@@ -157,7 +181,9 @@ export const AdminQuoteEditorModal: React.FC<AdminQuoteEditorModalProps> = ({
       contactRole: contactRole.trim() || undefined,
       contactEmail: contactEmail.trim() || undefined,
       clientEmail: contactEmail.trim() || undefined,
-      whatsapp: whatsapp.trim() || undefined,
+      clientPhone: clientPhone.trim() || whatsapp.trim() || undefined,
+      whatsapp: whatsapp.trim() || clientPhone.trim() || undefined,
+      clientWhatsapp: whatsapp.trim() || clientPhone.trim() || undefined,
       agentName: agentName.trim() || quote.agentName,
       concept: concept.trim() || quote.concept,
       deliveryLeadTime: deliveryLeadTime.trim() || undefined,
@@ -367,8 +393,17 @@ export const AdminQuoteEditorModal: React.FC<AdminQuoteEditorModalProps> = ({
                   className="w-full text-xs p-2.5 bg-white border border-slate-200 rounded-xl text-slate-800 outline-none focus:border-[#0196C1]"
                 />
               </div>
-              <div className="sm:col-span-2">
-                <label className="block text-[10px] font-black text-slate-600 uppercase mb-1">Teléfono / WhatsApp:</label>
+              <div>
+                <label className="block text-[10px] font-black text-slate-600 uppercase mb-1">Teléfono(s):</label>
+                <input
+                  type="text"
+                  value={clientPhone}
+                  onChange={e => setClientPhone(e.target.value)}
+                  className="w-full text-xs p-2.5 bg-white border border-slate-200 rounded-xl text-slate-800 outline-none focus:border-[#0196C1]"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-black text-slate-600 uppercase mb-1">WhatsApp:</label>
                 <input
                   type="text"
                   value={whatsapp}

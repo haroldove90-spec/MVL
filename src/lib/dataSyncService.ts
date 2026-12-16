@@ -818,7 +818,8 @@ export async function fetchQuotesIIFromSupabase(): Promise<Quote[]> {
 }
 
 export async function syncQuoteUpdateEverywhere(updatedQuote: Quote): Promise<boolean> {
-  const updateListInStorage = (key: string) => {
+  const isQuoteII = updatedQuote.id.startsWith('q_ii_');
+  const upsertListInStorage = (key: string, insertIfMissing: boolean) => {
     const list = loadFromStorage<Quote[]>(key, []);
     const exists = list.some(item => item.id === updatedQuote.id);
     if (exists) {
@@ -826,16 +827,29 @@ export async function syncQuoteUpdateEverywhere(updatedQuote: Quote): Promise<bo
         key,
         list.map(item => (item.id === updatedQuote.id ? updatedQuote : item))
       );
+    } else if (insertIfMissing) {
+      saveToStorage(key, [updatedQuote, ...list]);
     }
   };
 
-  updateListInStorage('mvl_quotes');
-  updateListInStorage('mvl_quotes_ii');
+  upsertListInStorage('mvl_quotes', !isQuoteII);
+  upsertListInStorage('mvl_quotes_ii', isQuoteII);
 
-  const isQuoteII = updatedQuote.id.startsWith('q_ii_');
   if (isQuoteII) {
     const okII = await persistQuoteIIToSupabase(updatedQuote);
-    await persistQuoteToSupabase(updatedQuote).catch(() => {});
+    // Only update quotes table if this ID already exists there (avoid creating duplicate rows)
+    try {
+      const { data: existingInQ1 } = await supabase
+        .from('quotes')
+        .select('id')
+        .eq('id', updatedQuote.id)
+        .maybeSingle();
+      if (existingInQ1) {
+        await persistQuoteToSupabase(updatedQuote);
+      }
+    } catch {
+      // ignore mirror check errors
+    }
     return okII;
   }
   return persistQuoteToSupabase(updatedQuote);
