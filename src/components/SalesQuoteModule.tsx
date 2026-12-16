@@ -12,6 +12,7 @@ import {
   persistInventoryItemToSupabase,
   persistQuoteToSupabase,
   fetchQuotesFromSupabase,
+  getNextUniqueQuoteFolio,
   loadLocalCustomCatalogOptions,
   fetchCustomCatalogOptionsFromSupabase,
   persistCustomCatalogOptionToSupabase,
@@ -2652,6 +2653,25 @@ export default function SalesQuoteModule({
       const targetQ = updatedList.find(q => q.id === editingQuoteId);
       if (targetQ) {
         persistQuoteToSupabase(targetQ).catch(err => console.warn('Error syncing updated quote to cloud:', err));
+        window.dispatchEvent(new CustomEvent('mvl:quotes-updated', { detail: { updatedQuote: targetQ } }));
+        if (!isDraftOrPendingInventory && !canCoordinatorUseQuoteActions(targetQ)) {
+          addNotification(
+            {
+              title: 'Cotización Actualizada Pendiente de Autorización',
+              message: `El asesor ${targetQ.agentName || loggedUserName || 'Asesor MVL'} actualizó la cotización ${targetQ.folNum} (${targetQ.clientName}) por $${targetQ.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${targetQ.currency || 'MXN'}. Requiere tu autorización.`,
+              type: 'quote_pending',
+              quoteFolNum: targetQ.folNum,
+              quoteId: targetQ.id,
+              clientName: targetQ.clientName,
+              total: targetQ.total,
+              currency: targetQ.currency || 'MXN',
+              createdByUsername: activeLoggedUser?.username,
+              createdByName: targetQ.agentName || loggedUserName || 'Asesor MVL',
+              targetRole: 'admin'
+            },
+            { playSound: false, showLocalPopup: false }
+          );
+        }
       }
       persistUserSignatureToSupabase(usernameKey, corporateSignature).catch(() => {});
 
@@ -2674,10 +2694,12 @@ export default function SalesQuoteModule({
       return;
     }
 
-    // Creating a brand new quote
-    const folNum = quoteCategory === 'poliza' ? `${Date.now().toString().slice(-6)}GNG` :
-                   quoteCategory === 'suministro_instalacion' ? `M2-${quotes.length + 1000}-GNG` :
-                   `COT-2026-0${quotes.length + 1}`;
+    // Creating a brand new quote (guaranteed unique folio across Quote I and Quote II)
+    const folNum = quoteCategory === 'poliza'
+      ? `${Date.now().toString().slice(-6)}GNG`
+      : quoteCategory === 'suministro_instalacion'
+      ? getNextUniqueQuoteFolio(quotes, 'M2-', 1001, 4) + '-GNG'
+      : getNextUniqueQuoteFolio(quotes, `COT-${new Date().getFullYear()}-`, 101, 4);
 
     const newQ: Quote = {
       id: 'q_' + Date.now(),

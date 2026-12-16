@@ -77,30 +77,70 @@ export function mergeIncomingNotification(incoming: AppNotification, shouldDispa
   return true;
 }
 
+function mapSupabaseNotificationRow(row: any, existing?: AppNotification): AppNotification {
+  return {
+    id: row.id,
+    title: row.title || 'Notificación',
+    message: row.message || '',
+    timestamp: row.created_at
+      ? new Date(row.created_at).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' })
+      : new Date().toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' }),
+    createdAtIso: row.created_at || undefined,
+    read: existing ? existing.read || Boolean(row.read) : Boolean(row.read),
+    type: (row.type as AppNotification['type']) || 'general',
+    quoteFolNum: row.quote_fol_num || undefined,
+    quoteId: row.quote_id || undefined,
+    clientName: row.client_name || undefined,
+    total: row.total !== null && row.total !== undefined ? Number(row.total) : undefined,
+    currency: row.currency || undefined,
+    createdByUsername: row.created_by_username || undefined,
+    createdByName: row.created_by_name || undefined,
+    targetRole: (row.target_role as AppNotification['targetRole']) || 'all',
+    targetUsername: row.target_username || undefined
+  };
+}
+
 async function persistNotificationToSupabase(notif: AppNotification) {
   try {
-    await supabase.from('app_notifications').upsert(
+    // Primary: live `public.notifications` table (exists in Supabase project)
+    const { error } = await supabase.from('notifications').upsert(
       {
         id: notif.id,
         title: notif.title,
         message: notif.message,
-        type: notif.type,
-        read: notif.read,
-        quote_fol_num: notif.quoteFolNum || null,
-        quote_id: notif.quoteId || null,
-        client_name: notif.clientName || null,
-        total: typeof notif.total === 'number' ? notif.total : null,
-        currency: notif.currency || null,
-        created_by_username: notif.createdByUsername || null,
-        created_by_name: notif.createdByName || null,
+        type: notif.type || 'general',
         target_role: notif.targetRole || 'all',
-        target_username: notif.targetUsername || null,
+        quote_fol_num: notif.quoteFolNum || null,
+        read: Boolean(notif.read),
         created_at: notif.createdAtIso || new Date().toISOString()
       },
       { onConflict: 'id' }
     );
+    if (error) {
+      // Fallback: extended `app_notifications` table if deployed
+      await supabase.from('app_notifications').upsert(
+        {
+          id: notif.id,
+          title: notif.title,
+          message: notif.message,
+          type: notif.type,
+          read: notif.read,
+          quote_fol_num: notif.quoteFolNum || null,
+          quote_id: notif.quoteId || null,
+          client_name: notif.clientName || null,
+          total: typeof notif.total === 'number' ? notif.total : null,
+          currency: notif.currency || null,
+          created_by_username: notif.createdByUsername || null,
+          created_by_name: notif.createdByName || null,
+          target_role: notif.targetRole || 'all',
+          target_username: notif.targetUsername || null,
+          created_at: notif.createdAtIso || new Date().toISOString()
+        },
+        { onConflict: 'id' }
+      );
+    }
   } catch {
-    // Table may not exist yet; broadcast + quote polling still deliver in real time
+    // Broadcast + quote polling still deliver in real time
   }
 }
 
@@ -198,38 +238,33 @@ export function addNotification(
 export async function fetchNotificationsFromSupabase(): Promise<AppNotification[]> {
   const local = getStoredNotifications();
   try {
-    const { data, error } = await supabase
-      .from('app_notifications')
+    let rows: any[] | null = null;
+    const primaryRes = await supabase
+      .from('notifications')
       .select('*')
       .order('created_at', { ascending: false })
       .limit(80);
 
-    if (error || !data) return local;
+    if (!primaryRes.error && Array.isArray(primaryRes.data)) {
+      rows = primaryRes.data;
+    } else {
+      const fallbackRes = await supabase
+        .from('app_notifications')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(80);
+      if (!fallbackRes.error && Array.isArray(fallbackRes.data)) {
+        rows = fallbackRes.data;
+      }
+    }
+
+    if (!rows) return local;
 
     const map = new Map<string, AppNotification>();
     local.forEach(n => map.set(n.id, n));
-    data.forEach((row: any) => {
+    rows.forEach((row: any) => {
       const existing = map.get(row.id);
-      const mapped: AppNotification = {
-        id: row.id,
-        title: row.title || 'Notificación',
-        message: row.message || '',
-        timestamp: row.created_at
-          ? new Date(row.created_at).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' })
-          : new Date().toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' }),
-        createdAtIso: row.created_at || undefined,
-        read: existing ? existing.read || Boolean(row.read) : Boolean(row.read),
-        type: (row.type as AppNotification['type']) || 'general',
-        quoteFolNum: row.quote_fol_num || undefined,
-        quoteId: row.quote_id || undefined,
-        clientName: row.client_name || undefined,
-        total: row.total !== null && row.total !== undefined ? Number(row.total) : undefined,
-        currency: row.currency || undefined,
-        createdByUsername: row.created_by_username || undefined,
-        createdByName: row.created_by_name || undefined,
-        targetRole: (row.target_role as AppNotification['targetRole']) || 'all',
-        targetUsername: row.target_username || undefined
-      };
+      const mapped = mapSupabaseNotificationRow(row, existing);
       map.set(mapped.id, mapped);
     });
 
@@ -251,40 +286,21 @@ export function subscribeToLiveNotifications(
 ): () => void {
   const cleanups: Array<() => void> = [];
 
-  // 1. Persistent Supabase Realtime Broadcast (works immediately across devices even without extra SQL)
+  // 1. Persistent Supabase Realtime Broadcast (works immediately across devices)
   ensurePersistentBroadcastChannel();
   liveBroadcastListeners.add(onIncoming);
   cleanups.push(() => {
     liveBroadcastListeners.delete(onIncoming);
   });
 
-  // 2. Supabase Postgres Changes on app_notifications table (if created)
+  // 2. Supabase Postgres Changes on `notifications` table
   try {
     const dbChannel = supabase
-      .channel('mvl_app_notifications_db')
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'app_notifications' }, (payload: any) => {
+      .channel('mvl_notifications_db_live')
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, (payload: any) => {
         const row = payload?.new;
         if (!row || !row.id) return;
-        const notif: AppNotification = {
-          id: row.id,
-          title: row.title || 'Notificación',
-          message: row.message || '',
-          timestamp: row.created_at
-            ? new Date(row.created_at).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' })
-            : new Date().toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' }),
-          createdAtIso: row.created_at || undefined,
-          read: Boolean(row.read),
-          type: (row.type as AppNotification['type']) || 'general',
-          quoteFolNum: row.quote_fol_num || undefined,
-          quoteId: row.quote_id || undefined,
-          clientName: row.client_name || undefined,
-          total: row.total !== null && row.total !== undefined ? Number(row.total) : undefined,
-          currency: row.currency || undefined,
-          createdByUsername: row.created_by_username || undefined,
-          createdByName: row.created_by_name || undefined,
-          targetRole: (row.target_role as AppNotification['targetRole']) || 'all',
-          targetUsername: row.target_username || undefined
-        };
+        const notif = mapSupabaseNotificationRow(row);
         const added = mergeIncomingNotification(notif, false);
         if (added) {
           onIncoming(notif);
@@ -331,7 +347,7 @@ export function markNotificationAsRead(id: string) {
   const updated = current.map(n => (n.id === id ? { ...n, read: true } : n));
   saveStoredNotifications(updated);
   try {
-    Promise.resolve(supabase.from('app_notifications').update({ read: true }).eq('id', id)).catch(() => {});
+    Promise.resolve(supabase.from('notifications').update({ read: true }).eq('id', id)).catch(() => {});
   } catch {
     // ignore
   }
@@ -350,7 +366,7 @@ export function markAllNotificationsAsRead(role?: string) {
   saveStoredNotifications(updated);
   if (targetIds.length > 0) {
     try {
-      Promise.resolve(supabase.from('app_notifications').update({ read: true }).in('id', targetIds)).catch(() => {});
+      Promise.resolve(supabase.from('notifications').update({ read: true }).in('id', targetIds)).catch(() => {});
     } catch {
       // ignore
     }

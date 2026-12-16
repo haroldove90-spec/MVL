@@ -658,7 +658,7 @@ export async function fetchQuotesFromSupabase(): Promise<Quote[]> {
           clientName: row.client_name || '',
           clientRfc: row.client_rfc || '',
           clientAddress: row.plant_address || '',
-          date: row.date || new Date().toISOString().split('T')[0],
+          date: row.quote_date || row.date || new Date().toISOString().split('T')[0],
           validUntil: row.valid_until || '',
           concept: row.concept || 'Cotización de Servicio y Refacciones',
           subtotal: Number(row.subtotal) || 0,
@@ -791,72 +791,166 @@ export async function syncQuoteUpdateEverywhere(updatedQuote: Quote): Promise<bo
   return persistQuoteToSupabase(updatedQuote);
 }
 
+export function getNextUniqueQuoteFolio(
+  existingQuotes: Quote[],
+  prefix = `COT-${new Date().getFullYear()}-`,
+  minStart = 101,
+  padDigits = 4
+): string {
+  const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(`^${escapedPrefix}(\\d+)`, 'i');
+  let maxNum = minStart - 1;
+
+  // Also scan both local storage lists so we never collide across Quote I and Quote II
+  const combined: Quote[] = [
+    ...existingQuotes,
+    ...loadFromStorage<Quote[]>('mvl_quotes', []),
+    ...loadFromStorage<Quote[]>('mvl_quotes_ii', [])
+  ];
+
+  combined.forEach(q => {
+    const fol = (q?.folNum || '').trim();
+    const m = fol.match(regex);
+    if (m && m[1]) {
+      const n = parseInt(m[1], 10);
+      if (!Number.isNaN(n) && n > maxNum) {
+        maxNum = n;
+      }
+    }
+  });
+
+  const next = maxNum + 1;
+  return `${prefix}${String(next).padStart(padDigits, '0')}`;
+}
+
+function computeDefaultValidUntil(dateStr?: string): string {
+  const base = dateStr ? new Date(dateStr) : new Date();
+  const validBase = Number.isNaN(base.getTime()) ? new Date() : base;
+  return new Date(validBase.getTime() + 30 * 86400000).toISOString().split('T')[0];
+}
+
+function sanitizeQuoteClientId(clientId?: string | null): string | null {
+  const clean = (clientId || '').trim();
+  if (!clean) return null;
+  const lower = clean.toLowerCase();
+  if (lower === 'manual_client' || lower === 'publico' || lower === 'public' || lower === 'general') {
+    return null;
+  }
+  return clean;
+}
+
+function makeUniqueFolioFallback(folNum: string): string {
+  const suffix = Date.now().toString().slice(-3);
+  return `${(folNum || 'COT').trim()}-${suffix}`;
+}
+
 export async function persistQuoteToSupabase(q: Quote): Promise<boolean> {
   try {
     const itemsList = q.itemsTable || (q as any).items || [];
-    const fullPayload = {
+    const safeDate = q.date || new Date().toISOString().split('T')[0];
+    const safeValidUntil = q.validUntil && q.validUntil.trim() ? q.validUntil.trim() : computeDefaultValidUntil(safeDate);
+    const safeClientId = sanitizeQuoteClientId(q.clientId);
+
+    const buildFullPayload = (opts: { clientId: string | null; folNum: string; useDateCol?: boolean }) => {
+      const payload: Record<string, any> = {
+        id: q.id,
+        fol_num: opts.folNum,
+        client_id: opts.clientId,
+        client_name: q.clientName || 'Cliente Industrial',
+        client_rfc: q.clientRfc || null,
+        plant_name: q.plantName || null,
+        plant_address: q.plantAddress || q.clientAddress || null,
+        contact_name: q.contactName || null,
+        contact_role: q.contactRole || null,
+        contact_email: q.contactEmail || q.clientEmail || null,
+        whatsapp: q.whatsapp || null,
+        valid_until: safeValidUntil,
+        concept: q.concept || 'Cotización de Servicio y Refacciones',
+        items: itemsList,
+        items_table: itemsList,
+        subtotal: Number(q.subtotal) || 0,
+        vat: Number(q.tax) || 0,
+        tax: Number(q.tax) || 0,
+        total: Number(q.total) || 0,
+        currency: q.currency || 'MXN',
+        status: q.status || 'pendiente_revision',
+        quote_category: q.quoteCategory || 'standard',
+        agent_name: q.agentName || null,
+        delivery_lead_time: q.deliveryLeadTime || null,
+        commercial_conditions: q.commercialConditions || null,
+        scope_notes: q.scopeNotes || null,
+        issuer_partner_id: q.issuerPartnerId || null,
+        issuer_partner_name: q.issuerPartnerName || null,
+        issuer_partner_rfc: q.issuerPartnerRfc || null,
+        issuer_partner_business_name: q.issuerPartnerBusinessName || null,
+        issuer_partner_address: q.issuerPartnerAddress || null,
+        issuer_partner_phone: q.issuerPartnerPhone || null,
+        corporate_signature: q.corporateSignature || null,
+        equipment_details: q.equipmentDetails || null
+      };
+      if (opts.useDateCol) {
+        payload.date = safeDate;
+      } else {
+        payload.quote_date = safeDate;
+      }
+      return payload;
+    };
+
+    let currentClientId = safeClientId;
+    let currentFolNum = q.folNum || `COT-${Date.now().toString().slice(-6)}`;
+    let useDateCol = false;
+
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const payload = buildFullPayload({ clientId: currentClientId, folNum: currentFolNum, useDateCol });
+      const { error } = await supabase.from('quotes').upsert(payload, { onConflict: 'id' });
+      if (!error) return true;
+
+      const msg = (error.message || '').toLowerCase();
+      console.warn(`[dataSync] quotes upsert attempt ${attempt + 1} failed:`, error.code, error.message);
+
+      if ((error.code === '23503' || msg.includes('foreign key') || msg.includes('client_id')) && currentClientId !== null) {
+        currentClientId = null;
+        continue;
+      }
+      if (error.code === '23505' || msg.includes('fol_num') || msg.includes('unique')) {
+        currentFolNum = makeUniqueFolioFallback(q.folNum || currentFolNum);
+        continue;
+      }
+      if (msg.includes('quote_date') && !useDateCol) {
+        useDateCol = true;
+        continue;
+      }
+      break;
+    }
+
+    // Minimal core fallback (safe against schema differences)
+    const basePayload: Record<string, any> = {
       id: q.id,
-      fol_num: q.folNum,
-      client_id: q.clientId || null,
-      client_name: q.clientName,
-      client_rfc: q.clientRfc || null,
-      plant_name: q.plantName || null,
-      plant_address: q.plantAddress || q.clientAddress || null,
-      contact_name: q.contactName || null,
-      contact_role: q.contactRole || null,
-      contact_email: q.contactEmail || q.clientEmail || null,
-      whatsapp: q.whatsapp || null,
-      date: q.date || new Date().toISOString().split('T')[0],
-      valid_until: q.validUntil || null,
+      fol_num: currentFolNum,
+      client_id: null,
+      client_name: q.clientName || 'Cliente Industrial',
+      valid_until: safeValidUntil,
       concept: q.concept || 'Cotización de Servicio y Refacciones',
       items: itemsList,
       items_table: itemsList,
-      subtotal: q.subtotal,
-      vat: q.tax,
-      tax: q.tax,
-      total: q.total,
+      subtotal: Number(q.subtotal) || 0,
+      tax: Number(q.tax) || 0,
+      vat: Number(q.tax) || 0,
+      total: Number(q.total) || 0,
       currency: q.currency || 'MXN',
-      status: q.status,
-      quote_category: q.quoteCategory || 'standard',
       agent_name: q.agentName || null,
-      delivery_lead_time: q.deliveryLeadTime || null,
-      commercial_conditions: q.commercialConditions || null,
-      scope_notes: q.scopeNotes || null,
-      issuer_partner_id: q.issuerPartnerId || null,
-      issuer_partner_name: q.issuerPartnerName || null,
-      issuer_partner_rfc: q.issuerPartnerRfc || null,
-      issuer_partner_business_name: q.issuerPartnerBusinessName || null,
-      issuer_partner_address: q.issuerPartnerAddress || null,
-      issuer_partner_phone: q.issuerPartnerPhone || null,
-      corporate_signature: q.corporateSignature || null,
-      equipment_details: q.equipmentDetails || null
+      status: q.status || 'pendiente_revision'
     };
+    if (useDateCol) {
+      basePayload.date = safeDate;
+    } else {
+      basePayload.quote_date = safeDate;
+    }
 
-    const { error } = await supabase
-      .from('quotes')
-      .upsert(fullPayload, { onConflict: 'id' });
-
-    if (error) {
-      console.warn('[dataSync] Full quote upsert failed, trying base payload fallback:', error.message);
-      const basePayload = {
-        id: q.id,
-        fol_num: q.folNum,
-        client_id: q.clientId || null,
-        client_name: q.clientName,
-        date: q.date || new Date().toISOString().split('T')[0],
-        items: itemsList,
-        subtotal: q.subtotal,
-        vat: q.tax,
-        total: q.total,
-        status: q.status
-      };
-      const { error: fallbackError } = await supabase
-        .from('quotes')
-        .upsert(basePayload, { onConflict: 'id' });
-      if (fallbackError) {
-        console.warn('[dataSync] Error saving quote to Supabase:', fallbackError.message);
-        return false;
-      }
+    const { error: fallbackError } = await supabase.from('quotes').upsert(basePayload, { onConflict: 'id' });
+    if (fallbackError) {
+      console.warn('[dataSync] Error saving quote to Supabase:', fallbackError.code, fallbackError.message);
+      return false;
     }
     return true;
   } catch (err) {
@@ -867,23 +961,26 @@ export async function persistQuoteToSupabase(q: Quote): Promise<boolean> {
 
 export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
   try {
-    const dbPayload = {
+    const safeDate = q.date || new Date().toISOString().split('T')[0];
+    const safeValidUntil = q.validUntil && q.validUntil.trim() ? q.validUntil.trim() : computeDefaultValidUntil(safeDate);
+
+    const buildPayload = (opts: { clientId: string | null; folNum: string }) => ({
       id: q.id,
-      fol_num: q.folNum,
-      client_id: q.clientId || null,
-      client_name: q.clientName,
+      fol_num: opts.folNum,
+      client_id: opts.clientId,
+      client_name: q.clientName || 'Cliente Industrial',
       client_rfc: q.clientRfc || null,
       plant_name: q.plantName || null,
       contact_name: q.contactName || null,
       contact_email: q.contactEmail || q.clientEmail || null,
-      date: q.date || new Date().toISOString().split('T')[0],
-      valid_until: q.validUntil || null,
-      concept: q.concept,
-      subtotal: q.subtotal,
-      tax: q.tax,
-      total: q.total,
+      date: safeDate,
+      valid_until: safeValidUntil,
+      concept: q.concept || 'Cotización Industrial',
+      subtotal: Number(q.subtotal) || 0,
+      tax: Number(q.tax) || 0,
+      total: Number(q.total) || 0,
       currency: q.currency || 'MXN',
-      status: q.status,
+      status: q.status || 'pendiente_revision',
       quote_category: q.quoteCategory || 'personalizado',
       agent_name: q.agentName || null,
       delivery_lead_time: q.deliveryLeadTime || null,
@@ -900,18 +997,57 @@ export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
       corporate_signature: q.corporateSignature || null,
       equipment_details: q.equipmentDetails || null,
       items_table: q.itemsTable || q.items || []
-    };
+    });
 
-    const { error } = await supabase
-      .from('quotes_ii')
-      .upsert(dbPayload, { onConflict: 'id' });
+    let currentClientId: string | null = q.clientId || null;
+    let currentFolNum = q.folNum || `COT-${Date.now().toString().slice(-6)}`;
 
-    if (error) {
-      console.warn('[dataSync] Error saving Quote II to Supabase quotes_ii:', error.message);
-      await persistQuoteToSupabase(q);
-      return false;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const { error } = await supabase
+        .from('quotes_ii')
+        .upsert(buildPayload({ clientId: currentClientId, folNum: currentFolNum }), { onConflict: 'id' });
+
+      if (!error) return true;
+
+      const msg = (error.message || '').toLowerCase();
+      console.warn(`[dataSync] quotes_ii upsert attempt ${attempt + 1} failed:`, error.code, error.message);
+
+      if ((error.code === '23503' || msg.includes('foreign key') || msg.includes('client_id')) && currentClientId !== null) {
+        currentClientId = null;
+        continue;
+      }
+      if (error.code === '23505' || msg.includes('fol_num') || msg.includes('unique')) {
+        currentFolNum = makeUniqueFolioFallback(q.folNum || currentFolNum);
+        continue;
+      }
+      break;
     }
-    return true;
+
+    // Core fallback on quotes_ii before falling back to quotes
+    const { error: coreErr } = await supabase.from('quotes_ii').upsert(
+      {
+        id: q.id,
+        fol_num: currentFolNum,
+        client_id: null,
+        client_name: q.clientName || 'Cliente Industrial',
+        date: safeDate,
+        valid_until: safeValidUntil,
+        concept: q.concept || 'Cotización Industrial',
+        subtotal: Number(q.subtotal) || 0,
+        tax: Number(q.tax) || 0,
+        total: Number(q.total) || 0,
+        currency: q.currency || 'MXN',
+        status: q.status || 'pendiente_revision',
+        agent_name: q.agentName || null,
+        items_table: q.itemsTable || q.items || []
+      },
+      { onConflict: 'id' }
+    );
+
+    if (!coreErr) return true;
+
+    console.warn('[dataSync] quotes_ii fallback failed, mirroring into quotes:', coreErr.message);
+    return persistQuoteToSupabase({ ...q, folNum: currentFolNum });
   } catch (err) {
     console.warn('[dataSync] Exception saving Quote II:', err);
     return false;

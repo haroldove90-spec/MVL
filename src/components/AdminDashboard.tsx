@@ -89,8 +89,8 @@ export default function AdminDashboard({
   const [authStatusFilter, setAuthStatusFilter] = useState<'all' | 'pending' | 'authorized' | 'rejected'>('all');
   const [authSearchQuery, setAuthSearchQuery] = useState('');
 
-  const refreshAuthQuotes = async () => {
-    setIsLoadingAuthQuotes(true);
+  const refreshAuthQuotes = async (silent = false) => {
+    if (!silent) setIsLoadingAuthQuotes(true);
     try {
       const [c1, c2] = await Promise.all([
         fetchQuotesFromSupabase().catch(() => [] as Quote[]),
@@ -104,26 +104,50 @@ export default function AdminDashboard({
     } catch (err) {
       console.warn('Error refreshing cloud quotes for Admin:', err);
     } finally {
-      setIsLoadingAuthQuotes(false);
+      if (!silent) setIsLoadingAuthQuotes(false);
     }
   };
 
+  // Always load quotes on mount and whenever switching to quote_authorizations or notifications
   useEffect(() => {
-    if (activeTab === 'quote_authorizations') {
-      refreshAuthQuotes();
-    }
+    refreshAuthQuotes(activeTab !== 'quote_authorizations');
   }, [activeTab]);
 
   useEffect(() => {
-    const onLiveQuotesUpdate = () => {
-      if (activeTab === 'quote_authorizations') {
-        refreshAuthQuotes();
+    const onLiveQuotesUpdate = (e?: Event) => {
+      const detail = (e as CustomEvent<{ updatedQuote?: Quote }> | undefined)?.detail;
+      if (detail?.updatedQuote) {
+        const uq = detail.updatedQuote;
+        setCloudAuthQuotes(prev => {
+          const exists = prev.some(item => item.id === uq.id);
+          return exists ? prev.map(item => (item.id === uq.id ? uq : item)) : [uq, ...prev];
+        });
       }
+      refreshAuthQuotes(true);
       setRefreshTrigger(prev => prev + 1);
     };
+    const onNotifOrFocus = () => {
+      refreshAuthQuotes(true);
+      setRefreshTrigger(prev => prev + 1);
+    };
+
     window.addEventListener('mvl:quotes-updated', onLiveQuotesUpdate);
-    return () => window.removeEventListener('mvl:quotes-updated', onLiveQuotesUpdate);
-  }, [activeTab]);
+    window.addEventListener('mvl_notifications_updated', onNotifOrFocus);
+    window.addEventListener('storage', onNotifOrFocus);
+    window.addEventListener('focus', onNotifOrFocus);
+
+    const pollInterval = window.setInterval(() => {
+      refreshAuthQuotes(true);
+    }, 5000);
+
+    return () => {
+      window.removeEventListener('mvl:quotes-updated', onLiveQuotesUpdate);
+      window.removeEventListener('mvl_notifications_updated', onNotifOrFocus);
+      window.removeEventListener('storage', onNotifOrFocus);
+      window.removeEventListener('focus', onNotifOrFocus);
+      window.clearInterval(pollInterval);
+    };
+  }, []);
 
   const handleAdminAuthorizeQuote = async (q: Quote) => {
     const authorizedQuote: Quote = { ...q, status: 'autorizada' };
@@ -1198,6 +1222,65 @@ export default function AdminDashboard({
         </div>
       </div>
 
+      {/* LIVE PENDING QUOTE AUTHORIZATIONS BANNER (Visible across Admin tabs so Admin never misses a new quote from Sales) */}
+      {(() => {
+        const localQ1 = loadFromStorage<Quote[]>('mvl_quotes', []);
+        const localQ2 = loadFromStorage<Quote[]>('mvl_quotes_ii', []);
+        const mergedMap = new Map<string, Quote>();
+        localQ1.forEach(q => q?.id && mergedMap.set(q.id, q));
+        localQ2.forEach(q => q?.id && mergedMap.set(q.id, q));
+        cloudAuthQuotes.forEach(cq => {
+          if (!cq?.id) return;
+          const existing = mergedMap.get(cq.id);
+          mergedMap.set(cq.id, existing ? { ...existing, ...cq } : cq);
+        });
+        const pendingQuotes = Array.from(mergedMap.values())
+          .filter(q => q.status === 'pendiente_revision' || !q.status || q.status === 'draft')
+          .sort((a, b) => {
+            const mA = String(a.id || '').match(/(\d{10,})/);
+            const mB = String(b.id || '').match(/(\d{10,})/);
+            const tA = mA ? Number(mA[1]) : (a.date ? Date.parse(a.date) || 0 : 0);
+            const tB = mB ? Number(mB[1]) : (b.date ? Date.parse(b.date) || 0 : 0);
+            return tB - tA;
+          });
+        if (pendingQuotes.length === 0 || activeTab === 'quote_authorizations') return null;
+        const latest = pendingQuotes[0];
+        return (
+          <div className="bg-gradient-to-r from-amber-50 via-orange-50/80 to-amber-50 border-2 border-amber-300/90 rounded-2xl p-4 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <div className="flex items-start sm:items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-sm">
+                <Award className="w-5 h-5" />
+              </div>
+              <div className="text-left">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-black text-amber-900 uppercase tracking-wide">
+                    ⏳ {pendingQuotes.length} {pendingQuotes.length === 1 ? 'Cotización Pendiente' : 'Cotizaciones Pendientes'} de Autorización
+                  </span>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-200/80 text-amber-900">
+                    En tiempo real
+                  </span>
+                </div>
+                <p className="text-xs text-amber-800 mt-0.5">
+                  Última recibida: <strong>{latest.folNum}</strong> — {latest.clientName} ({latest.agentName || 'Ventas'}) por{' '}
+                  <strong>${(latest.total || 0).toLocaleString('es-MX', { minimumFractionDigits: 2 })} {latest.currency || 'MXN'}</strong>.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('quote_authorizations');
+                refreshAuthQuotes(false);
+              }}
+              className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-black rounded-xl shadow-sm cursor-pointer transition-all flex items-center gap-1.5 shrink-0"
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              Revisar y Autorizar
+            </button>
+          </div>
+        );
+      })()}
+
       {/* EXCLUSIVE ADMIN ROLE NAVIGATION PANEL */}
       {onSwitchRole && (
         <div className="bg-gradient-to-r from-slate-900 via-[#1e1e1f] to-[#282829] text-white p-4 sm:p-5 rounded-2xl border border-slate-700/70 shadow-lg">
@@ -1320,10 +1403,19 @@ export default function AdminDashboard({
             } : cq);
           });
 
+          const extractNumericTime = (q: Quote): number => {
+            const m = String(q.id || '').match(/(\d{10,})/);
+            if (m) return Number(m[1]);
+            const d = q.date ? Date.parse(q.date) : 0;
+            return Number.isNaN(d) ? 0 : d;
+          };
+
           const allQuotesList = Array.from(map.values()).sort((a, b) => {
             const aPending = a.status === 'pendiente_revision' || !a.status || a.status === 'draft' ? 0 : 1;
             const bPending = b.status === 'pendiente_revision' || !b.status || b.status === 'draft' ? 0 : 1;
             if (aPending !== bPending) return aPending - bPending;
+            const tDiff = extractNumericTime(b) - extractNumericTime(a);
+            if (tDiff !== 0) return tDiff;
             return (b.date || '').localeCompare(a.date || '');
           });
 
@@ -1356,7 +1448,7 @@ export default function AdminDashboard({
             <div className="flex items-center gap-2 flex-wrap">
               <button
                 type="button"
-                onClick={refreshAuthQuotes}
+                onClick={() => refreshAuthQuotes(false)}
                 disabled={isLoadingAuthQuotes}
                 className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
               >
@@ -1586,18 +1678,33 @@ export default function AdminDashboard({
                       <span className="text-[10px] font-medium text-slate-400">{n.timestamp}</span>
                     </div>
                     <p className="text-xs text-slate-700 leading-relaxed">{n.message}</p>
-                    {!n.read && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          markNotificationAsRead(n.id);
-                          if (setActiveTab) setActiveTab('notifications');
-                        }}
-                        className="mt-2 text-[11px] font-bold text-[#0196C1] hover:underline flex items-center gap-1 cursor-pointer"
-                      >
-                        <Check className="w-3.5 h-3.5" /> Marcar como leída
-                      </button>
-                    )}
+                    <div className="flex items-center gap-3 mt-2 flex-wrap">
+                      {!n.read && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            markNotificationAsRead(n.id);
+                            setRefreshTrigger(prev => prev + 1);
+                          }}
+                          className="text-[11px] font-bold text-[#0196C1] hover:underline flex items-center gap-1 cursor-pointer"
+                        >
+                          <Check className="w-3.5 h-3.5" /> Marcar como leída
+                        </button>
+                      )}
+                      {n.type === 'quote_pending' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            markNotificationAsRead(n.id);
+                            setActiveTab('quote_authorizations');
+                            refreshAuthQuotes(false);
+                          }}
+                          className="text-[11px] font-black text-amber-700 hover:text-amber-800 hover:underline flex items-center gap-1 cursor-pointer"
+                        >
+                          <Award className="w-3.5 h-3.5" /> Revisar y Autorizar Cotización
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               ))

@@ -9,6 +9,7 @@ import { INITIAL_ISSUER_PARTNERS, INITIAL_CUSTOMER_KITS, loadFromStorage, saveTo
 import {
   persistQuoteIIToSupabase,
   fetchQuotesIIFromSupabase,
+  getNextUniqueQuoteFolio,
   persistClientToSupabase,
   persistEquipmentToSupabase,
   persistInventoryItemToSupabase,
@@ -344,6 +345,11 @@ export default function SalesQuoteIIModule({
           }
           const merged = Array.from(map.values()).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
           saveToStorage('mvl_quotes_ii', merged);
+          // Prevent folio collision if initial auto-generated folio already exists in Supabase
+          setFolNumInput(currFol => {
+            const existsInCloud = merged.some(q => (q.folNum || '').trim().toLowerCase() === (currFol || '').trim().toLowerCase());
+            return existsInCloud ? getNextUniqueQuoteFolio(merged, `COT-${new Date().getFullYear()}-`, 101, 4) : currFol;
+          });
           return merged;
         });
       }
@@ -438,7 +444,9 @@ export default function SalesQuoteIIModule({
     setNewClientContact('');
   };
 
-  const [folNumInput, setFolNumInput] = useState(`COT-${new Date().getFullYear()}-0${quotes.length + 101}`);
+  const [folNumInput, setFolNumInput] = useState(() =>
+    getNextUniqueQuoteFolio(quotes, `COT-${new Date().getFullYear()}-`, 101, 4)
+  );
   const [quoteConcept, setQuoteConcept] = useState('');
   const [quoteCurrency, setQuoteCurrency] = useState<'MXN' | 'USD'>('MXN');
   const [agentName, setAgentName] = useState<string>(loggedUserName);
@@ -578,9 +586,9 @@ export default function SalesQuoteIIModule({
   // Items Table State (100% clean by default — user adds items manually or clicks a template)
   const [items, setItems] = useState<QuoteItem[]>([]);
 
-  const resetNewQuoteForm = () => {
+  const resetNewQuoteForm = (latestList?: Quote[]) => {
     setEditingQuoteId(null);
-    setFolNumInput(`COT-${new Date().getFullYear()}-0${quotes.length + 101}`);
+    setFolNumInput(getNextUniqueQuoteFolio(latestList || quotes, `COT-${new Date().getFullYear()}-`, 101, 4));
     setSelectedClientId('');
     setClientNameInput('');
     setClientRfcInput('');
@@ -1495,7 +1503,7 @@ export default function SalesQuoteIIModule({
     playBeepSound('saved');
     setSavedPendingModalQuote(quotePayload);
 
-    resetNewQuoteForm();
+    resetNewQuoteForm([quotePayload, ...quotes]);
     setActiveView('list');
   };
 

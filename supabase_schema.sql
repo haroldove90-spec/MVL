@@ -212,6 +212,8 @@ ALTER TABLE public.quotes ADD COLUMN IF NOT EXISTS contact_name TEXT;
 ALTER TABLE public.quotes ADD COLUMN IF NOT EXISTS contact_role TEXT;
 ALTER TABLE public.quotes ADD COLUMN IF NOT EXISTS contact_email TEXT;
 ALTER TABLE public.quotes ADD COLUMN IF NOT EXISTS whatsapp TEXT;
+ALTER TABLE public.quotes ADD COLUMN IF NOT EXISTS quote_date TEXT;
+ALTER TABLE public.quotes ADD COLUMN IF NOT EXISTS date TEXT;
 ALTER TABLE public.quotes ADD COLUMN IF NOT EXISTS valid_until TEXT;
 ALTER TABLE public.quotes ADD COLUMN IF NOT EXISTS concept TEXT;
 ALTER TABLE public.quotes ADD COLUMN IF NOT EXISTS items JSONB DEFAULT '[]'::jsonb;
