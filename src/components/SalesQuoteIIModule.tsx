@@ -113,6 +113,12 @@ const formatCleanBrandModel = (brand?: string, model?: string): string => {
   return `${b} ${m}`;
 };
 
+const formatEquipmentNameOnly = (eq: { brand?: string; model?: string; name?: string }): string => {
+  const clean = formatCleanBrandModel(eq.brand, eq.model);
+  if (clean) return clean;
+  return stripEmbeddedSerialFromText(eq.name || '').cleanText;
+};
+
 const formatEquipmentDisplay = (eq: { brand?: string; model?: string; serialNumber?: string }): string => {
   const name = formatCleanBrandModel(eq.brand, eq.model);
   const serial = (eq.serialNumber || '').trim();
@@ -386,6 +392,7 @@ export default function SalesQuoteIIModule({
   const selectedClient = selectedClientId ? clients.find(c => c.id === selectedClientId) : undefined;
 
   const [equipmentInput, setEquipmentInput] = useState('');
+  const [equipmentSerialInput, setEquipmentSerialInput] = useState('');
   const [selectedEquipmentObj, setSelectedEquipmentObj] = useState<Equipment | null>(null);
 
   // New Client Modal State
@@ -605,6 +612,7 @@ export default function SalesQuoteIIModule({
     setDiscountType('percent');
     setDiscountValue(0);
     setEquipmentInput('');
+    setEquipmentSerialInput('');
     setSelectedEquipmentObj(null);
     setQuoteConcept('');
     setPlantName('');
@@ -638,10 +646,11 @@ export default function SalesQuoteIIModule({
     const otherEqs = selectedClientId ? equipment.filter(e => e.clientId !== selectedClientId) : equipment;
 
     clientEqs.forEach(eq => {
+      const cleanLabel = formatEquipmentNameOnly(eq) || formatEquipmentDisplay(eq);
       opts.push({
         id: `ceq_${eq.id}`,
-        label: formatEquipmentDisplay(eq),
-        sublabel: [eq.name, eq.capacity, eq.voltage].filter(Boolean).join(' • '),
+        label: cleanLabel,
+        sublabel: [eq.serialNumber ? `Serie: ${eq.serialNumber}` : '', eq.name && eq.name !== cleanLabel ? eq.name : '', eq.capacity, eq.voltage].filter(Boolean).join(' • '),
         badge: 'Equipo del Cliente',
         badgeTone: 'emerald',
         group: `⭐ Equipos de ${selectedClient?.name || 'Cliente'}`,
@@ -651,10 +660,11 @@ export default function SalesQuoteIIModule({
     });
 
     otherEqs.forEach(eq => {
+      const cleanLabel = formatEquipmentNameOnly(eq) || formatEquipmentDisplay(eq);
       opts.push({
         id: `geq_${eq.id}`,
-        label: formatEquipmentDisplay(eq),
-        sublabel: [eq.name, eq.capacity, eq.voltage].filter(Boolean).join(' • '),
+        label: cleanLabel,
+        sublabel: [eq.serialNumber ? `Serie: ${eq.serialNumber}` : '', eq.name && eq.name !== cleanLabel ? eq.name : '', eq.capacity, eq.voltage].filter(Boolean).join(' • '),
         badge: eq.type || 'Equipo',
         badgeTone: 'slate',
         group: 'Catálogo General de Equipos',
@@ -681,6 +691,47 @@ export default function SalesQuoteIIModule({
 
     return opts;
   }, [equipment, inventory, selectedClientId, selectedClient]);
+
+  const serialOptions = useMemo<SmartComboboxOption<Equipment>[]>(() => {
+    const opts: SmartComboboxOption<Equipment>[] = [];
+    const seen = new Set<string>();
+    const clientEqs = selectedClientId ? equipment.filter(e => e.clientId === selectedClientId) : [];
+    const otherEqs = selectedClientId ? equipment.filter(e => e.clientId !== selectedClientId) : equipment;
+
+    clientEqs.forEach(eq => {
+      const sn = (eq.serialNumber || '').trim();
+      if (!sn || seen.has(sn.toLowerCase())) return;
+      seen.add(sn.toLowerCase());
+      opts.push({
+        id: `csn_${eq.id}`,
+        label: sn,
+        sublabel: [formatEquipmentNameOnly(eq), eq.capacity, eq.voltage].filter(Boolean).join(' • '),
+        badge: 'Equipo del Cliente',
+        badgeTone: 'emerald',
+        group: `⭐ Series de ${selectedClient?.name || 'Cliente'}`,
+        keywords: `${sn} ${eq.brand} ${eq.model} ${eq.name}`,
+        data: eq
+      });
+    });
+
+    otherEqs.forEach(eq => {
+      const sn = (eq.serialNumber || '').trim();
+      if (!sn || seen.has(sn.toLowerCase())) return;
+      seen.add(sn.toLowerCase());
+      opts.push({
+        id: `gsn_${eq.id}`,
+        label: sn,
+        sublabel: [formatEquipmentNameOnly(eq), eq.capacity, eq.voltage].filter(Boolean).join(' • '),
+        badge: eq.type || 'Catálogo',
+        badgeTone: 'slate',
+        group: 'Series Registradas en Catálogo',
+        keywords: `${sn} ${eq.brand} ${eq.model} ${eq.name}`,
+        data: eq
+      });
+    });
+
+    return opts;
+  }, [equipment, selectedClientId, selectedClient]);
 
   const plantOptions = useMemo<SmartComboboxOption<string>[]>(() => {
     const seen = new Set<string>();
@@ -792,9 +843,15 @@ export default function SalesQuoteIIModule({
   }, [selectedClient, quotes, customCatalogOptions]);
 
   const conceptOptions = useMemo<SmartComboboxOption<string>[]>(() => {
-    const eqTag = selectedEquipmentObj
-      ? `${formatCleanBrandModel(selectedEquipmentObj.brand, selectedEquipmentObj.model)}${selectedEquipmentObj.serialNumber ? ` SN ${selectedEquipmentObj.serialNumber}` : ''}`.trim()
-      : equipmentInput.trim() || 'compresor industrial';
+    const cleanEqName = selectedEquipmentObj
+      ? formatEquipmentNameOnly(selectedEquipmentObj)
+      : stripEmbeddedSerialFromText(equipmentInput.trim()).cleanText;
+    const activeSn = equipmentSerialInput.trim() || selectedEquipmentObj?.serialNumber?.trim() || '';
+    const eqTag = cleanEqName
+      ? `${cleanEqName}${activeSn ? ` SN ${activeSn}` : ''}`.trim()
+      : activeSn
+        ? `equipo SN ${activeSn}`
+        : 'compresor industrial';
 
     let presets: string[] = [];
     if (quoteTemplateType === 'preventivo_horas') {
@@ -861,7 +918,7 @@ export default function SalesQuoteIIModule({
     });
 
     return opts;
-  }, [selectedEquipmentObj, equipmentInput, quotes, quoteTemplateType, templatePresets, customCatalogOptions]);
+  }, [selectedEquipmentObj, equipmentInput, equipmentSerialInput, quotes, quoteTemplateType, templatePresets, customCatalogOptions]);
 
   interface CatalogItemPayload {
     description: string;
@@ -1124,6 +1181,7 @@ export default function SalesQuoteIIModule({
     if (!label) return false;
     const parsed = parseManualEquipmentText(label);
     const cleanName = formatCleanBrandModel(parsed.brand, parsed.model) || label;
+    const resolvedSerial = parsed.serialNumber || equipmentSerialInput.trim();
 
     const newEq: Equipment = {
       id: `eq_${Date.now()}`,
@@ -1132,7 +1190,7 @@ export default function SalesQuoteIIModule({
       name: cleanName,
       brand: parsed.brand,
       model: parsed.model || cleanName,
-      serialNumber: parsed.serialNumber,
+      serialNumber: resolvedSerial,
       oilType: 'Sintético S-460',
       capacity: '',
       filtersRequired: 'Kit estándar',
@@ -1155,11 +1213,89 @@ export default function SalesQuoteIIModule({
       saveToStorage('mvl_equipment', [newEq, ...localEq]);
     }
 
-    const displayLabel = formatEquipmentDisplay(newEq);
     setSelectedEquipmentObj(newEq);
-    setEquipmentInput(displayLabel);
+    setEquipmentInput(cleanName);
+    if (resolvedSerial) setEquipmentSerialInput(resolvedSerial);
     await persistEquipmentToSupabase(newEq);
-    showInlineSaveToast(`Equipo "${displayLabel}" registrado y guardado en Supabase (equipment).`);
+    showInlineSaveToast(`Equipo "${cleanName}"${resolvedSerial ? ` (Serie: ${resolvedSerial})` : ''} registrado y guardado en Supabase.`);
+    return true;
+  };
+
+  const handleQuickSaveEquipmentSerial = async (rawSerial: string): Promise<boolean> => {
+    const cleanSn = rawSerial.trim();
+    if (!cleanSn) return false;
+
+    const existingBySerial = equipment.find(
+      eq => (eq.serialNumber || '').trim().toLowerCase() === cleanSn.toLowerCase() &&
+        (!selectedClientId || eq.clientId === selectedClientId)
+    );
+    if (existingBySerial) {
+      setSelectedEquipmentObj(existingBySerial);
+      setEquipmentInput(formatEquipmentNameOnly(existingBySerial) || existingBySerial.name);
+      setEquipmentSerialInput(existingBySerial.serialNumber || cleanSn);
+      showInlineSaveToast(`Serie "${cleanSn}" vinculada al equipo existente "${formatEquipmentNameOnly(existingBySerial)}".`);
+      return true;
+    }
+
+    if (selectedEquipmentObj) {
+      const updatedEq: Equipment = {
+        ...selectedEquipmentObj,
+        serialNumber: cleanSn
+      };
+      if (setEquipment) {
+        setEquipment(prev => {
+          const next = prev.map(e => (e.id === updatedEq.id ? updatedEq : e));
+          saveToStorage('mvl_equipment', next);
+          return next;
+        });
+      } else {
+        const localEq = loadFromStorage<Equipment[]>('mvl_equipment', equipment);
+        saveToStorage('mvl_equipment', localEq.map(e => (e.id === updatedEq.id ? updatedEq : e)));
+      }
+      setSelectedEquipmentObj(updatedEq);
+      setEquipmentSerialInput(cleanSn);
+      await persistEquipmentToSupabase(updatedEq);
+      showInlineSaveToast(`Número de serie "${cleanSn}" guardado en "${formatEquipmentNameOnly(updatedEq)}" (Supabase).`);
+      return true;
+    }
+
+    const parsed = parseManualEquipmentText(equipmentInput.trim());
+    const cleanName = formatCleanBrandModel(parsed.brand, parsed.model) || equipmentInput.trim() || `Equipo SN ${cleanSn}`;
+    const newEq: Equipment = {
+      id: `eq_${Date.now()}`,
+      clientId: selectedClientId || 'general_catalog',
+      plantId: selectedClient?.plants?.[0]?.id || '',
+      name: cleanName,
+      brand: parsed.brand,
+      model: parsed.model || cleanName,
+      serialNumber: cleanSn,
+      oilType: 'Sintético S-460',
+      capacity: '',
+      filtersRequired: 'Kit estándar',
+      status: 'active',
+      lastMaintenance: new Date().toISOString().split('T')[0],
+      nextMaintenance: new Date(Date.now() + 90 * 86400000).toISOString().split('T')[0],
+      engineHours: 0,
+      type: 'compresor',
+      mode: 'venta'
+    };
+
+    if (setEquipment) {
+      setEquipment(prev => {
+        const next = [newEq, ...prev];
+        saveToStorage('mvl_equipment', next);
+        return next;
+      });
+    } else {
+      const localEq = loadFromStorage<Equipment[]>('mvl_equipment', equipment);
+      saveToStorage('mvl_equipment', [newEq, ...localEq]);
+    }
+
+    setSelectedEquipmentObj(newEq);
+    if (!equipmentInput.trim()) setEquipmentInput(cleanName);
+    setEquipmentSerialInput(cleanSn);
+    await persistEquipmentToSupabase(newEq);
+    showInlineSaveToast(`Número de serie "${cleanSn}" registrado y guardado en Supabase (equipment).`);
     return true;
   };
 
@@ -1298,7 +1434,12 @@ export default function SalesQuoteIIModule({
     const firstEq = equipment.find(eq => eq.clientId === found.id);
     if (firstEq) {
       setSelectedEquipmentObj(firstEq);
-      setEquipmentInput(formatEquipmentDisplay(firstEq));
+      setEquipmentInput(formatEquipmentNameOnly(firstEq));
+      setEquipmentSerialInput((firstEq.serialNumber || '').trim());
+    } else {
+      setSelectedEquipmentObj(null);
+      setEquipmentInput('');
+      setEquipmentSerialInput('');
     }
   };
 
@@ -1430,11 +1571,20 @@ export default function SalesQuoteIIModule({
       setCorporateSignature(q.corporateSignature);
     }
     if (q.equipmentDetails) {
-      setSelectedEquipmentObj(null);
-      setEquipmentInput(formatEquipmentDisplay(q.equipmentDetails));
+      const extractedSn =
+        (q.equipmentDetails.serialNumber || '').trim() ||
+        stripEmbeddedSerialFromText(q.equipmentDetails.model || '').serial ||
+        stripEmbeddedSerialFromText(q.equipmentDetails.brand || '').serial;
+      const matchedEq = extractedSn
+        ? equipment.find(eq => (eq.serialNumber || '').trim().toLowerCase() === extractedSn.toLowerCase()) || null
+        : null;
+      setSelectedEquipmentObj(matchedEq);
+      setEquipmentInput(formatEquipmentNameOnly(q.equipmentDetails));
+      setEquipmentSerialInput(extractedSn);
     } else {
       setSelectedEquipmentObj(null);
       setEquipmentInput('');
+      setEquipmentSerialInput('');
     }
     setActiveView('form');
   };
@@ -1506,6 +1656,7 @@ export default function SalesQuoteIIModule({
       issuerPartnerPhone: selectedPartner.phone,
       corporateSignature: corporateSignature || loadLocalUserSignature(usernameKey, activeLoggedUser),
       equipmentDetails: (() => {
+        const manualSerial = equipmentSerialInput.trim();
         if (selectedEquipmentObj) {
           const cleanBrand = stripEmbeddedSerialFromText(selectedEquipmentObj.brand || '').cleanText;
           const cleanModel = stripEmbeddedSerialFromText(selectedEquipmentObj.model || '').cleanText;
@@ -1514,18 +1665,18 @@ export default function SalesQuoteIIModule({
             equipmentType: selectedEquipmentObj.type === 'secador' ? 'Secador' : selectedEquipmentObj.type === 'aire_acondicionado' ? 'Aire Acondicionado' : selectedEquipmentObj.type === 'compresor' ? 'Compresor' : 'Otros',
             brand: isSame ? '' : cleanBrand,
             model: cleanModel || cleanBrand,
-            serialNumber: (selectedEquipmentObj.serialNumber || '').trim(),
+            serialNumber: manualSerial || (selectedEquipmentObj.serialNumber || '').trim(),
             capacity: selectedEquipmentObj.capacity,
             voltage: selectedEquipmentObj.voltage
           };
         }
-        if (equipmentInput.trim()) {
+        if (equipmentInput.trim() || manualSerial) {
           const parsed = parseManualEquipmentText(equipmentInput);
           return {
             equipmentType: 'Otros',
             brand: parsed.brand,
             model: parsed.model,
-            serialNumber: parsed.serialNumber
+            serialNumber: manualSerial || parsed.serialNumber
           };
         }
         return undefined;
@@ -1848,7 +1999,7 @@ export default function SalesQuoteIIModule({
               </div>
             </div>
 
-            {/* Smart Equipment, Plant & RFC Row */}
+            {/* Row 2: Smart Equipment, Serial Number (SN) & Plant */}
             <div>
               <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between">
                 <span>Equipo / Maquinaria (Opcional):</span>
@@ -1857,14 +2008,23 @@ export default function SalesQuoteIIModule({
               <SmartCombobox
                 value={equipmentInput}
                 onChange={val => {
+                  const parsed = stripEmbeddedSerialFromText(val);
                   setEquipmentInput(val);
-                  if (!val.trim() || (selectedEquipmentObj && val.trim() !== formatEquipmentDisplay(selectedEquipmentObj))) {
+                  if (parsed.serial && !equipmentSerialInput.trim()) {
+                    setEquipmentSerialInput(parsed.serial);
+                  }
+                  if (!val.trim()) {
+                    setSelectedEquipmentObj(null);
+                  } else if (selectedEquipmentObj && val.trim() !== formatEquipmentNameOnly(selectedEquipmentObj)) {
                     setSelectedEquipmentObj(null);
                   }
                 }}
                 onSelectOption={opt => {
                   if (opt.data?.eq) {
-                    setSelectedEquipmentObj(opt.data.eq);
+                    const eq = opt.data.eq;
+                    setSelectedEquipmentObj(eq);
+                    setEquipmentInput(formatEquipmentNameOnly(eq));
+                    setEquipmentSerialInput((eq.serialNumber || '').trim());
                   } else {
                     setSelectedEquipmentObj(null);
                   }
@@ -1876,6 +2036,44 @@ export default function SalesQuoteIIModule({
                 showSearchIcon
                 dropdownMinWidth={320}
                 inputClassName="font-bold text-slate-800 py-2"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between">
+                <span>Número de Serie (SN) del Equipo:</span>
+                <span className="text-[9px] font-bold text-emerald-700">Escribe + Enter = Guardar BD</span>
+              </label>
+              <SmartCombobox
+                value={equipmentSerialInput}
+                onChange={val => {
+                  setEquipmentSerialInput(val);
+                  const matched = equipment.find(
+                    eq =>
+                      (eq.serialNumber || '').trim().toLowerCase() === val.trim().toLowerCase() &&
+                      (!selectedClientId || eq.clientId === selectedClientId)
+                  );
+                  if (matched) {
+                    setSelectedEquipmentObj(matched);
+                    if (!equipmentInput.trim()) {
+                      setEquipmentInput(formatEquipmentNameOnly(matched));
+                    }
+                  }
+                }}
+                onSelectOption={opt => {
+                  if (opt.data) {
+                    const eq = opt.data;
+                    setSelectedEquipmentObj(eq);
+                    setEquipmentSerialInput((eq.serialNumber || '').trim());
+                    setEquipmentInput(formatEquipmentNameOnly(eq));
+                  }
+                }}
+                onCreateCustom={handleQuickSaveEquipmentSerial}
+                createEntityLabel="número de serie"
+                options={serialOptions}
+                placeholder="Ej. APF207379 (Buscar o escribir + Enter)"
+                dropdownMinWidth={300}
+                inputClassName="font-mono font-bold text-slate-800 py-2"
               />
             </div>
 
@@ -1900,6 +2098,7 @@ export default function SalesQuoteIIModule({
               />
             </div>
 
+            {/* Row 3: Auto-synced Client RFC, Email & Phone / WhatsApp */}
             <div>
               <label className="block text-[10px] font-black text-slate-600 uppercase mb-1">RFC del Cliente:</label>
               <input
@@ -1909,22 +2108,6 @@ export default function SalesQuoteIIModule({
                 onKeyDown={handleSaveClientRfcOnEnter}
                 placeholder="XAXX010101000 (Enter para guardar)"
                 className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg font-mono font-bold text-slate-800 outline-none focus:border-[#0196C1]"
-              />
-            </div>
-
-            {/* Row 3: Auto-synced Client Address, Email & Phone / WhatsApp */}
-            <div>
-              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between">
-                <span className="flex items-center gap-1"><Building2 className="w-3 h-3 text-[#0196C1]" /> Domicilio del Cliente:</span>
-                {selectedClient && <span className="text-[9px] font-bold text-emerald-700">Enter = Guardar BD</span>}
-              </label>
-              <input
-                type="text"
-                value={clientAddressInput}
-                onChange={e => setClientAddressInput(e.target.value)}
-                onKeyDown={e => handleSaveClientContactFieldOnEnter(e, 'address', clientAddressInput)}
-                placeholder="Calle, número, colonia, ciudad..."
-                className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg font-bold text-slate-800 outline-none focus:border-[#0196C1]"
               />
             </div>
 
@@ -1954,6 +2137,22 @@ export default function SalesQuoteIIModule({
                 onChange={e => setClientPhoneInput(e.target.value)}
                 onKeyDown={e => handleSaveClientContactFieldOnEnter(e, 'phone', clientPhoneInput)}
                 placeholder="Ej. 477 123 4567"
+                className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg font-bold text-slate-800 outline-none focus:border-[#0196C1]"
+              />
+            </div>
+
+            {/* Row 4: Full-width Auto-synced Client Address */}
+            <div className="sm:col-span-3">
+              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between">
+                <span className="flex items-center gap-1"><Building2 className="w-3 h-3 text-[#0196C1]" /> Domicilio del Cliente:</span>
+                {selectedClient && <span className="text-[9px] font-bold text-emerald-700">Enter = Guardar BD</span>}
+              </label>
+              <input
+                type="text"
+                value={clientAddressInput}
+                onChange={e => setClientAddressInput(e.target.value)}
+                onKeyDown={e => handleSaveClientContactFieldOnEnter(e, 'address', clientAddressInput)}
+                placeholder="Calle, número, colonia, ciudad..."
                 className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg font-bold text-slate-800 outline-none focus:border-[#0196C1]"
               />
             </div>
