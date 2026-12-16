@@ -494,36 +494,60 @@ export const QuoteFullDetailModal: React.FC<QuoteFullDetailModalProps> = ({
           )}
 
           {/* Totals Box */}
-          <div className="flex justify-end">
-            <div className="w-full sm:w-80 bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-1.5 text-xs">
-              <div className="flex justify-between text-slate-600">
-                <span>Subtotal:</span>
-                <span className="font-bold">
-                  ${(quote.subtotal || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {currency}
-                </span>
-              </div>
-              {quote.discountRequested && quote.discountRequested > 0 && (
-                <div className="flex justify-between text-emerald-700">
-                  <span>Descuento Comercial ({quote.discountRequested}%):</span>
-                  <span className="font-bold">
-                    -${(quote.discountAmount || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {currency}
-                  </span>
+          {(() => {
+            const discAmt =
+              Number(quote.discountAmount) ||
+              (quote.discountRequested && quote.discountRequested > 0
+                ? Number((((quote.subtotal || 0) / Math.max(0.01, 1 - quote.discountRequested / 100)) * (quote.discountRequested / 100)).toFixed(2))
+                : 0);
+            const hasDiscount = discAmt > 0;
+            const grossSubtotal = hasDiscount ? Number(((quote.subtotal || 0) + discAmt).toFixed(2)) : (quote.subtotal || 0);
+            const discountLabel =
+              quote.discountType === 'amount' || !quote.discountRequested
+                ? 'Descuento Aplicado:'
+                : `Descuento Comercial (${quote.discountRequested}%):`;
+
+            return (
+              <div className="flex justify-end">
+                <div className="w-full sm:w-80 bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-1.5 text-xs">
+                  {hasDiscount && (
+                    <>
+                      <div className="flex justify-between text-slate-600">
+                        <span>Subtotal Partidas:</span>
+                        <span className="font-bold">
+                          ${grossSubtotal.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {currency}
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-emerald-700 font-bold">
+                        <span>{discountLabel}</span>
+                        <span>
+                          -${discAmt.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {currency}
+                        </span>
+                      </div>
+                    </>
+                  )}
+                  <div className="flex justify-between text-slate-600">
+                    <span>{hasDiscount ? 'Subtotal Neto:' : 'Subtotal:'}</span>
+                    <span className="font-bold">
+                      ${(quote.subtotal || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {currency}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-slate-600">
+                    <span>IVA (16%):</span>
+                    <span className="font-bold">
+                      ${(quote.tax || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {currency}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-slate-900 font-black text-sm pt-2 border-t border-slate-200">
+                    <span>TOTAL:</span>
+                    <span className="text-[#0196C1]">
+                      ${(quote.total || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {currency}
+                    </span>
+                  </div>
                 </div>
-              )}
-              <div className="flex justify-between text-slate-600">
-                <span>IVA (16%):</span>
-                <span className="font-bold">
-                  ${(quote.tax || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {currency}
-                </span>
               </div>
-              <div className="flex justify-between text-slate-900 font-black text-sm pt-2 border-t border-slate-200">
-                <span>TOTAL:</span>
-                <span className="text-[#0196C1]">
-                  ${(quote.total || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {currency}
-                </span>
-              </div>
-            </div>
-          </div>
+            );
+          })()}
 
           {/* Scope Notes */}
           {quote.scopeNotes && quote.scopeNotes.trim() !== '' && (

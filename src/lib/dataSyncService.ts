@@ -634,6 +634,41 @@ export async function persistUserSignatureToSupabase(
 // ==========================================
 // 5. COTIZACIONES Y FORMATOS
 // ==========================================
+function unpackCorporateSignatureAndMeta(rawSig: any): {
+  signature?: any;
+  meta?: {
+    discountType?: 'percent' | 'amount';
+    discountRequested?: number;
+    discountAmount?: number;
+    clientAddress?: string;
+    whatsapp?: string;
+  };
+} {
+  if (!rawSig || typeof rawSig !== 'object') return {};
+  const { _quoteMeta, ...rest } = rawSig;
+  const hasSigFields = Object.keys(rest).length > 0 && Boolean(rest.name || rest.email || rest.department);
+  return {
+    signature: hasSigFields ? rest : undefined,
+    meta: _quoteMeta && typeof _quoteMeta === 'object' ? _quoteMeta : undefined
+  };
+}
+
+function packCorporateSignatureWithMeta(q: Quote): any {
+  const meta: Record<string, any> = {};
+  if (q.discountType) meta.discountType = q.discountType;
+  if (typeof q.discountRequested === 'number' && q.discountRequested > 0) meta.discountRequested = q.discountRequested;
+  if (typeof q.discountAmount === 'number' && q.discountAmount > 0) meta.discountAmount = q.discountAmount;
+  if (q.clientAddress || q.plantAddress) meta.clientAddress = q.clientAddress || q.plantAddress;
+  if (q.whatsapp || q.clientWhatsapp) meta.whatsapp = q.whatsapp || q.clientWhatsapp;
+
+  const hasMeta = Object.keys(meta).length > 0;
+  if (!q.corporateSignature && !hasMeta) return null;
+  return {
+    ...(q.corporateSignature || {}),
+    ...(hasMeta ? { _quoteMeta: meta } : {})
+  };
+}
+
 export async function fetchQuotesFromSupabase(): Promise<Quote[]> {
   try {
     const { data, error } = await supabase
@@ -651,13 +686,16 @@ export async function fetchQuotesFromSupabase(): Promise<Quote[]> {
         const parsedItems = Array.isArray(row.items_table) && row.items_table.length > 0
           ? row.items_table
           : (Array.isArray(row.items) ? row.items : []);
+        const { signature, meta } = unpackCorporateSignatureAndMeta(row.corporate_signature);
+        const resolvedAddress = row.plant_address || meta?.clientAddress || '';
+        const resolvedWhatsapp = row.whatsapp || meta?.whatsapp || '';
         return {
           id: row.id,
           folNum: row.fol_num || row.id,
           clientId: row.client_id || '',
           clientName: row.client_name || '',
           clientRfc: row.client_rfc || '',
-          clientAddress: row.plant_address || '',
+          clientAddress: resolvedAddress,
           date: row.quote_date || row.date || new Date().toISOString().split('T')[0],
           validUntil: row.valid_until || '',
           concept: row.concept || 'Cotización de Servicio y Refacciones',
@@ -665,17 +703,20 @@ export async function fetchQuotesFromSupabase(): Promise<Quote[]> {
           tax: Number(row.tax ?? row.vat) || 0,
           total: Number(row.total) || 0,
           currency: (row.currency as any) || 'MXN',
+          discountType: meta?.discountType,
+          discountRequested: meta?.discountRequested ?? (row.discount_requested ? Number(row.discount_requested) : undefined),
+          discountAmount: meta?.discountAmount,
           status: (row.status as any) || 'pendiente_revision',
           itemsTable: parsedItems,
           items: parsedItems,
           agentName: row.agent_name || '',
           plantName: row.plant_name || '',
-          plantAddress: row.plant_address || '',
+          plantAddress: resolvedAddress,
           contactName: row.contact_name || '',
           contactRole: row.contact_role || '',
           contactEmail: row.contact_email || '',
           clientEmail: row.contact_email || '',
-          whatsapp: row.whatsapp || '',
+          whatsapp: resolvedWhatsapp,
           issuerPartnerId: row.issuer_partner_id || 'partner_1',
           issuerPartnerBusinessName: row.issuer_partner_business_name || '',
           issuerPartnerName: row.issuer_partner_name || '',
@@ -685,9 +726,7 @@ export async function fetchQuotesFromSupabase(): Promise<Quote[]> {
           deliveryLeadTime: row.delivery_lead_time || '',
           commercialConditions: row.commercial_conditions || undefined,
           scopeNotes: row.scope_notes || undefined,
-          corporateSignature: row.corporate_signature && typeof row.corporate_signature === 'object'
-            ? row.corporate_signature
-            : undefined,
+          corporateSignature: signature,
           equipmentDetails: row.equipment_details && typeof row.equipment_details === 'object' && Object.keys(row.equipment_details).length > 0
             ? row.equipment_details
             : undefined,
@@ -719,12 +758,17 @@ export async function fetchQuotesIIFromSupabase(): Promise<Quote[]> {
     if (data && data.length > 0) {
       return data.map(row => {
         const parsedItems = Array.isArray(row.items_table) ? row.items_table : [];
+        const { signature, meta } = unpackCorporateSignatureAndMeta(row.corporate_signature);
+        const resolvedAddress = row.plant_address || meta?.clientAddress || '';
+        const resolvedWhatsapp = row.whatsapp || meta?.whatsapp || '';
         return {
           id: row.id,
           folNum: row.fol_num || row.id,
           clientId: row.client_id || '',
           clientName: row.client_name || '',
           clientRfc: row.client_rfc || '',
+          clientAddress: resolvedAddress,
+          plantAddress: resolvedAddress,
           date: row.date || new Date().toISOString().split('T')[0],
           validUntil: row.valid_until || '',
           concept: row.concept || '',
@@ -732,6 +776,9 @@ export async function fetchQuotesIIFromSupabase(): Promise<Quote[]> {
           tax: Number(row.tax) || 0,
           total: Number(row.total) || 0,
           currency: (row.currency as any) || 'MXN',
+          discountType: meta?.discountType,
+          discountRequested: meta?.discountRequested,
+          discountAmount: meta?.discountAmount,
           status: (row.status as any) || 'pendiente_revision',
           itemsTable: parsedItems,
           items: parsedItems,
@@ -740,6 +787,7 @@ export async function fetchQuotesIIFromSupabase(): Promise<Quote[]> {
           contactName: row.contact_name || '',
           contactEmail: row.contact_email || '',
           clientEmail: row.contact_email || '',
+          whatsapp: resolvedWhatsapp,
           issuerPartnerId: row.issuer_partner_id || 'partner_1',
           issuerPartnerBusinessName: row.issuer_partner_business_name || '',
           issuerPartnerName: row.issuer_partner_name || '',
@@ -749,9 +797,7 @@ export async function fetchQuotesIIFromSupabase(): Promise<Quote[]> {
           deliveryLeadTime: row.delivery_lead_time || '',
           commercialConditions: row.commercial_conditions || undefined,
           scopeNotes: row.scope_notes || undefined,
-          corporateSignature: row.corporate_signature && typeof row.corporate_signature === 'object'
-            ? row.corporate_signature
-            : undefined,
+          corporateSignature: signature,
           equipmentDetails: row.equipment_details && typeof row.equipment_details === 'object' && Object.keys(row.equipment_details).length > 0
             ? row.equipment_details
             : undefined,
@@ -873,6 +919,7 @@ export async function persistQuoteToSupabase(q: Quote): Promise<boolean> {
         tax: Number(q.tax) || 0,
         total: Number(q.total) || 0,
         currency: q.currency || 'MXN',
+        discount_requested: typeof q.discountRequested === 'number' && q.discountRequested > 0 ? q.discountRequested : null,
         status: q.status || 'pendiente_revision',
         quote_category: q.quoteCategory || 'standard',
         agent_name: q.agentName || null,
@@ -885,7 +932,7 @@ export async function persistQuoteToSupabase(q: Quote): Promise<boolean> {
         issuer_partner_business_name: q.issuerPartnerBusinessName || null,
         issuer_partner_address: q.issuerPartnerAddress || null,
         issuer_partner_phone: q.issuerPartnerPhone || null,
-        corporate_signature: q.corporateSignature || null,
+        corporate_signature: packCorporateSignatureWithMeta(q),
         equipment_details: q.equipmentDetails || null
       };
       if (opts.useDateCol) {
@@ -994,7 +1041,7 @@ export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
       issuer_partner_phone: q.issuerPartnerPhone || null,
       agent_signature_url: q.agentSignatureUrl || null,
       issuer_signature_url: q.issuerSignatureUrl || null,
-      corporate_signature: q.corporateSignature || null,
+      corporate_signature: packCorporateSignatureWithMeta(q),
       equipment_details: q.equipmentDetails || null,
       items_table: q.itemsTable || q.items || []
     });

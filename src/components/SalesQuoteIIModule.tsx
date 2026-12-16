@@ -378,7 +378,11 @@ export default function SalesQuoteIIModule({
   const [selectedClientId, setSelectedClientId] = useState('');
   const [clientNameInput, setClientNameInput] = useState('');
   const [clientRfcInput, setClientRfcInput] = useState('');
+  const [clientAddressInput, setClientAddressInput] = useState('');
   const [contactEmailInput, setContactEmailInput] = useState('');
+  const [clientPhoneInput, setClientPhoneInput] = useState('');
+  const [discountType, setDiscountType] = useState<'percent' | 'amount'>('percent');
+  const [discountValue, setDiscountValue] = useState<number>(0);
   const selectedClient = selectedClientId ? clients.find(c => c.id === selectedClientId) : undefined;
 
   const [equipmentInput, setEquipmentInput] = useState('');
@@ -407,15 +411,16 @@ export default function SalesQuoteIIModule({
       name: newClientName.trim(),
       companyName: newClientName.trim(),
       rfc: newClientRfc.trim().toUpperCase() || 'XAXX010101000',
-      email: newClientEmail.trim() || 'contacto@cliente.com',
-      phone: newClientPhone.trim() || '4770000000',
+      email: newClientEmail.trim() || '',
+      phone: newClientPhone.trim() || '',
+      whatsapp: newClientPhone.trim() || '',
       city: newClientCity.trim() || 'León, Gto.',
       address: newClientAddress.trim() || '',
       postalCode: newClientPostalCode.trim() || '',
       industryGiro: newClientIndustry.trim() || 'Industrial',
       giro: newClientIndustry.trim() || 'Industrial',
       plants: [{ id: `p_${Date.now()}`, name: newClientPlant.trim() || 'Planta Principal', address: newClientAddress.trim() || newClientCity.trim() || 'León, Gto.', city: newClientCity.trim() || 'León, Gto.' }],
-      contacts: [{ name: newClientContact.trim() || 'Gerencia de Mantenimiento', role: 'Gerente', phone: newClientPhone.trim(), email: newClientEmail.trim() }]
+      contacts: [{ name: newClientContact.trim() || 'Gerencia de Mantenimiento', role: 'Gerente', phone: newClientPhone.trim(), email: newClientEmail.trim(), isMainContact: true }]
     };
 
     const updatedClients = [created, ...clients];
@@ -426,7 +431,9 @@ export default function SalesQuoteIIModule({
     setSelectedClientId(created.id);
     setClientNameInput(created.name);
     setClientRfcInput(created.rfc);
-    if (created.contacts[0]?.email) setContactEmailInput(created.contacts[0].email);
+    setClientAddressInput([created.address, created.city].filter(Boolean).join(', '));
+    setContactEmailInput(created.contacts[0]?.email || created.email || '');
+    setClientPhoneInput(created.whatsapp || created.phone || created.contacts[0]?.phone || '');
     if (created.plants[0]?.name) setPlantName(created.plants[0].name);
     if (created.contacts[0]?.name) setContactName(created.contacts[0].name);
     showInlineSaveToast(`Cliente "${created.name}" registrado y guardado en Supabase.`);
@@ -592,7 +599,11 @@ export default function SalesQuoteIIModule({
     setSelectedClientId('');
     setClientNameInput('');
     setClientRfcInput('');
+    setClientAddressInput('');
     setContactEmailInput('');
+    setClientPhoneInput('');
+    setDiscountType('percent');
+    setDiscountValue(0);
     setEquipmentInput('');
     setSelectedEquipmentObj(null);
     setQuoteConcept('');
@@ -724,9 +735,9 @@ export default function SalesQuoteIIModule({
     return opts;
   }, [selectedClient, quotes, customCatalogOptions]);
 
-  const contactOptions = useMemo<SmartComboboxOption<{ name: string; email?: string; role?: string }>[]>(() => {
+  const contactOptions = useMemo<SmartComboboxOption<{ name: string; email?: string; phone?: string; role?: string }>[]>(() => {
     const seen = new Set<string>();
-    const opts: SmartComboboxOption<{ name: string; email?: string; role?: string }>[] = [];
+    const opts: SmartComboboxOption<{ name: string; email?: string; phone?: string; role?: string }>[] = [];
 
     if (selectedClient?.contacts && selectedClient.contacts.length > 0) {
       selectedClient.contacts.forEach((ct, idx) => {
@@ -741,7 +752,7 @@ export default function SalesQuoteIIModule({
             badgeTone: ct.isMainContact ? 'emerald' : 'sky',
             group: 'Contactos del Cliente',
             keywords: `${ct.role || ''} ${ct.email || ''} ${ct.phone || ''}`,
-            data: { name: ct.name, email: ct.email, role: ct.role }
+            data: { name: ct.name, email: ct.email, phone: ct.phone, role: ct.role }
           });
         }
       });
@@ -759,7 +770,7 @@ export default function SalesQuoteIIModule({
             badge: 'Catálogo BD',
             badgeTone: 'sky',
             group: 'Contactos Guardados',
-            data: { name: o.label, email: o.metadata?.email }
+            data: { name: o.label, email: o.metadata?.email, phone: o.metadata?.phone }
           });
         }
       });
@@ -772,7 +783,7 @@ export default function SalesQuoteIIModule({
           label: q.contactName,
           sublabel: q.contactEmail || q.clientName,
           group: 'Contactos Recientes',
-          data: { name: q.contactName, email: q.contactEmail }
+          data: { name: q.contactName, email: q.contactEmail, phone: q.whatsapp }
         });
       }
     });
@@ -1012,17 +1023,17 @@ export default function SalesQuoteIIModule({
       companyName: name,
       rfc: clientRfcInput.trim().toUpperCase() || '',
       email: contactEmailInput.trim() || '',
-      phone: '',
-      whatsapp: '',
+      phone: clientPhoneInput.trim() || '',
+      whatsapp: clientPhoneInput.trim() || '',
       city: 'León, Gto.',
-      address: '',
+      address: clientAddressInput.trim() || '',
       giro: 'Industrial',
       industryGiro: 'Industrial',
       plants: plantName.trim()
-        ? [{ id: `p_${Date.now()}`, name: plantName.trim(), address: '', city: 'León, Gto.' }]
+        ? [{ id: `p_${Date.now()}`, name: plantName.trim(), address: clientAddressInput.trim(), city: 'León, Gto.' }]
         : [],
       contacts: contactName.trim()
-        ? [{ name: contactName.trim(), role: 'Contacto', phone: '', email: contactEmailInput.trim(), isMainContact: true }]
+        ? [{ name: contactName.trim(), role: 'Contacto', phone: clientPhoneInput.trim(), email: contactEmailInput.trim(), isMainContact: true }]
         : []
     };
 
@@ -1244,21 +1255,57 @@ export default function SalesQuoteIIModule({
     showInlineSaveToast(`RFC "${cleanRfc}" actualizado en "${selectedClient.name}" (Supabase).`);
   };
 
-  const handleSelectClientOption = (opt: SmartComboboxOption<Client>) => {
-    const found = opt.data;
-    if (!found) return;
+  const handleSaveClientContactFieldOnEnter = async (
+    e: React.KeyboardEvent<HTMLInputElement>,
+    field: 'address' | 'email' | 'phone',
+    rawValue: string
+  ) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const cleanVal = rawValue.trim();
+    if (!cleanVal || !selectedClient) return;
+    const updatedClient: Client = {
+      ...selectedClient,
+      ...(field === 'address' ? { address: cleanVal } : {}),
+      ...(field === 'email' ? { email: cleanVal } : {}),
+      ...(field === 'phone' ? { phone: cleanVal, whatsapp: cleanVal } : {})
+    };
+    const updatedClients = clients.map(c => (c.id === updatedClient.id ? updatedClient : c));
+    setAllClients(updatedClients);
+    saveToStorage('mvl_clients', updatedClients);
+    setClients(updatedClients);
+    await persistClientToSupabase(updatedClient);
+    const labelMap = { address: 'Domicilio', email: 'Correo electrónico', phone: 'Teléfono / WhatsApp' };
+    showInlineSaveToast(`${labelMap[field]} actualizado en "${selectedClient.name}" (Supabase).`);
+  };
+
+  const applySelectedClientData = (found: Client) => {
     setSelectedClientId(found.id);
     setClientNameInput(found.name);
     setClientRfcInput(found.rfc || '');
-    setPlantName(found.plants?.[0]?.name || found.city || 'Planta Principal');
-    setContactName(found.contacts?.[0]?.name || found.name);
-    setContactEmailInput(found.contacts?.[0]?.email || found.email || '');
+    const firstPlant = found.plants?.[0];
+    setPlantName(firstPlant?.name || found.city || '');
+    const buildAddr = (addr?: string, city?: string) =>
+      [addr?.trim(), city?.trim()].filter(Boolean).join(', ');
+    setClientAddressInput(
+      buildAddr(firstPlant?.address, firstPlant?.city) || buildAddr(found.address, found.city)
+    );
+    const mainContact = found.contacts?.find(c => c.isMainContact) || found.contacts?.[0];
+    setContactName(mainContact?.name || '');
+    setContactEmailInput(mainContact?.email || found.email || '');
+    setClientPhoneInput(found.whatsapp || mainContact?.phone || found.phone || '');
 
     const firstEq = equipment.find(eq => eq.clientId === found.id);
     if (firstEq) {
       setSelectedEquipmentObj(firstEq);
       setEquipmentInput(formatEquipmentDisplay(firstEq));
     }
+  };
+
+  const handleSelectClientOption = (opt: SmartComboboxOption<Client>) => {
+    const found = opt.data;
+    if (!found) return;
+    applySelectedClientData(found);
   };
 
   const handleApplyCatalogItemToRow = (index: number, payload: CatalogItemPayload) => {
@@ -1293,10 +1340,21 @@ export default function SalesQuoteIIModule({
     }
   };
 
-  // Calculations
-  const calculatedSubtotal = useMemo(() => items.reduce((acc, it) => acc + (it.total || 0), 0), [items]);
-  const calculatedTax = useMemo(() => calculatedSubtotal * 0.16, [calculatedSubtotal]);
-  const calculatedTotal = useMemo(() => calculatedSubtotal + calculatedTax, [calculatedSubtotal, calculatedTax]);
+  // Calculations (with manual % or fixed $ discount)
+  const calculatedRawSubtotal = useMemo(() => items.reduce((acc, it) => acc + (it.total || 0), 0), [items]);
+  const calculatedDiscountAmount = useMemo(() => {
+    const val = Math.max(0, Number(discountValue) || 0);
+    if (discountType === 'amount') {
+      return Number(Math.min(calculatedRawSubtotal, val).toFixed(2));
+    }
+    return Number(((calculatedRawSubtotal * Math.min(100, val)) / 100).toFixed(2));
+  }, [calculatedRawSubtotal, discountType, discountValue]);
+  const calculatedSubtotal = useMemo(
+    () => Number(Math.max(0, calculatedRawSubtotal - calculatedDiscountAmount).toFixed(2)),
+    [calculatedRawSubtotal, calculatedDiscountAmount]
+  );
+  const calculatedTax = useMemo(() => Number((calculatedSubtotal * 0.16).toFixed(2)), [calculatedSubtotal]);
+  const calculatedTotal = useMemo(() => Number((calculatedSubtotal + calculatedTax).toFixed(2)), [calculatedSubtotal, calculatedTax]);
 
   // Add Item (all fields start completely blank until user types or selects from catalog)
   const handleAddItem = () => {
@@ -1342,12 +1400,24 @@ export default function SalesQuoteIIModule({
     setAgentName(q.agentName || loggedUserName);
     setClientNameInput(q.clientName);
     setClientRfcInput(q.clientRfc || '');
-    setContactEmailInput(q.contactEmail || '');
+    setClientAddressInput(q.clientAddress || q.plantAddress || '');
+    setContactEmailInput(q.contactEmail || q.clientEmail || '');
+    setClientPhoneInput(q.whatsapp || q.clientWhatsapp || '');
     setPlantName(q.plantName || '');
     setContactName(q.contactName || '');
     setDeliveryTimeInput(q.deliveryLeadTime || '');
     setCommercialTermsInput(q.commercialConditions || DEFAULT_COMMERCIAL_TERMS);
     setScopeNotesInput(q.scopeNotes || DEFAULT_SCOPE_NOTES);
+    if (q.discountType === 'amount' || (q.discountAmount && !q.discountRequested)) {
+      setDiscountType('amount');
+      setDiscountValue(Number(q.discountAmount) || 0);
+    } else if (q.discountRequested && q.discountRequested > 0) {
+      setDiscountType('percent');
+      setDiscountValue(Number(q.discountRequested) || 0);
+    } else {
+      setDiscountType('percent');
+      setDiscountValue(0);
+    }
     if (q.itemsTable && q.itemsTable.length > 0) {
       setItems(q.itemsTable);
     } else if (q.items && q.items.length > 0) {
@@ -1405,14 +1475,21 @@ export default function SalesQuoteIIModule({
       tax: calculatedTax,
       total: calculatedTotal,
       currency: quoteCurrency,
+      discountType: calculatedDiscountAmount > 0 ? discountType : undefined,
+      discountRequested: discountType === 'percent' && discountValue > 0 ? Math.min(100, discountValue) : undefined,
+      discountAmount: calculatedDiscountAmount > 0 ? calculatedDiscountAmount : undefined,
       status: 'pendiente_revision', // Every quote created/updated in Ventas MUST be authorized by Admin
       quoteCategory: 'personalizado',
       agentName: agentName || selectedPartner?.name || loggedUserName,
       plantName: plantName.trim() || undefined,
+      plantAddress: clientAddressInput.trim() || undefined,
+      clientAddress: clientAddressInput.trim() || selectedClient?.address || undefined,
       clientRfc: clientRfcInput.trim() || selectedClient?.rfc || '',
       contactName: contactName.trim() || undefined,
       contactEmail: contactEmailInput.trim() || selectedClient?.contacts?.[0]?.email || selectedClient?.email || undefined,
+      clientEmail: contactEmailInput.trim() || selectedClient?.contacts?.[0]?.email || selectedClient?.email || undefined,
       whatsapp:
+        clientPhoneInput.trim() ||
         selectedClient?.whatsapp ||
         selectedClient?.contacts?.find(c => c.name?.toLowerCase() === contactName.trim().toLowerCase())?.phone ||
         selectedClient?.contacts?.[0]?.phone ||
@@ -1724,7 +1801,11 @@ export default function SalesQuoteIIModule({
                 onChange={val => {
                   setClientNameInput(val);
                   const exact = clients.find(c => c.name.toLowerCase() === val.trim().toLowerCase());
-                  setSelectedClientId(exact ? exact.id : '');
+                  if (exact) {
+                    applySelectedClientData(exact);
+                  } else {
+                    setSelectedClientId('');
+                  }
                 }}
                 onSelectOption={handleSelectClientOption}
                 onCreateCustom={handleQuickCreateClient}
@@ -1803,6 +1884,14 @@ export default function SalesQuoteIIModule({
               <SmartCombobox
                 value={plantName}
                 onChange={setPlantName}
+                onSelectOption={opt => {
+                  const matchedPlant = selectedClient?.plants?.find(
+                    p => p.name.trim().toLowerCase() === (opt.label || '').trim().toLowerCase()
+                  );
+                  if (matchedPlant && (matchedPlant.address || matchedPlant.city)) {
+                    setClientAddressInput([matchedPlant.address, matchedPlant.city].filter(Boolean).join(', '));
+                  }
+                }}
                 onCreateCustom={handleQuickCreatePlant}
                 createEntityLabel="planta"
                 options={plantOptions}
@@ -1820,6 +1909,52 @@ export default function SalesQuoteIIModule({
                 onKeyDown={handleSaveClientRfcOnEnter}
                 placeholder="XAXX010101000 (Enter para guardar)"
                 className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg font-mono font-bold text-slate-800 outline-none focus:border-[#0196C1]"
+              />
+            </div>
+
+            {/* Row 3: Auto-synced Client Address, Email & Phone / WhatsApp */}
+            <div>
+              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between">
+                <span className="flex items-center gap-1"><Building2 className="w-3 h-3 text-[#0196C1]" /> Domicilio del Cliente:</span>
+                {selectedClient && <span className="text-[9px] font-bold text-emerald-700">Enter = Guardar BD</span>}
+              </label>
+              <input
+                type="text"
+                value={clientAddressInput}
+                onChange={e => setClientAddressInput(e.target.value)}
+                onKeyDown={e => handleSaveClientContactFieldOnEnter(e, 'address', clientAddressInput)}
+                placeholder="Calle, número, colonia, ciudad..."
+                className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg font-bold text-slate-800 outline-none focus:border-[#0196C1]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between">
+                <span className="flex items-center gap-1"><Mail className="w-3 h-3 text-[#0196C1]" /> Correo Electrónico:</span>
+                {selectedClient && <span className="text-[9px] font-bold text-emerald-700">Enter = Guardar BD</span>}
+              </label>
+              <input
+                type="email"
+                value={contactEmailInput}
+                onChange={e => setContactEmailInput(e.target.value)}
+                onKeyDown={e => handleSaveClientContactFieldOnEnter(e, 'email', contactEmailInput)}
+                placeholder="correo@empresa.com"
+                className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg font-bold text-slate-800 outline-none focus:border-[#0196C1]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between">
+                <span className="flex items-center gap-1"><Phone className="w-3 h-3 text-emerald-600" /> Teléfono / WhatsApp:</span>
+                {selectedClient && <span className="text-[9px] font-bold text-emerald-700">Enter = Guardar BD</span>}
+              </label>
+              <input
+                type="tel"
+                value={clientPhoneInput}
+                onChange={e => setClientPhoneInput(e.target.value)}
+                onKeyDown={e => handleSaveClientContactFieldOnEnter(e, 'phone', clientPhoneInput)}
+                placeholder="Ej. 477 123 4567"
+                className="w-full text-xs p-2 bg-white border border-slate-200 rounded-lg font-bold text-slate-800 outline-none focus:border-[#0196C1]"
               />
             </div>
           </div>
@@ -1864,6 +1999,7 @@ export default function SalesQuoteIIModule({
                 onChange={setContactName}
                 onSelectOption={opt => {
                   if (opt.data?.email) setContactEmailInput(opt.data.email);
+                  if (opt.data?.phone) setClientPhoneInput(opt.data.phone);
                 }}
                 onCreateCustom={handleQuickCreateContact}
                 createEntityLabel="contacto"
@@ -2088,10 +2224,85 @@ export default function SalesQuoteIIModule({
                 />
               </div>
 
+              {/* Manual Discount Control (% or Fixed $) */}
+              <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-[10px] font-black text-slate-700 uppercase">Descuento Manual (Opcional):</label>
+                  <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden bg-slate-100 p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDiscountType('percent');
+                        setDiscountValue(0);
+                      }}
+                      className={`px-2 py-0.5 text-[10px] font-black rounded-md cursor-pointer transition-colors ${
+                        discountType === 'percent' ? 'bg-[#0196C1] text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      % Porcentaje
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDiscountType('amount');
+                        setDiscountValue(0);
+                      }}
+                      className={`px-2 py-0.5 text-[10px] font-black rounded-md cursor-pointer transition-colors ${
+                        discountType === 'amount' ? 'bg-[#0196C1] text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      $ Monto Fijo
+                    </button>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 focus-within:border-[#0196C1]">
+                    {discountType === 'amount' && <span className="text-xs font-black text-slate-500">$</span>}
+                    <input
+                      type="number"
+                      min={0}
+                      max={discountType === 'percent' ? 100 : calculatedRawSubtotal || undefined}
+                      step="any"
+                      placeholder="0"
+                      value={discountValue || ''}
+                      onChange={e => {
+                        const v = Math.max(0, Number(e.target.value) || 0);
+                        setDiscountValue(discountType === 'percent' ? Math.min(100, v) : v);
+                      }}
+                      className="w-24 text-xs text-center font-black text-slate-800 outline-none bg-transparent"
+                    />
+                    <span className="text-xs font-black text-slate-500">
+                      {discountType === 'percent' ? '%' : quoteCurrency}
+                    </span>
+                  </div>
+                  <span className="text-[10px] text-slate-500">
+                    {calculatedDiscountAmount > 0
+                      ? `-$${calculatedDiscountAmount.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${quoteCurrency}`
+                      : 'Sin descuento'}
+                  </span>
+                </div>
+              </div>
+
               {/* Financial Totals */}
               <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-1 text-xs">
+                {calculatedDiscountAmount > 0 && (
+                  <>
+                    <div className="flex justify-between text-slate-600">
+                      <span>Subtotal Partidas:</span>
+                      <span className="font-bold">${calculatedRawSubtotal.toLocaleString('es-MX', { minimumFractionDigits: 2 })} {quoteCurrency}</span>
+                    </div>
+                    <div className="flex justify-between text-emerald-700 font-bold">
+                      <span>
+                        {discountType === 'percent' && discountValue > 0
+                          ? `Descuento (${Math.min(100, discountValue)}%):`
+                          : 'Descuento Aplicado:'}
+                      </span>
+                      <span>-${calculatedDiscountAmount.toLocaleString('es-MX', { minimumFractionDigits: 2 })} {quoteCurrency}</span>
+                    </div>
+                  </>
+                )}
                 <div className="flex justify-between text-slate-600">
-                  <span>Subtotal:</span>
+                  <span>{calculatedDiscountAmount > 0 ? 'Subtotal Neto:' : 'Subtotal:'}</span>
                   <span className="font-bold">${calculatedSubtotal.toLocaleString('es-MX', { minimumFractionDigits: 2 })} {quoteCurrency}</span>
                 </div>
                 <div className="flex justify-between text-slate-600">

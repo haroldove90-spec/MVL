@@ -57,7 +57,15 @@ export const AdminQuoteEditorModal: React.FC<AdminQuoteEditorModalProps> = ({
   const [concept, setConcept] = useState(quote.concept || '');
   const [deliveryLeadTime, setDeliveryLeadTime] = useState(quote.deliveryLeadTime || '');
   const [currency, setCurrency] = useState<'MXN' | 'USD'>(quote.currency || 'MXN');
-  const [discountPercent, setDiscountPercent] = useState<number>(quote.discountRequested || 0);
+  const [discountType, setDiscountType] = useState<'percent' | 'amount'>(
+    quote.discountType || (quote.discountAmount && !quote.discountRequested ? 'amount' : 'percent')
+  );
+  const [discountValue, setDiscountValue] = useState<number>(() => {
+    if (quote.discountType === 'amount' || (quote.discountAmount && !quote.discountRequested)) {
+      return Number(quote.discountAmount) || 0;
+    }
+    return Number(quote.discountRequested) || 0;
+  });
   const [selectedPartnerId, setSelectedPartnerId] = useState<string>(quote.issuerPartnerId || issuerPartners[0]?.id || '');
 
   const [eqType, setEqType] = useState<'Compresor' | 'Secador' | 'Aire Acondicionado' | 'Otros'>(
@@ -81,12 +89,16 @@ export const AdminQuoteEditorModal: React.FC<AdminQuoteEditorModalProps> = ({
     () => items.reduce((sum, it) => sum + (Number(it.total) || 0), 0),
     [items]
   );
-  const discountAmount = useMemo(
-    () => Number(((rawSubtotal * (Number(discountPercent) || 0)) / 100).toFixed(2)),
-    [rawSubtotal, discountPercent]
-  );
+  const discountAmount = useMemo(() => {
+    const val = Math.max(0, Number(discountValue) || 0);
+    if (discountType === 'amount') {
+      return Number(Math.min(rawSubtotal, val).toFixed(2));
+    }
+    const clampedPct = Math.min(100, val);
+    return Number(((rawSubtotal * clampedPct) / 100).toFixed(2));
+  }, [rawSubtotal, discountType, discountValue]);
   const subtotal = useMemo(
-    () => Number((rawSubtotal - discountAmount).toFixed(2)),
+    () => Number(Math.max(0, rawSubtotal - discountAmount).toFixed(2)),
     [rawSubtotal, discountAmount]
   );
   const tax = useMemo(() => Number((subtotal * 0.16).toFixed(2)), [subtotal]);
@@ -150,7 +162,8 @@ export const AdminQuoteEditorModal: React.FC<AdminQuoteEditorModalProps> = ({
       concept: concept.trim() || quote.concept,
       deliveryLeadTime: deliveryLeadTime.trim() || undefined,
       currency,
-      discountRequested: discountPercent > 0 ? discountPercent : undefined,
+      discountType: discountAmount > 0 ? discountType : undefined,
+      discountRequested: discountType === 'percent' && discountValue > 0 ? Math.min(100, discountValue) : undefined,
       discountAmount: discountAmount > 0 ? discountAmount : undefined,
       subtotal,
       tax,
@@ -548,30 +561,75 @@ export const AdminQuoteEditorModal: React.FC<AdminQuoteEditorModalProps> = ({
 
             {/* Live Totals & Discount */}
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4 pt-1">
-              <div className="w-full sm:w-56">
-                <label className="block text-[10px] font-black text-slate-600 uppercase mb-1">Descuento Comercial (%):</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={100}
-                  step="any"
-                  value={discountPercent}
-                  onChange={e => setDiscountPercent(Number(e.target.value) || 0)}
-                  className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 outline-none focus:border-[#0196C1]"
-                />
+              <div className="w-full sm:w-64 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-[10px] font-black text-slate-600 uppercase">Descuento Manual:</label>
+                  <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden bg-slate-100 p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDiscountType('percent');
+                        setDiscountValue(0);
+                      }}
+                      className={`px-2 py-0.5 text-[10px] font-black rounded-md cursor-pointer transition-colors ${
+                        discountType === 'percent' ? 'bg-[#0196C1] text-white' : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      % Porcentaje
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDiscountType('amount');
+                        setDiscountValue(0);
+                      }}
+                      className={`px-2 py-0.5 text-[10px] font-black rounded-md cursor-pointer transition-colors ${
+                        discountType === 'amount' ? 'bg-[#0196C1] text-white' : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      $ Monto Fijo
+                    </button>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 focus-within:border-[#0196C1]">
+                  {discountType === 'amount' && <span className="text-xs font-black text-slate-500">$</span>}
+                  <input
+                    type="number"
+                    min={0}
+                    max={discountType === 'percent' ? 100 : rawSubtotal || undefined}
+                    step="any"
+                    value={discountValue || ''}
+                    placeholder="0"
+                    onChange={e => setDiscountValue(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full text-xs py-1 bg-transparent font-bold text-slate-800 outline-none"
+                  />
+                  <span className="text-xs font-black text-slate-500">
+                    {discountType === 'percent' ? '%' : currency}
+                  </span>
+                </div>
               </div>
 
               <div className="w-full sm:w-80 bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-1 text-xs">
+                {discountAmount > 0 && (
+                  <>
+                    <div className="flex justify-between text-slate-600">
+                      <span>Subtotal Partidas:</span>
+                      <span className="font-bold">${rawSubtotal.toLocaleString('es-MX', { minimumFractionDigits: 2 })} {currency}</span>
+                    </div>
+                    <div className="flex justify-between text-emerald-700 font-bold">
+                      <span>
+                        {discountType === 'percent' && discountValue > 0
+                          ? `Descuento (${Math.min(100, discountValue)}%):`
+                          : 'Descuento Aplicado:'}
+                      </span>
+                      <span>-${discountAmount.toLocaleString('es-MX', { minimumFractionDigits: 2 })} {currency}</span>
+                    </div>
+                  </>
+                )}
                 <div className="flex justify-between text-slate-600">
-                  <span>Subtotal:</span>
+                  <span>{discountAmount > 0 ? 'Subtotal Neto:' : 'Subtotal:'}</span>
                   <span className="font-bold">${subtotal.toLocaleString('es-MX', { minimumFractionDigits: 2 })} {currency}</span>
                 </div>
-                {discountPercent > 0 && (
-                  <div className="flex justify-between text-emerald-700">
-                    <span>Descuento ({discountPercent}%):</span>
-                    <span className="font-bold">-${discountAmount.toLocaleString('es-MX', { minimumFractionDigits: 2 })} {currency}</span>
-                  </div>
-                )}
                 <div className="flex justify-between text-slate-600">
                   <span>IVA (16%):</span>
                   <span className="font-bold">${tax.toLocaleString('es-MX', { minimumFractionDigits: 2 })} {currency}</span>

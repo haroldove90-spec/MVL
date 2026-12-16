@@ -117,6 +117,7 @@ export interface Quote {
   serviceHours?: '2k' | '4k' | '6k' | '8k' | '16k' | '24k' | 'otro';
   customServicePriceRequested?: boolean;
   publicClientName?: string; // Para Venta Público
+  discountType?: 'percent' | 'amount';
   discountRequested?: number;
   discountApproved?: boolean;
   discountAmount?: number;

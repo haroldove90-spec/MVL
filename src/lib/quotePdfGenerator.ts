@@ -202,9 +202,14 @@ export async function buildQuotePdf(quote: Quote): Promise<{ doc: jsPDF; fileNam
   doc.setLineWidth(0.2);
   doc.line(margin, 31, pageWidth - margin, 31);
 
-  // Client & Service Details Box
+  // Client & Service Details Box (dynamically expands if address/email/phone are present)
+  const resolvedClientAddr = (quote.clientAddress || quote.plantAddress || '').trim();
+  const resolvedClientEmail = (quote.contactEmail || quote.clientEmail || '').trim();
+  const resolvedClientPhone = (quote.whatsapp || quote.clientWhatsapp || '').trim();
+  const hasExtraClientContactRow = Boolean(resolvedClientAddr || resolvedClientEmail || resolvedClientPhone);
+
   const clientBoxY = 33;
-  const clientBoxH = 25;
+  const clientBoxH = hasExtraClientContactRow ? 33 : 25;
   doc.setFillColor(248, 250, 252); // slate-50
   doc.setDrawColor(226, 232, 240);
   doc.setLineWidth(0.2);
@@ -256,7 +261,7 @@ export async function buildQuotePdf(quote: Quote): Promise<{ doc: jsPDF; fileNam
   doc.setTextColor(51, 65, 85);
   const contactText = quote.contactName
     ? `${quote.contactName} ${quote.contactRole ? `(${quote.contactRole})` : ''}`
-    : (quote.whatsapp ? `Tel: ${quote.whatsapp}` : 'Gerencia de Mantenimiento / Planta');
+    : (resolvedClientPhone ? `Tel: ${resolvedClientPhone}` : 'Gerencia de Mantenimiento / Planta');
   doc.text(doc.splitTextToSize(contactText, 58), col2X, clientBoxY + 20);
 
   // Column 3: Lead time & Agent
@@ -280,6 +285,46 @@ export async function buildQuotePdf(quote: Quote): Promise<{ doc: jsPDF; fileNam
   doc.setFontSize(7.5);
   doc.setTextColor(15, 23, 42);
   doc.text(quote.agentName || getCurrentUser()?.name || 'Asesor Comercial MVL', col3X, clientBoxY + 20);
+
+  if (hasExtraClientContactRow) {
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.15);
+    doc.line(margin + 3, clientBoxY + 23, pageWidth - margin - 3, clientBoxY + 23);
+
+    const row3LabelY = clientBoxY + 26.8;
+    const row3ValY = clientBoxY + 30.5;
+    if (resolvedClientAddr) {
+      doc.setFont('Helvetica', 'bold');
+      doc.setFontSize(6);
+      doc.setTextColor(148, 163, 184);
+      doc.text('DOMICILIO:', col1X, row3LabelY);
+      doc.setFont('Helvetica', 'normal');
+      doc.setFontSize(6.8);
+      doc.setTextColor(51, 65, 85);
+      const addrShort = resolvedClientAddr.length > 46 ? `${resolvedClientAddr.slice(0, 44)}...` : resolvedClientAddr;
+      doc.text(addrShort, col1X, row3ValY);
+    }
+    if (resolvedClientEmail) {
+      doc.setFont('Helvetica', 'bold');
+      doc.setFontSize(6);
+      doc.setTextColor(148, 163, 184);
+      doc.text('CORREO ELECTRÓNICO:', col2X, row3LabelY);
+      doc.setFont('Helvetica', 'normal');
+      doc.setFontSize(6.8);
+      doc.setTextColor(51, 65, 85);
+      doc.text(resolvedClientEmail.slice(0, 38), col2X, row3ValY);
+    }
+    if (resolvedClientPhone) {
+      doc.setFont('Helvetica', 'bold');
+      doc.setFontSize(6);
+      doc.setTextColor(148, 163, 184);
+      doc.text('TELÉFONO / WHATSAPP:', col3X, row3LabelY);
+      doc.setFont('Helvetica', 'bold');
+      doc.setFontSize(6.8);
+      doc.setTextColor(51, 65, 85);
+      doc.text(resolvedClientPhone.slice(0, 32), col3X, row3ValY);
+    }
+  }
 
   let currentY = clientBoxY + clientBoxH + 2.5;
 
@@ -446,31 +491,53 @@ export async function buildQuotePdf(quote: Quote): Promise<{ doc: jsPDF; fileNam
   }
 
   // Totals Box (Right aligned)
-  const totalsW = 75;
+  const totalsW = 78;
   const totalsX = pageWidth - margin - totalsW;
-  const totalsH = quote.discountRequested ? 26 : 21;
+  const discAmount =
+    Number(quote.discountAmount) ||
+    (quote.discountRequested && quote.discountRequested > 0
+      ? Number(((quote.subtotal / Math.max(0.01, 1 - quote.discountRequested / 100)) * (quote.discountRequested / 100)).toFixed(2))
+      : 0);
+  const hasDiscount = discAmount > 0;
+  const grossSubtotal = hasDiscount ? Number((quote.subtotal + discAmount).toFixed(2)) : quote.subtotal;
+  const totalsH = hasDiscount ? 31 : 21;
 
   doc.setFillColor(248, 250, 252);
   doc.setDrawColor(203, 213, 225);
   doc.setLineWidth(0.2);
   doc.roundedRect(totalsX, sectionY, totalsW, totalsH, 1.5, 1.5, 'FD');
 
+  let curTotalOffset = 5;
   doc.setFont('Helvetica', 'normal');
   doc.setFontSize(7.5);
   doc.setTextColor(71, 85, 105);
-  doc.text('Subtotal:', totalsX + 4, sectionY + 5);
-  doc.setFont('Helvetica', 'bold');
-  doc.text(`$${quote.subtotal.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${currencyCode}`, totalsX + totalsW - 4, sectionY + 5, { align: 'right' });
 
-  let curTotalOffset = 5;
-  if (quote.discountRequested && quote.discountRequested > 0) {
+  if (hasDiscount) {
+    doc.text('Subtotal Partidas:', totalsX + 4, sectionY + curTotalOffset);
+    doc.setFont('Helvetica', 'bold');
+    doc.text(`$${grossSubtotal.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${currencyCode}`, totalsX + totalsW - 4, sectionY + curTotalOffset, { align: 'right' });
+
     curTotalOffset += 5;
     doc.setFont('Helvetica', 'normal');
     doc.setTextColor(4, 120, 87);
-    doc.text(`Descuento Comercial (${quote.discountRequested}%):`, totalsX + 4, sectionY + curTotalOffset);
-    const discAmount = quote.discountAmount || (quote.subtotal * (quote.discountRequested / 100));
+    const discLabel =
+      quote.discountType === 'amount' || !quote.discountRequested
+        ? 'Descuento Aplicado:'
+        : `Descuento (${quote.discountRequested}%):`;
+    doc.text(discLabel, totalsX + 4, sectionY + curTotalOffset);
     doc.setFont('Helvetica', 'bold');
     doc.text(`-$${discAmount.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${currencyCode}`, totalsX + totalsW - 4, sectionY + curTotalOffset, { align: 'right' });
+
+    curTotalOffset += 5;
+    doc.setFont('Helvetica', 'normal');
+    doc.setTextColor(71, 85, 105);
+    doc.text('Subtotal Neto:', totalsX + 4, sectionY + curTotalOffset);
+    doc.setFont('Helvetica', 'bold');
+    doc.text(`$${quote.subtotal.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${currencyCode}`, totalsX + totalsW - 4, sectionY + curTotalOffset, { align: 'right' });
+  } else {
+    doc.text('Subtotal:', totalsX + 4, sectionY + curTotalOffset);
+    doc.setFont('Helvetica', 'bold');
+    doc.text(`$${quote.subtotal.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${currencyCode}`, totalsX + totalsW - 4, sectionY + curTotalOffset, { align: 'right' });
   }
 
   curTotalOffset += 5;
