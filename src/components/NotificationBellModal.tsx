@@ -4,12 +4,14 @@
  */
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Bell, Check, CheckCheck, X, FileText, ShieldCheck, Clock,
   Sparkles, Download, MessageSquare, ArrowRight, Volume2, Phone
 } from 'lucide-react';
 import {
   AppNotification,
+  addNotification,
   getStoredNotifications,
   markNotificationAsRead,
   markAllNotificationsAsRead,
@@ -33,6 +35,7 @@ interface NotificationBellModalProps {
   clients?: Client[];
   onGoToAdminAuthorizations?: () => void;
   onGoToSalesQuotes?: (quoteId?: string) => void;
+  disablePopups?: boolean;
 }
 
 function getKnownStatusesKey(role: string): string {
@@ -65,7 +68,8 @@ export function NotificationBellModal({
   currentUser,
   clients,
   onGoToAdminAuthorizations,
-  onGoToSalesQuotes
+  onGoToSalesQuotes,
+  disablePopups = false
 }: NotificationBellModalProps) {
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [isOpen, setIsOpen] = useState(false);
@@ -77,6 +81,7 @@ export function NotificationBellModal({
   const inMemoryStatusesRef = useRef<Record<string, string>>({});
   const baselineSeededRoleRef = useRef<string | null>(null);
   const isSyncingRef = useRef(false);
+  const recentQuotePopupTsRef = useRef<Record<string, number>>({});
 
   const currentUsername = normalizeStr(currentUser?.username);
   const currentName = normalizeStr(currentUser?.name);
@@ -102,11 +107,24 @@ export function NotificationBellModal({
   );
 
   const enqueuePopup = useCallback(
-    (notif: AppNotification, dedupeKey?: string) => {
+    (notif: AppNotification, dedupeKey?: string, options?: { isSynthetic?: boolean }) => {
+      if (disablePopups) return;
       if (!isNotificationForMe(notif)) return;
+
+      // Prevent duplicate popup if the exact same quote already popped up in the last 15 seconds (e.g. Realtime + synthetic poll)
+      const quoteSig = notif.quoteFolNum || notif.quoteId;
+      if (options?.isSynthetic && quoteSig) {
+        const recentTs = recentQuotePopupTsRef.current[`${role}::${notif.type}::${quoteSig}`];
+        if (recentTs && Date.now() - recentTs < 15000) return;
+      }
+
       const key = `${role}::${dedupeKey || notif.id}`;
       if (hasPopupKeyBeenShown(key)) return;
       markPopupKeyAsShown(key);
+
+      if (quoteSig) {
+        recentQuotePopupTsRef.current[`${role}::${notif.type}::${quoteSig}`] = Date.now();
+      }
 
       setPopupQueue(prev => {
         if (prev.some(item => item.id === notif.id)) return prev;
@@ -123,7 +141,7 @@ export function NotificationBellModal({
           : 'info';
       playBeepSound(soundVariant);
     },
-    [isNotificationForMe, role]
+    [disablePopups, isNotificationForMe, role]
   );
 
   const loadNotifs = useCallback(() => {
@@ -182,7 +200,9 @@ export function NotificationBellModal({
           }
         }
 
-        const todayStr = new Date().toISOString().split('T')[0];
+        // Use local date (YYYY-MM-DD) so late-evening quotes in Mexico (UTC-6) match today properly
+        const nowLocal = new Date();
+        const todayStr = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}-${String(nowLocal.getDate()).padStart(2, '0')}`;
 
         combined.forEach(q => {
           if (!q || !q.id) return;
@@ -195,7 +215,7 @@ export function NotificationBellModal({
           // 1. ADMIN: pop up + sound whenever a quote is newly pending authorization
           if (role === 'admin' && currStatus === 'pendiente_revision') {
             const isBrandNewPending = !prevStatus || prevStatus !== 'pendiente_revision';
-            const dedupeKey = `admin_pending_${q.id}`;
+            const dedupeKey = `synth_admin_pending_${q.id}`;
             if ((!isInitialSeed && isBrandNewPending) || (isInitialSeed && prevStatus === undefined && q.date === todayStr)) {
               const synth: AppNotification = {
                 id: `notif_pending_${q.id}`,
@@ -214,7 +234,7 @@ export function NotificationBellModal({
                 targetRole: 'admin'
               };
               mergeIncomingNotification(synth, false);
-              enqueuePopup(synth, dedupeKey);
+              enqueuePopup(synth, dedupeKey, { isSynthetic: true });
               anyQuoteCacheChanged = true;
             }
           }
@@ -222,7 +242,7 @@ export function NotificationBellModal({
           // 2. SALES / COORDINATOR: pop up + sound immediately when Admin authorizes a quote!
           if (role === 'coordinator' && currStatus === 'autorizada') {
             const transitionedToAuthorized = prevStatus !== undefined && prevStatus !== 'autorizada';
-            const dedupeKey = `sales_auth_${q.id}`;
+            const dedupeKey = `synth_sales_auth_${q.id}`;
             if (transitionedToAuthorized) {
               const synth: AppNotification = {
                 id: `notif_auth_${q.id}`,
@@ -241,7 +261,7 @@ export function NotificationBellModal({
                 targetRole: 'coordinator'
               };
               mergeIncomingNotification(synth, false);
-              enqueuePopup(synth, dedupeKey);
+              enqueuePopup(synth, dedupeKey, { isSynthetic: true });
               anyQuoteCacheChanged = true;
             }
           }
@@ -273,17 +293,11 @@ export function NotificationBellModal({
     inMemoryStatusesRef.current = loadKnownStatuses(role);
 
     const checkUnreadAndPopup = (list: AppNotification[]) => {
-      const unreadForRole = list.filter(
-        n => !n.read && (n.type === 'quote_pending' || n.type === 'quote_authorized')
-      );
-      unreadForRole.slice(0, 3).forEach(notif => {
-        const dedupeKey =
-          notif.type === 'quote_authorized' && notif.quoteId
-            ? `sales_auth_${notif.quoteId}`
-            : notif.type === 'quote_pending' && notif.quoteId
-            ? `admin_pending_${notif.quoteId}`
-            : notif.id;
-        enqueuePopup(notif, dedupeKey);
+      if (disablePopups) return;
+      // Pop up ALL unread notifications targeted to this role (pending, authorized, general, system, saved)
+      const unreadForRole = list.filter(n => !n.read);
+      unreadForRole.slice(0, 5).forEach(notif => {
+        enqueuePopup(notif, notif.id);
       });
     };
 
@@ -309,13 +323,7 @@ export function NotificationBellModal({
       const incoming = (e as CustomEvent<AppNotification>).detail;
       if (!incoming) return;
       loadNotifs();
-      const dedupeKey =
-        incoming.type === 'quote_authorized' && incoming.quoteId
-          ? `sales_auth_${incoming.quoteId}`
-          : incoming.type === 'quote_pending' && incoming.quoteId
-          ? `admin_pending_${incoming.quoteId}`
-          : incoming.id;
-      enqueuePopup(incoming, dedupeKey);
+      enqueuePopup(incoming, incoming.id);
       if (incoming.type === 'quote_authorized' || incoming.type === 'quote_pending') {
         syncCloudQuotesAndDetectChanges(false);
       }
@@ -345,16 +353,10 @@ export function NotificationBellModal({
     window.addEventListener('focus', handleFocusOrVisible);
     document.addEventListener('visibilitychange', handleFocusOrVisible);
 
-    // Real-time Broadcast & app_notifications listener
+    // Real-time Broadcast & notifications listener
     const unsubscribeLive = subscribeToLiveNotifications((incoming) => {
       loadNotifs();
-      const dedupeKey =
-        incoming.type === 'quote_authorized' && incoming.quoteId
-          ? `sales_auth_${incoming.quoteId}`
-          : incoming.type === 'quote_pending' && incoming.quoteId
-          ? `admin_pending_${incoming.quoteId}`
-          : incoming.id;
-      enqueuePopup(incoming, dedupeKey);
+      enqueuePopup(incoming, incoming.id);
       if (incoming.type === 'quote_authorized' || incoming.type === 'quote_pending') {
         syncCloudQuotesAndDetectChanges(false);
       }
@@ -398,7 +400,7 @@ export function NotificationBellModal({
       }
       window.clearInterval(pollId);
     };
-  }, [role, isNotificationForMe, loadNotifs, enqueuePopup, syncCloudQuotesAndDetectChanges]);
+  }, [role, disablePopups, isNotificationForMe, loadNotifs, enqueuePopup, syncCloudQuotesAndDetectChanges]);
 
   const unreadCount = notifications.filter(n => !n.read).length;
 
@@ -512,9 +514,9 @@ export function NotificationBellModal({
         </button>
       </div>
 
-      {/* PROMINENT POP-UP NOTIFICATION MODAL WITH SOUND */}
-      {activePopup && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-xs animate-in fade-in duration-200">
+      {/* PROMINENT POP-UP NOTIFICATION MODAL WITH SOUND (PORTALED TO BODY ABOVE ALL LAYERS) */}
+      {activePopup && typeof document !== 'undefined' && createPortal(
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-xs animate-in fade-in duration-200">
           <div className="bg-white rounded-2xl shadow-2xl border-2 border-slate-200 max-w-md w-full overflow-hidden text-left animate-in zoom-in-95 duration-200">
             {/* Header */}
             <div
@@ -660,12 +662,13 @@ export function NotificationBellModal({
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
-      {/* Notifications Center Modal / Drawer */}
-      {isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
+      {/* Notifications Center Modal / Drawer (PORTALED TO BODY ABOVE HEADER) */}
+      {isOpen && typeof document !== 'undefined' && createPortal(
+        <div className="fixed inset-0 z-[9990] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
           <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 text-left border border-slate-200 space-y-4 max-h-[85vh] flex flex-col">
             <div className="flex justify-between items-center pb-3 border-b border-slate-100">
               <div className="flex items-center gap-2">
@@ -683,17 +686,35 @@ export function NotificationBellModal({
               </button>
             </div>
 
-            <div className="flex justify-between items-center text-xs">
+            <div className="flex justify-between items-center gap-2 text-xs flex-wrap">
               <span className="text-slate-500 font-medium">Historial de alertas y avisos operativos</span>
-              {unreadCount > 0 && (
+              <div className="flex items-center gap-3">
                 <button
                   type="button"
-                  onClick={handleMarkAll}
-                  className="text-[#0196C1] hover:underline font-bold flex items-center gap-1 cursor-pointer"
+                  onClick={() => {
+                    setIsOpen(false);
+                    addNotification({
+                      title: 'Prueba de Alerta Activa',
+                      message: 'Las notificaciones emergentes (pop-up) y el sonido de alerta están funcionando correctamente en este equipo.',
+                      type: 'system',
+                      targetRole: role
+                    });
+                  }}
+                  className="text-amber-600 hover:underline font-bold flex items-center gap-1 cursor-pointer"
+                  title="Verificar sonido y ventana emergente de notificación"
                 >
-                  <CheckCheck className="w-3.5 h-3.5" /> Marcar todas como leídas
+                  <Volume2 className="w-3.5 h-3.5" /> Probar Alerta
                 </button>
-              )}
+                {unreadCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleMarkAll}
+                    className="text-[#0196C1] hover:underline font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <CheckCheck className="w-3.5 h-3.5" /> Marcar todas como leídas
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
@@ -789,7 +810,8 @@ export function NotificationBellModal({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </>
   );

@@ -127,6 +127,22 @@ async function persistNotificationToSupabase(notif: AppNotification) {
 let liveBroadcastChannel: ReturnType<typeof supabase.channel> | null = null;
 let liveBroadcastSubscribed = false;
 const liveBroadcastListeners = new Set<(notif: AppNotification) => void>();
+const pendingBroadcastQueue: AppNotification[] = [];
+
+function flushPendingBroadcasts() {
+  if (!liveBroadcastChannel || !liveBroadcastSubscribed) return;
+  while (pendingBroadcastQueue.length > 0) {
+    const next = pendingBroadcastQueue.shift();
+    if (!next) continue;
+    liveBroadcastChannel
+      .send({
+        type: 'broadcast',
+        event: 'notification',
+        payload: next
+      })
+      .catch(() => {});
+  }
+}
 
 function ensurePersistentBroadcastChannel() {
   if (liveBroadcastChannel) return liveBroadcastChannel;
@@ -150,6 +166,9 @@ function ensurePersistentBroadcastChannel() {
       })
       .subscribe((status) => {
         liveBroadcastSubscribed = status === 'SUBSCRIBED';
+        if (liveBroadcastSubscribed) {
+          flushPendingBroadcasts();
+        }
       });
   } catch {
     liveBroadcastChannel = null;
@@ -168,15 +187,7 @@ async function broadcastLiveNotification(notif: AppNotification) {
         payload: notif
       });
     } else {
-      window.setTimeout(() => {
-        channel
-          .send({
-            type: 'broadcast',
-            event: 'notification',
-            payload: notif
-          })
-          .catch(() => {});
-      }, 600);
+      pendingBroadcastQueue.push(notif);
     }
   } catch {
     // Ignore broadcast transport issues
@@ -218,28 +229,17 @@ export function addNotification(
 export async function fetchNotificationsFromSupabase(): Promise<AppNotification[]> {
   const local = getStoredNotifications();
   try {
-    let rows: any[] | null = null;
     const primaryRes = await supabase
       .from('notifications')
       .select('*')
       .order('created_at', { ascending: false })
       .limit(80);
 
-    if (!primaryRes.error && Array.isArray(primaryRes.data)) {
-      rows = primaryRes.data;
-    } else {
-      const fallbackRes = await supabase
-        .from('app_notifications')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(80);
-      if (!fallbackRes.error && Array.isArray(fallbackRes.data)) {
-        rows = fallbackRes.data;
-      }
+    if (primaryRes.error || !Array.isArray(primaryRes.data)) {
+      return local;
     }
 
-    if (!rows) return local;
-
+    const rows = primaryRes.data;
     const map = new Map<string, AppNotification>();
     local.forEach(n => map.set(n.id, n));
     rows.forEach((row: any) => {
@@ -254,7 +254,11 @@ export async function fetchNotificationsFromSupabase(): Promise<AppNotification[
       return tB - tA;
     });
 
-    saveStoredNotifications(merged);
+    const prevSig = local.map(n => `${n.id}:${n.read}`).join('|');
+    const nextSig = merged.map(n => `${n.id}:${n.read}`).join('|');
+    if (prevSig !== nextSig) {
+      saveStoredNotifications(merged);
+    }
     return merged;
   } catch {
     return local;

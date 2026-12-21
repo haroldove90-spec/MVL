@@ -4,6 +4,7 @@
  */
 
 import React, { useState, useMemo, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { Client, Equipment, InventoryItem, Quote, QuoteItem, Staff, WorkOrder, IssuerPartner, UserAccount, CustomerKitItem } from '../types';
 import { INITIAL_ISSUER_PARTNERS, INITIAL_CUSTOMER_KITS, loadFromStorage, saveToStorage } from '../mockData';
 import {
@@ -3106,9 +3107,9 @@ export default function SalesQuoteIIModule({
         </div>
       )}
 
-      {/* POP-UP MODAL: COTIZACIÓN GUARDADA EN ESPERA DE AUTORIZACIÓN */}
-      {savedPendingModalQuote && (
-        <div className="fixed inset-0 z-[65] flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-xs animate-in fade-in duration-200">
+      {/* POP-UP MODAL: COTIZACIÓN GUARDADA EN ESPERA DE AUTORIZACIÓN (PORTALED TO BODY) */}
+      {savedPendingModalQuote && typeof document !== 'undefined' && createPortal(
+        <div className="fixed inset-0 z-[9995] flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-xs animate-in fade-in duration-200">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-200">
             <div className="p-5 bg-gradient-to-r from-[#0196C1] to-[#017fa4] text-white flex items-center justify-between gap-3">
               <div className="flex items-center gap-3">
@@ -3168,7 +3169,8 @@ export default function SalesQuoteIIModule({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
     </div>
