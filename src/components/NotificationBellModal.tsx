@@ -421,15 +421,23 @@ export function NotificationBellModal({
       quotesRtChannel = null;
     }
 
-    // Fast 2.5-second background cloud poll as guaranteed fallback even if Realtime websocket is sleeping
+    // 10-second gentle background cloud poll fallback (Realtime websocket handles instant changes)
     const pollId = window.setInterval(() => {
       syncCloudQuotesAndDetectChanges(false);
       fetchNotificationsFromSupabase().then(cloudNotifs => {
         const filtered = cloudNotifs.filter(isNotificationForMe);
-        setNotifications(filtered);
+        setNotifications(prev => {
+          if (
+            prev.length === filtered.length &&
+            prev.every((n, i) => n.id === filtered[i]?.id && n.read === filtered[i]?.read)
+          ) {
+            return prev;
+          }
+          return filtered;
+        });
         checkUnreadAndPopup(filtered);
       });
-    }, 2500);
+    }, 10000);
 
     return () => {
       window.removeEventListener('mvl_notifications_updated', handleLocalUpdate);

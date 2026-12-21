@@ -251,15 +251,21 @@ export default function SalesQuoteIIModule({
     const handleSync = () => {
       const stored = loadFromStorage<Client[]>('mvl_clients', propsClients);
       if (stored && stored.length > 0) {
-        setAllClients(stored);
+        setAllClients(prev => {
+          if (
+            prev.length === stored.length &&
+            prev.every((c, idx) => c.id === stored[idx]?.id && c.name === stored[idx]?.name)
+          ) {
+            return prev;
+          }
+          return stored;
+        });
       }
     };
     handleSync();
     window.addEventListener('storage', handleSync);
-    const interval = setInterval(handleSync, 1500);
     return () => {
       window.removeEventListener('storage', handleSync);
-      clearInterval(interval);
     };
   }, [propsClients]);
 
@@ -3703,8 +3709,8 @@ export default function SalesQuoteIIModule({
                 onClick={handleDismissPendingModal}
                 className="w-full py-3 px-4 bg-[#0196C1] hover:bg-[#017fa4] active:scale-[0.99] text-white text-xs font-black uppercase tracking-wider rounded-xl cursor-pointer shadow-md shadow-[#0196C1]/20 transition-all flex items-center justify-center gap-2"
               >
-                <LayoutGrid className="w-4 h-4" />
-                <span>Ir al Historial de Cotizaciones</span>
+                <Award className="w-4 h-4 text-amber-300" />
+                <span>Ir a Estatus de Cotizaciones</span>
               </button>
             </div>
           </div>

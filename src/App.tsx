@@ -131,9 +131,10 @@ export default function App() {
     if (saved === 'customer_kits') return 'financial';
     return (saved as any) || 'financial';
   });
-  const [coordFilter, setCoordFilter] = useState<'quotes' | 'quotes_ii' | 'customer_kits' | 'catalog' | 'all' | 'pending' | 'in_progress' | 'review' | 'completed' | 'agenda' | 'quote_authorizations' | 'notifications' | 'tutorial'>(() => {
+  const [coordFilter, setCoordFilter] = useState<'quotes' | 'quotes_ii' | 'customer_kits' | 'catalog' | 'pending' | 'in_progress' | 'review' | 'completed' | 'agenda' | 'quote_authorizations' | 'notifications' | 'tutorial'>(() => {
     const saved = loadFromStorage<any>('mvl_coord_filter', 'quotes_ii');
-    const allowed = ['quotes_ii', 'all', 'agenda', 'quote_authorizations', 'notifications', 'tutorial'];
+    if (saved === 'all') return 'quote_authorizations';
+    const allowed = ['quotes_ii', 'agenda', 'quote_authorizations', 'notifications', 'tutorial'];
     return allowed.includes(saved) ? saved : 'quotes_ii';
   });
   const [accountingTab, setAccountingTab] = useState<'fiscal_mvl' | 'billing' | 'clients_fiscal' | 'tutorial'>(() =>
@@ -619,15 +620,6 @@ export default function App() {
                       <span>⚡ Cotizaciones II (Industrial)</span>
                     </button>
                     <button
-                      onClick={() => { setCoordFilter('all'); setSidebarOpen(false); }}
-                      className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                        coordFilter === 'all' ? 'bg-[#0196C1] text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                      }`}
-                    >
-                      <LayoutGrid className="w-4 h-4 shrink-0" />
-                      <span>Historial Cotizaciones</span>
-                    </button>
-                    <button
                       onClick={() => { setCoordFilter('agenda'); setSidebarOpen(false); }}
                       className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         coordFilter === 'agenda' ? 'bg-[#0196C1] text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
@@ -643,7 +635,7 @@ export default function App() {
                       }`}
                     >
                       <Award className="w-4 h-4 shrink-0 text-amber-400" />
-                      <span>Estatus Autorizaciones</span>
+                      <span>Estatus de Cotizaciones</span>
                     </button>
                     <button
                       onClick={() => { setCoordFilter('notifications'); setSidebarOpen(false); }}
