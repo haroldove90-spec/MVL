@@ -2170,6 +2170,9 @@ export const clearSystemCache = (reload: boolean = true): void => {
 
 // LocalStorage helpers with automatic deleted id exclusion
 export const loadFromStorage = <T>(key: string, defaultValue: T): T => {
+  if (typeof window === 'undefined' || typeof localStorage === 'undefined') {
+    return defaultValue;
+  }
   const data = localStorage.getItem(key);
   const deletedIds = getDeletedRecordIds();
 
@@ -2217,6 +2220,9 @@ export const loadFromStorage = <T>(key: string, defaultValue: T): T => {
 };
 
 export const saveToStorage = <T>(key: string, data: T): void => {
+  if (typeof window === 'undefined' || typeof localStorage === 'undefined') {
+    return;
+  }
   localStorage.setItem(key, JSON.stringify(data));
 };
 

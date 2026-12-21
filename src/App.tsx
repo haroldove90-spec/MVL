@@ -28,6 +28,10 @@ import {
   fetchCustomCatalogOptionsFromSupabase,
   fetchWorkOrdersFromSupabase,
   fetchPurchaseOrdersFromSupabase,
+  fetchQuotesFromSupabase,
+  fetchQuotesIIFromSupabase,
+  syncAllQuotesToSupabase,
+  fetchSupabaseQuotesCount,
   subscribeToAllChanges
 } from './lib/dataSyncService';
 
@@ -252,6 +256,17 @@ export default function App() {
           if (cloudPurchaseOrders && cloudPurchaseOrders.length > 0) {
             setPurchaseOrders(cloudPurchaseOrders);
           }
+
+          // Initial check and synchronization of quotes with Supabase
+          fetchSupabaseQuotesCount().then(({ total }) => {
+            if (total === 0) {
+              syncAllQuotesToSupabase().then(res => {
+                if (res.synced > 0) {
+                  window.dispatchEvent(new CustomEvent('mvl:quotes-updated', { detail: { source: 'initial_sync' } }));
+                }
+              });
+            }
+          }).catch(() => {});
         }
       } catch (e) {
         console.warn('Initial cloud sync notice:', e);

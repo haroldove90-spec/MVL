@@ -21,7 +21,9 @@ import {
   fetchQuotesFromSupabase,
   fetchQuotesIIFromSupabase,
   syncQuoteUpdateEverywhere,
-  deleteQuotesFromSupabase
+  deleteQuotesFromSupabase,
+  syncAllQuotesToSupabase,
+  fetchSupabaseQuotesCount
 } from '../lib/dataSyncService';
 import { saveUserAccount, generateWhatsAppCredentialLink, SUPABASE_SETUP_SQL } from '../lib/authService';
 import { 
@@ -1568,12 +1570,33 @@ export default function AdminDashboard({
             <div className="flex items-center gap-2 flex-wrap">
               <button
                 type="button"
+                onClick={async () => {
+                  setIsLoadingAuthQuotes(true);
+                  try {
+                    const res = await syncAllQuotesToSupabase();
+                    await refreshAuthQuotes(false);
+                    setAuthActionNotice(`✅ Sincronización completada: ${res.synced} cotizaciones respaldadas en Supabase.`);
+                  } catch (e: any) {
+                    setAuthActionNotice(`⚠️ Error al sincronizar con Supabase: ${e?.message || 'Error de conexión'}`);
+                  } finally {
+                    setIsLoadingAuthQuotes(false);
+                  }
+                }}
+                disabled={isLoadingAuthQuotes}
+                title="Subir y respaldar todas las cotizaciones a las tablas quotes y quotes_ii de Supabase"
+                className="px-3 py-1.5 bg-[#0196C1] hover:bg-[#017fa4] text-white text-xs font-bold rounded-xl cursor-pointer flex items-center gap-1.5 shadow-xs disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isLoadingAuthQuotes ? 'animate-spin' : ''}`} />
+                <span>Sincronizar Supabase</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => refreshAuthQuotes(false)}
                 disabled={isLoadingAuthQuotes}
                 className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
               >
                 <RefreshCw className={`w-3.5 h-3.5 text-[#0196C1] ${isLoadingAuthQuotes ? 'animate-spin' : ''}`} />
-                {isLoadingAuthQuotes ? 'Sincronizando...' : 'Actualizar Lista'}
+                {isLoadingAuthQuotes ? 'Actualizando...' : 'Actualizar'}
               </button>
               <span className="text-xs font-bold bg-amber-50 text-amber-800 px-3 py-1.5 rounded-xl border border-amber-200">
                 Pendientes: {pendingCount}

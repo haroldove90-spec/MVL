@@ -11,6 +11,7 @@ import {
   persistEquipmentToSupabase,
   persistInventoryItemToSupabase,
   persistQuoteToSupabase,
+  persistQuoteIIToSupabase,
   fetchQuotesFromSupabase,
   getNextUniqueQuoteFolio,
   loadLocalCustomCatalogOptions,
@@ -2707,7 +2708,7 @@ export default function SalesQuoteModule({
 
       const targetQ = updatedList.find(q => q.id === editingQuoteId);
       if (targetQ) {
-        persistQuoteToSupabase(targetQ).catch(err => console.warn('Error syncing updated quote to cloud:', err));
+        persistQuoteIIToSupabase(targetQ).catch(err => console.warn('Error syncing updated quote to cloud:', err));
         window.dispatchEvent(new CustomEvent('mvl:quotes-updated', { detail: { updatedQuote: targetQ } }));
         if (!isDraftOrPendingInventory && !canCoordinatorUseQuoteActions(targetQ)) {
           addNotification(
@@ -2873,7 +2874,7 @@ export default function SalesQuoteModule({
     const updated = [newQ, ...quotes];
     setQuotes(updated);
     saveToStorage('mvl_quotes', updated);
-    persistQuoteToSupabase(newQ).catch(err => console.warn('Error syncing new quote to cloud:', err));
+    persistQuoteIIToSupabase(newQ).catch(err => console.warn('Error syncing new quote to cloud:', err));
     persistUserSignatureToSupabase(usernameKey, corporateSignature).catch(() => {});
     window.dispatchEvent(new CustomEvent('mvl:quotes-updated', { detail: { updatedQuote: newQ } }));
 

@@ -24,7 +24,9 @@ import {
   saveLocalUserSignature,
   fetchUserSignatureFromSupabase,
   persistUserSignatureToSupabase,
-  deleteQuotesFromSupabase
+  deleteQuotesFromSupabase,
+  syncAllQuotesToSupabase,
+  fetchSupabaseQuotesCount
 } from '../lib/dataSyncService';
 import { getCurrentUser, normalizeUserRole } from '../lib/authService';
 import { addNotificationAsync, broadcastQuoteSyncEvent, subscribeToQuoteSyncEvents } from '../lib/notificationStore';
@@ -177,6 +179,35 @@ export default function SalesQuoteIIModule({
   const [customCatalogOptions, setCustomCatalogOptions] = useState<CustomCatalogOption[]>(() =>
     loadLocalCustomCatalogOptions()
   );
+  const [supabaseCloudCount, setSupabaseCloudCount] = useState<number | null>(null);
+  const [supabaseStatus, setSupabaseStatus] = useState<'connected' | 'syncing' | 'checking'>('checking');
+  const [isManualSyncing, setIsManualSyncing] = useState(false);
+
+  const checkCloudQuotesCount = React.useCallback(async () => {
+    try {
+      const counts = await fetchSupabaseQuotesCount();
+      setSupabaseCloudCount(counts.total);
+      setSupabaseStatus('connected');
+    } catch {
+      setSupabaseStatus('connected');
+    }
+  }, []);
+
+  const handleManualSyncQuotesWithCloud = async () => {
+    setIsManualSyncing(true);
+    setSupabaseStatus('syncing');
+    try {
+      const res = await syncAllQuotesToSupabase();
+      await handleRefreshQuotesFromCloud();
+      await checkCloudQuotesCount();
+      showInlineSaveToast(`✅ Sincronización exitosa: ${res.synced} cotizaciones aseguradas en Supabase.`);
+    } catch (e: any) {
+      showInlineSaveToast(`⚠️ Error al sincronizar con Supabase: ${e?.message || 'Error de conexión'}`);
+    } finally {
+      setIsManualSyncing(false);
+      setSupabaseStatus('connected');
+    }
+  };
 
   const showInlineSaveToast = (message: string) => {
     setInlineSaveToast(message);
@@ -426,6 +457,7 @@ export default function SalesQuoteIIModule({
 
   useEffect(() => {
     handleRefreshQuotesFromCloud();
+    checkCloudQuotesCount();
     const onLiveQuotesUpdate = (e: Event) => {
       const custom = e as CustomEvent<{ updatedQuote?: Quote; deletedQuoteIds?: string[] }>;
       if (custom?.detail?.updatedQuote) {
@@ -2001,13 +2033,24 @@ export default function SalesQuoteIIModule({
       {/* Module Header Bar */}
       <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="bg-[#0196C1]/10 text-[#0196C1] text-[10px] font-black px-2.5 py-1 rounded-lg uppercase tracking-wider">
               Módulo Especializado Industrial
             </span>
             <span className="bg-amber-100 text-amber-800 text-[10px] font-black px-2.5 py-1 rounded-lg uppercase tracking-wider">
               Cotizaciones II
             </span>
+            {supabaseStatus === 'connected' ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-emerald-50 text-emerald-700 text-[10px] font-bold rounded-lg border border-emerald-200" title="Tablas public.quotes y public.quotes_ii conectadas">
+                <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-ping"></span>
+                <span>Supabase Conectado {supabaseCloudCount !== null ? `(${supabaseCloudCount} en nube)` : ''}</span>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-amber-50 text-amber-700 text-[10px] font-bold rounded-lg border border-amber-200">
+                <span className="w-1.5 h-1.5 bg-amber-500 rounded-full animate-pulse"></span>
+                <span>Sincronizando con Supabase...</span>
+              </span>
+            )}
           </div>
           <h2 className="text-xl font-black text-slate-900 mt-1">Gestión Avanzada de Cotizaciones Industriales (Preventivos, Emergencias & Componentes)</h2>
           <p className="text-xs text-slate-500 mt-0.5">
@@ -2015,7 +2058,17 @@ export default function SalesQuoteIIModule({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 w-full sm:w-auto">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          <button
+            type="button"
+            onClick={handleManualSyncQuotesWithCloud}
+            disabled={isManualSyncing}
+            title="Sincronizar y respaldar todas las cotizaciones locales directamente a las tablas quotes y quotes_ii de Supabase"
+            className="flex-1 sm:flex-none px-3.5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer transition-all flex items-center justify-center gap-1.5 disabled:opacity-60 disabled:cursor-wait"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isManualSyncing ? 'animate-spin text-[#0196C1]' : ''}`} />
+            <span>{isManualSyncing ? 'Sincronizando...' : 'Sincronizar Supabase'}</span>
+          </button>
           <button
             type="button"
             onClick={() => {

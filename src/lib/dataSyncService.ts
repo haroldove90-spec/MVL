@@ -60,7 +60,14 @@ export async function fetchClientsFromSupabase(): Promise<Client[]> {
       return mapped;
     }
 
-    return loadFromStorage<Client[]>('mvl_clients', INITIAL_CLIENTS);
+    // Auto-seed initial clients if Supabase table is empty
+    const local = loadFromStorage<Client[]>('mvl_clients', INITIAL_CLIENTS);
+    if (local && local.length > 0) {
+      for (const c of local) {
+        await persistClientToSupabase(c).catch(() => {});
+      }
+    }
+    return local;
   } catch (err) {
     console.warn('[dataSync] Exception syncing clients:', err);
     return loadFromStorage<Client[]>('mvl_clients', INITIAL_CLIENTS);
@@ -1054,7 +1061,12 @@ export async function persistQuoteToSupabase(q: Quote): Promise<boolean> {
     const safeValidUntil = q.validUntil && q.validUntil.trim() ? q.validUntil.trim() : computeDefaultValidUntil(safeDate);
     const safeClientId = sanitizeQuoteClientId(q.clientId);
 
-    const buildFullPayload = (opts: { clientId: string | null; folNum: string; useDateCol?: boolean }) => {
+    let currentClientId = safeClientId;
+    let currentIssuerPartnerId: string | null = q.issuerPartnerId || 'partner_mvl';
+    let currentFolNum = q.folNum || `COT-${Date.now().toString().slice(-6)}`;
+    let useDateCol = false;
+
+    const buildFullPayload = (opts: { clientId: string | null; folNum: string; issuerPartnerId: string | null; useDateCol?: boolean }) => {
       const payload: Record<string, any> = {
         id: q.id,
         fol_num: opts.folNum,
@@ -1083,7 +1095,7 @@ export async function persistQuoteToSupabase(q: Quote): Promise<boolean> {
         delivery_lead_time: q.deliveryLeadTime || null,
         commercial_conditions: q.commercialConditions || null,
         scope_notes: q.scopeNotes || null,
-        issuer_partner_id: q.issuerPartnerId || null,
+        issuer_partner_id: opts.issuerPartnerId,
         issuer_partner_name: q.issuerPartnerName || null,
         issuer_partner_rfc: q.issuerPartnerRfc || null,
         issuer_partner_business_name: q.issuerPartnerBusinessName || null,
@@ -1100,20 +1112,25 @@ export async function persistQuoteToSupabase(q: Quote): Promise<boolean> {
       return payload;
     };
 
-    let currentClientId = safeClientId;
-    let currentFolNum = q.folNum || `COT-${Date.now().toString().slice(-6)}`;
-    let useDateCol = false;
-
-    for (let attempt = 0; attempt < 4; attempt++) {
-      const payload = buildFullPayload({ clientId: currentClientId, folNum: currentFolNum, useDateCol });
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const payload = buildFullPayload({
+        clientId: currentClientId,
+        folNum: currentFolNum,
+        issuerPartnerId: currentIssuerPartnerId,
+        useDateCol
+      });
       const { error } = await supabase.from('quotes').upsert(payload, { onConflict: 'id' });
       if (!error) return true;
 
       const msg = (error.message || '').toLowerCase();
       console.warn(`[dataSync] quotes upsert attempt ${attempt + 1} failed:`, error.code, error.message);
 
-      if ((error.code === '23503' || msg.includes('foreign key') || msg.includes('client_id')) && currentClientId !== null) {
+      if ((error.code === '23503' || msg.includes('foreign key')) && (msg.includes('client') || currentClientId !== null)) {
         currentClientId = null;
+        continue;
+      }
+      if ((error.code === '23503' || msg.includes('foreign key')) && (msg.includes('issuer') || currentIssuerPartnerId !== null)) {
+        currentIssuerPartnerId = null;
         continue;
       }
       if (error.code === '23505' || msg.includes('fol_num') || msg.includes('unique')) {
@@ -1122,6 +1139,10 @@ export async function persistQuoteToSupabase(q: Quote): Promise<boolean> {
       }
       if (msg.includes('quote_date') && !useDateCol) {
         useDateCol = true;
+        continue;
+      }
+      if (msg.includes('date') && useDateCol) {
+        useDateCol = false;
         continue;
       }
       break;
@@ -1153,7 +1174,7 @@ export async function persistQuoteToSupabase(q: Quote): Promise<boolean> {
 
     const { error: fallbackError } = await supabase.from('quotes').upsert(basePayload, { onConflict: 'id' });
     if (fallbackError) {
-      console.warn('[dataSync] Error saving quote to Supabase:', fallbackError.code, fallbackError.message);
+      console.warn('[dataSync] Error saving quote to Supabase fallback:', fallbackError.code, fallbackError.message);
       return false;
     }
     return true;
@@ -1177,7 +1198,12 @@ export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
       ? q.itemsTable
       : (Array.isArray(q.items) ? q.items : []);
 
-    const buildPayload = (opts: { clientId: string | null; folNum: string }) => ({
+    let currentClientId: string | null = (q.clientId || '').trim() || 'manual_client';
+    let currentIssuerPartnerId: string | null = q.issuerPartnerId || 'partner_mvl';
+    let currentFolNum = (q.folNum || '').trim() || `COT-${Date.now().toString().slice(-6)}`;
+    let savedToQuotesII = false;
+
+    const buildPayload = (opts: { clientId: string | null; folNum: string; issuerPartnerId: string | null }) => ({
       id: q.id,
       fol_num: opts.folNum,
       client_id: opts.clientId,
@@ -1199,7 +1225,7 @@ export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
       delivery_lead_time: q.deliveryLeadTime || null,
       commercial_conditions: q.commercialConditions || null,
       scope_notes: q.scopeNotes || null,
-      issuer_partner_id: q.issuerPartnerId || null,
+      issuer_partner_id: opts.issuerPartnerId,
       issuer_partner_name: q.issuerPartnerName || null,
       issuer_partner_rfc: q.issuerPartnerRfc || null,
       issuer_partner_business_name: q.issuerPartnerBusinessName || null,
@@ -1212,14 +1238,10 @@ export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
       items_table: itemsList
     });
 
-    let currentClientId: string = (q.clientId || '').trim() || 'manual_client';
-    let currentFolNum = (q.folNum || '').trim() || `COT-${Date.now().toString().slice(-6)}`;
-    let savedToQuotesII = false;
-
-    for (let attempt = 0; attempt < 4; attempt++) {
+    for (let attempt = 0; attempt < 5; attempt++) {
       const { error } = await supabase
         .from('quotes_ii')
-        .upsert(buildPayload({ clientId: currentClientId, folNum: currentFolNum }), { onConflict: 'id' });
+        .upsert(buildPayload({ clientId: currentClientId, folNum: currentFolNum, issuerPartnerId: currentIssuerPartnerId }), { onConflict: 'id' });
 
       if (!error) {
         savedToQuotesII = true;
@@ -1229,6 +1251,14 @@ export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
       const msg = (error.message || '').toLowerCase();
       console.warn(`[dataSync] quotes_ii upsert attempt ${attempt + 1} failed:`, error.code, error.message);
 
+      if ((error.code === '23503' || msg.includes('foreign key')) && (msg.includes('issuer_partner') || currentIssuerPartnerId !== null)) {
+        if (currentIssuerPartnerId !== 'partner_mvl') {
+          currentIssuerPartnerId = 'partner_mvl';
+        } else {
+          currentIssuerPartnerId = null;
+        }
+        continue;
+      }
       if ((error.code === '23503' || msg.includes('foreign key') || msg.includes('client_id')) && currentClientId !== 'manual_client') {
         currentClientId = 'manual_client';
         continue;
@@ -1241,7 +1271,7 @@ export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
     }
 
     if (!savedToQuotesII) {
-      // Core fallback on quotes_ii before falling back to quotes (never pass null client_id on quotes_ii)
+      // Core fallback on quotes_ii
       const { error: coreErr } = await supabase.from('quotes_ii').upsert(
         {
           id: q.id,
@@ -1282,6 +1312,56 @@ export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
   } catch (err) {
     console.warn('[dataSync] Exception saving Quote II:', err);
     return false;
+  }
+}
+
+/**
+ * Real-time check of how many quotes are stored in Supabase
+ */
+export async function fetchSupabaseQuotesCount(): Promise<{ quotesCount: number; quotesIICount: number; total: number }> {
+  try {
+    const [{ count: c1 }, { count: c2 }] = await Promise.all([
+      supabase.from('quotes').select('*', { count: 'exact', head: true }),
+      supabase.from('quotes_ii').select('*', { count: 'exact', head: true })
+    ]);
+    const quotesCount = c1 ?? 0;
+    const quotesIICount = c2 ?? 0;
+    return { quotesCount, quotesIICount, total: Math.max(quotesCount, quotesIICount) };
+  } catch {
+    return { quotesCount: 0, quotesIICount: 0, total: 0 };
+  }
+}
+
+/**
+ * Sync all local quotes to Supabase (idempotent, safe upsert)
+ */
+export async function syncAllQuotesToSupabase(): Promise<{ totalLocal: number; synced: number; errorCount: number }> {
+  try {
+    const q1 = loadFromStorage<Quote[]>('mvl_quotes', INITIAL_QUOTES);
+    const q2 = loadFromStorage<Quote[]>('mvl_quotes_ii', []);
+    const map = new Map<string, Quote>();
+    INITIAL_QUOTES.forEach(q => q?.id && map.set(q.id, q));
+    q1.forEach(q => q?.id && map.set(q.id, q));
+    q2.forEach(q => q?.id && map.set(q.id, q));
+
+    const allQuotes = Array.from(map.values());
+    let synced = 0;
+    let errorCount = 0;
+
+    for (const q of allQuotes) {
+      try {
+        const ok = await persistQuoteIIToSupabase(q);
+        if (ok) synced++;
+        else errorCount++;
+      } catch {
+        errorCount++;
+      }
+    }
+
+    return { totalLocal: allQuotes.length, synced, errorCount };
+  } catch (e) {
+    console.warn('Error in syncAllQuotesToSupabase:', e);
+    return { totalLocal: 0, synced: 0, errorCount: 1 };
   }
 }
 
