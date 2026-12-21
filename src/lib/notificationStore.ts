@@ -248,6 +248,17 @@ function ensurePersistentBroadcastChannel() {
   return liveBroadcastChannel;
 }
 
+async function sendWithTimeout(channel: ReturnType<typeof supabase.channel>, payload: any, timeoutMs = 1500) {
+  try {
+    await Promise.race([
+      channel.send(payload),
+      new Promise<void>(resolve => setTimeout(resolve, timeoutMs))
+    ]);
+  } catch {
+    // Ignore broadcast transport timeout/errors
+  }
+}
+
 async function broadcastLiveNotification(notif: AppNotification) {
   try {
     const tabCh = ensureLocalTabBroadcastChannel();
@@ -259,7 +270,7 @@ async function broadcastLiveNotification(notif: AppNotification) {
     const channel = ensurePersistentBroadcastChannel();
     if (!channel) return;
     if (liveBroadcastSubscribed) {
-      await channel.send({
+      await sendWithTimeout(channel, {
         type: 'broadcast',
         event: 'notification',
         payload: notif
@@ -283,7 +294,7 @@ export async function broadcastQuoteSyncEvent(quotePayload: any) {
     const channel = ensurePersistentBroadcastChannel();
     if (!channel) return;
     if (liveBroadcastSubscribed) {
-      await channel.send({
+      await sendWithTimeout(channel, {
         type: 'broadcast',
         event: 'quote_sync',
         payload: quotePayload

@@ -26,7 +26,7 @@ import {
   persistUserSignatureToSupabase
 } from '../lib/dataSyncService';
 import { getCurrentUser, normalizeUserRole } from '../lib/authService';
-import { addNotificationAsync, broadcastQuoteSyncEvent } from '../lib/notificationStore';
+import { addNotificationAsync, broadcastQuoteSyncEvent, subscribeToQuoteSyncEvents } from '../lib/notificationStore';
 import { playBeepSound } from '../lib/notificationService';
 import { DigitalSignaturePad, CorporateSignatureData } from './DigitalSignaturePad';
 import { downloadQuoteAsPdf } from '../lib/quotePdfGenerator';
@@ -220,9 +220,23 @@ export default function SalesQuoteIIModule({
     };
   }, [propsClients]);
 
-  // Quotes state
-  const [quotes, setQuotes] = useState<Quote[]>(() => 
-    loadFromStorage<Quote[]>('mvl_quotes_ii', [
+  const sortQuotesNewestFirst = (list: Quote[]): Quote[] => {
+    const extractTs = (q: Quote): number => {
+      const m = String(q.id || '').match(/(\d{13})/);
+      return m ? Number(m[1]) : 0;
+    };
+    return [...list].sort((a, b) => {
+      const dateCmp = (b.date || '').localeCompare(a.date || '');
+      if (dateCmp !== 0) return dateCmp;
+      const tsDiff = extractTs(b) - extractTs(a);
+      if (tsDiff !== 0) return tsDiff;
+      return (b.folNum || b.id || '').localeCompare(a.folNum || a.id || '');
+    });
+  };
+
+  // Quotes state (merges quotes_ii + legacy quotes in list_only Historial mode)
+  const [quotes, setQuotes] = useState<Quote[]>(() => {
+    const storedII = loadFromStorage<Quote[]>('mvl_quotes_ii', [
       {
         id: 'q_ii_1',
         folNum: '1325-CKA',
@@ -330,12 +344,22 @@ export default function SalesQuoteIIModule({
           { partida: 1, description: 'Remplazo de pantalla LCD para modulo DELCOS XL-L', brand: 'Atlas Copco / Delcos', quantity: 1, unit: 'pza', partNumber: 'DELCOS-LCD', catalogPrice: 13500.00, total: 13500.00, deliveryTime: '2-3 semanas' }
         ]
       }
-    ])
-  );
+    ]);
+    if (mode === 'list_only') {
+      const storedLegacy = loadFromStorage<Quote[]>('mvl_quotes', []);
+      const map = new Map<string, Quote>();
+      storedLegacy.forEach(q => q?.id && map.set(q.id, q));
+      storedII.forEach(q => q?.id && map.set(q.id, q));
+      return sortQuotesNewestFirst(Array.from(map.values()));
+    }
+    return sortQuotesNewestFirst(storedII);
+  });
 
   useEffect(() => {
-    saveToStorage('mvl_quotes_ii', quotes);
-  }, [quotes]);
+    if (mode !== 'list_only') {
+      saveToStorage('mvl_quotes_ii', quotes);
+    }
+  }, [quotes, mode]);
 
   const handleRefreshQuotesFromCloud = async () => {
     setIsRefreshingQuotes(true);
@@ -344,33 +368,43 @@ export default function SalesQuoteIIModule({
         fetchQuotesIIFromSupabase().catch(() => [] as Quote[]),
         mode === 'list_only' ? fetchQuotesFromSupabase().catch(() => [] as Quote[]) : Promise.resolve([] as Quote[])
       ]);
+      const localII = loadFromStorage<Quote[]>('mvl_quotes_ii', []);
+      const localLegacy = mode === 'list_only' ? loadFromStorage<Quote[]>('mvl_quotes', []) : [];
       const combinedCloud = [...cloudQuotesLegacy, ...cloudQuotesII];
-      if (combinedCloud.length > 0) {
-        setQuotes(prev => {
-          const map = new Map<string, Quote>();
-          prev.forEach(q => map.set(q.id, q));
-          for (const cq of combinedCloud) {
-            const existing = map.get(cq.id);
-            map.set(cq.id, existing ? {
-              ...existing,
-              ...cq,
-              itemsTable: cq.itemsTable && cq.itemsTable.length > 0 ? cq.itemsTable : existing.itemsTable,
-              equipmentDetails: cq.equipmentDetails || existing.equipmentDetails,
-              corporateSignature: cq.corporateSignature || existing.corporateSignature
-            } : cq);
-          }
-          const merged = Array.from(map.values()).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-          if (mode !== 'list_only') {
-            saveToStorage('mvl_quotes_ii', merged);
-          }
-          // Prevent folio collision if initial auto-generated folio already exists in Supabase
-          setFolNumInput(currFol => {
-            const existsInCloud = merged.some(q => (q.folNum || '').trim().toLowerCase() === (currFol || '').trim().toLowerCase());
-            return existsInCloud ? getNextUniqueQuoteFolio(merged, `COT-${new Date().getFullYear()}-`, 101, 4) : currFol;
-          });
-          return merged;
+
+      setQuotes(prev => {
+        const map = new Map<string, Quote>();
+        [...localLegacy, ...localII, ...prev].forEach(q => {
+          if (q && q.id) map.set(q.id, q);
         });
-      }
+        for (const cq of combinedCloud) {
+          if (!cq || !cq.id) continue;
+          const existing = map.get(cq.id);
+          map.set(cq.id, existing ? {
+            ...existing,
+            ...cq,
+            itemsTable: cq.itemsTable && cq.itemsTable.length > 0 ? cq.itemsTable : existing.itemsTable,
+            equipmentDetails: cq.equipmentDetails || existing.equipmentDetails,
+            corporateSignature: cq.corporateSignature || existing.corporateSignature
+          } : cq);
+        }
+        const merged = sortQuotesNewestFirst(Array.from(map.values()));
+        if (mode !== 'list_only') {
+          saveToStorage('mvl_quotes_ii', merged);
+        } else {
+          // Keep mvl_quotes_ii synchronized with any updated q_ii_* records without polluting it with legacy rows
+          const onlyII = merged.filter(q => String(q.id || '').startsWith('q_ii_'));
+          if (onlyII.length > 0) {
+            saveToStorage('mvl_quotes_ii', onlyII);
+          }
+        }
+        // Prevent folio collision if initial auto-generated folio already exists in Supabase
+        setFolNumInput(currFol => {
+          const existsInCloud = merged.some(q => (q.folNum || '').trim().toLowerCase() === (currFol || '').trim().toLowerCase());
+          return existsInCloud ? getNextUniqueQuoteFolio(merged, `COT-${new Date().getFullYear()}-`, 101, 4) : currFol;
+        });
+        return merged;
+      });
     } catch (err) {
       console.warn('Could not sync quotes II from Supabase:', err);
     } finally {
@@ -380,12 +414,39 @@ export default function SalesQuoteIIModule({
 
   useEffect(() => {
     handleRefreshQuotesFromCloud();
-    const onLiveQuotesUpdate = () => {
+    const onLiveQuotesUpdate = (e: Event) => {
+      const custom = e as CustomEvent<{ updatedQuote?: Quote }>;
+      if (custom?.detail?.updatedQuote) {
+        const uq = custom.detail.updatedQuote;
+        setQuotes(prev => {
+          const map = new Map<string, Quote>();
+          prev.forEach(item => item?.id && map.set(item.id, item));
+          map.set(uq.id, uq);
+          return sortQuotesNewestFirst(Array.from(map.values()));
+        });
+      }
       handleRefreshQuotesFromCloud();
     };
+    const unsubscribeSync = subscribeToQuoteSyncEvents((payload: any) => {
+      if (payload?.quote?.id) {
+        const uq = payload.quote as Quote;
+        setQuotes(prev => {
+          const map = new Map<string, Quote>();
+          prev.forEach(item => item?.id && map.set(item.id, item));
+          map.set(uq.id, uq);
+          return sortQuotesNewestFirst(Array.from(map.values()));
+        });
+      }
+      handleRefreshQuotesFromCloud();
+    });
     window.addEventListener('mvl:quotes-updated', onLiveQuotesUpdate);
-    return () => window.removeEventListener('mvl:quotes-updated', onLiveQuotesUpdate);
-  }, []);
+    window.addEventListener('storage', onLiveQuotesUpdate);
+    return () => {
+      window.removeEventListener('mvl:quotes-updated', onLiveQuotesUpdate);
+      window.removeEventListener('storage', onLiveQuotesUpdate);
+      unsubscribeSync();
+    };
+  }, [mode]);
 
   // Customer kits catalog for smart product/kit lookup
   const [customerKits] = useState<CustomerKitItem[]>(() =>
@@ -1646,11 +1707,15 @@ export default function SalesQuoteIIModule({
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
-    if (!quoteConcept.trim() || items.length === 0) {
-      setAuthLockNotice('⚠️ Por favor ingresa el concepto y agrega al menos una partida antes de registrar la cotización.');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (items.length === 0) {
+      setAuthLockNotice('⚠️ Por favor agrega al menos una partida (botón "+ Agregar Partida" o selecciona una plantilla) antes de registrar la cotización.');
       return;
     }
+
+    const resolvedConcept =
+      quoteConcept.trim() ||
+      items.find(it => (it.description || '').trim())?.description?.trim() ||
+      'Cotización Industrial de Servicio y Refacciones';
 
     setIsSubmittingQuote(true);
     setAuthLockNotice(null);
@@ -1668,7 +1733,7 @@ export default function SalesQuoteIIModule({
         clientName: resolvedClientName,
         date: localToday,
         validUntil: localValidUntil,
-        concept: quoteConcept.trim(),
+        concept: resolvedConcept,
         subtotal: calculatedSubtotal,
         tax: calculatedTax,
         total: calculatedTotal,
@@ -1746,19 +1811,24 @@ export default function SalesQuoteIIModule({
       };
 
       const wasEditing = Boolean(editingQuoteId);
+      // Persist SYNCHRONOUSLY to localStorage first so switching to Historial immediately NEVER loses the quote
+      const existingStoredII = loadFromStorage<Quote[]>('mvl_quotes_ii', []);
+      const baseMapII = new Map<string, Quote>();
+      existingStoredII.forEach(item => item?.id && baseMapII.set(item.id, item));
+      baseMapII.set(quotePayload.id, quotePayload);
+      const nextStoredII = sortQuotesNewestFirst(Array.from(baseMapII.values()));
+      saveToStorage('mvl_quotes_ii', nextStoredII);
+
+      // Also update in-memory quotes list immediately (preserving legacy rows if currently in list_only mode)
+      setQuotes(prev => {
+        const viewMap = new Map<string, Quote>();
+        prev.forEach(item => item?.id && viewMap.set(item.id, item));
+        nextStoredII.forEach(item => item?.id && viewMap.set(item.id, item));
+        viewMap.set(quotePayload.id, quotePayload);
+        return sortQuotesNewestFirst(Array.from(viewMap.values()));
+      });
       if (editingQuoteId) {
-        setQuotes(prev => {
-          const updated = prev.map(q => q.id === editingQuoteId ? quotePayload : q);
-          saveToStorage('mvl_quotes_ii', updated);
-          return updated;
-        });
         setEditingQuoteId(null);
-      } else {
-        setQuotes(prev => {
-          const updated = [quotePayload, ...prev];
-          saveToStorage('mvl_quotes_ii', updated);
-          return updated;
-        });
       }
 
       // 1. Await Supabase cloud persistence (with automatic 1x retry if transient blip)
@@ -1807,7 +1877,9 @@ export default function SalesQuoteIIModule({
       playBeepSound('saved');
       setSavedPendingModalQuote(quotePayload);
 
-      resetNewQuoteForm([quotePayload, ...quotes]);
+      resetNewQuoteForm(nextStoredII);
+      setSearchQuery('');
+      setStatusFilter('all');
       setActiveView('list');
     } catch (err: any) {
       console.error('Error saving Quote II:', err);
@@ -1857,10 +1929,21 @@ export default function SalesQuoteIIModule({
   const [statusFilter, setStatusFilter] = useState<'all' | 'pendiente_revision' | 'autorizada' | 'approved'>('all');
 
   const filteredQuotes = quotes.filter(q => {
-    const matchSearch = q.folNum.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                        q.clientName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                        q.concept.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchStatus = statusFilter === 'all' || q.status === statusFilter;
+    const query = (searchQuery || '').trim().toLowerCase();
+    const matchSearch =
+      !query ||
+      (q.folNum || '').toLowerCase().includes(query) ||
+      (q.clientName || '').toLowerCase().includes(query) ||
+      (q.concept || '').toLowerCase().includes(query) ||
+      (q.agentName || '').toLowerCase().includes(query);
+    const matchStatus =
+      statusFilter === 'all'
+        ? true
+        : statusFilter === 'autorizada'
+          ? (q.status === 'autorizada' || q.status === 'approved')
+          : statusFilter === 'pendiente_revision'
+            ? (!q.status || q.status === 'pendiente_revision' || q.status === 'draft' || q.status === 'sent')
+            : q.status === statusFilter;
     return matchSearch && matchStatus;
   });
 
@@ -2354,6 +2437,22 @@ export default function SalesQuoteIIModule({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
+                  {items.length === 0 && (
+                    <tr>
+                      <td colSpan={10} className="p-6 text-center bg-slate-50/70">
+                        <p className="text-xs font-bold text-slate-600 mb-2">
+                          Aún no has agregado partidas a esta cotización.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={handleAddItem}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#0196C1] hover:bg-[#017fa4] text-white text-xs font-black rounded-lg cursor-pointer shadow-xs"
+                        >
+                          <Plus className="w-3.5 h-3.5" /> + Agregar Primera Partida
+                        </button>
+                      </td>
+                    </tr>
+                  )}
                   {items.map((item, index) => (
                     <tr key={index} className="hover:bg-slate-50">
                       <td className="p-2.5 text-center font-bold text-slate-400">{item.partida || index + 1}</td>
@@ -2698,8 +2797,40 @@ export default function SalesQuoteIIModule({
             </div>
           </div>
 
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            {[
+              { id: 'all', label: `Todas (${quotes.length})` },
+              {
+                id: 'pendiente_revision',
+                label: `⏳ Pendientes (${quotes.filter(q => !q.status || q.status === 'pendiente_revision' || q.status === 'draft' || q.status === 'sent').length})`
+              },
+              {
+                id: 'autorizada',
+                label: `✓ Autorizadas (${quotes.filter(q => q.status === 'autorizada' || q.status === 'approved').length})`
+              }
+            ].map(tab => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setStatusFilter(tab.id as any)}
+                className={`px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                  statusFilter === tab.id
+                    ? 'bg-[#0196C1] text-white shadow-xs'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
           <div className="space-y-3">
-            {filteredQuotes.map(q => {
+            {filteredQuotes.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-400 italic bg-slate-50 rounded-xl border border-slate-200">
+                No se encontraron cotizaciones con el filtro actual.
+              </div>
+            ) : (
+            filteredQuotes.map(q => {
               const isUnlocked = canCoordinatorUseQuoteActions(q);
               return (
                 <div key={q.id} className="p-4 bg-slate-50 rounded-2xl border border-slate-200/80 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 hover:border-sky-300 transition-all">
@@ -2796,7 +2927,7 @@ export default function SalesQuoteIIModule({
                   </div>
                 </div>
               );
-            })}
+            }))}
           </div>
 
         </div>
