@@ -28,7 +28,8 @@ CREATE TABLE IF NOT EXISTS public.user_accounts (
 INSERT INTO public.user_accounts (id, name, username, email, password, role, custom_job_title, phone, whatsapp, active)
 VALUES
   ('usr_master', 'Administrador Maestro MVL', 'admin_master', 'admin@mvlmaquinaria.com', 'Chevropar#1970', 'admin', 'Administrador Maestro', '5624222449', '5624222449', true),
-  ('usr_haroldo', 'Harold Anguiano Morales', 'haroldo90', 'haroldo90@hotmail.com', 'Chevropar#1970', 'admin', 'Administrador General', '5624222449', '5624222449', true)
+  ('usr_haroldo', 'Harold Anguiano Morales', 'haroldo90', 'haroldo90@hotmail.com', 'Chevropar#1970', 'admin', 'Administrador General', '5624222449', '5624222449', true),
+  ('usr_jordan90', 'Jordan 90', 'jordan 90', 'jordan90@mvlmaquinaria.com', 'Chevropar#1970', 'admin', 'Administrador General', '5624222449', '5624222449', true)
 ON CONFLICT (username) DO NOTHING;
 
 -- 3. TABLA DE FIRMAS CORPORATIVAS POR USUARIO (user_signatures)

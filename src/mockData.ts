@@ -757,6 +757,18 @@ export const REAL_ADMIN_STAFF: Staff[] = [
     phone: '5624222449', 
     whatsapp: '5624222449',
     active: true 
+  },
+  { 
+    id: 'usr_jordan90', 
+    name: 'Jordan 90', 
+    username: 'jordan 90',
+    password: 'Chevropar#1970',
+    role: 'admin', 
+    customJobTitle: 'Administrador General', 
+    email: 'jordan90@mvlmaquinaria.com', 
+    phone: '5624222449', 
+    whatsapp: '5624222449',
+    active: true 
   }
 ];
 

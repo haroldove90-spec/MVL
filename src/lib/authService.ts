@@ -35,6 +35,19 @@ export const INITIAL_USER_ACCOUNTS: UserAccount[] = [
     createdAt: '2026-01-01T00:00:00.000Z'
   },
   {
+    id: 'usr_jordan90',
+    name: 'Jordan 90',
+    username: 'jordan 90',
+    email: 'jordan90@mvlmaquinaria.com',
+    password: 'Chevropar#1970',
+    role: 'admin',
+    customJobTitle: 'Administrador General',
+    phone: '5624222449',
+    whatsapp: '5624222449',
+    active: true,
+    createdAt: '2026-01-01T00:00:00.000Z'
+  },
+  {
     id: 'usr_coord_1',
     name: 'Ing. Carlos Mendoza',
     username: 'carlos_ventas',
@@ -230,11 +243,24 @@ export async function authenticateUser(
   }
 
   // 1. Try checking in Supabase first for real-time validation & role change
+  const safeId = cleanId.replace(/[,()"'\\]/g, '').trim();
+  const compactId = safeId.replace(/\s+/g, '');
   try {
+    const orFilters = [
+      `username.ilike.${safeId}`,
+      `email.ilike.${safeId}`
+    ];
+    if (compactId && compactId !== safeId) {
+      orFilters.push(`username.ilike.${compactId}`, `email.ilike.${compactId}`);
+    }
+    if (compactId === 'jordan90' && safeId !== 'jordan 90') {
+      orFilters.push(`username.ilike.jordan 90`);
+    }
+
     const { data, error } = await supabase
       .from('user_accounts')
       .select('*')
-      .or(`username.ilike.${cleanId},email.ilike.${cleanId}`)
+      .or(orFilters.join(','))
       .limit(1);
 
     if (!error && data && data.length > 0) {
@@ -280,7 +306,9 @@ export async function authenticateUser(
   // 2. Fallback to local accounts
   const accounts = getLocalUserAccounts();
   const user = accounts.find(u => 
-    (u.username.toLowerCase() === cleanId || u.email.toLowerCase() === cleanId)
+    u.username.toLowerCase() === cleanId ||
+    u.username.toLowerCase().replace(/\s+/g, '') === compactId ||
+    u.email.toLowerCase() === cleanId
   );
 
   if (!user) {
@@ -297,6 +325,13 @@ export async function authenticateUser(
         const haroldo = INITIAL_USER_ACCOUNTS[1];
         saveCurrentUser(haroldo);
         return { success: true, user: haroldo };
+      }
+    }
+    if (cleanId === 'jordan 90' || compactId === 'jordan90' || cleanId === 'jordan90@mvlmaquinaria.com') {
+      if (cleanPass === 'Chevropar#1970') {
+        const jordan = INITIAL_USER_ACCOUNTS[2];
+        saveCurrentUser(jordan);
+        return { success: true, user: jordan };
       }
     }
     return { success: false, error: 'No se encontró ninguna cuenta con ese usuario o correo.' };
@@ -419,7 +454,8 @@ CREATE TABLE IF NOT EXISTS public.user_accounts (
 INSERT INTO public.user_accounts (id, name, username, email, password, role, custom_job_title, phone, whatsapp, active)
 VALUES
   ('usr_master', 'Administrador Maestro MVL', 'admin_master', 'admin@mvlmaquinaria.com', 'Chevropar#1970', 'admin', 'Administrador Maestro', '5624222449', '5624222449', true),
-  ('usr_haroldo', 'Harold Anguiano Morales', 'haroldo90', 'haroldo90@hotmail.com', 'Chevropar#1970', 'admin', 'Administrador General', '5624222449', '5624222449', true)
+  ('usr_haroldo', 'Harold Anguiano Morales', 'haroldo90', 'haroldo90@hotmail.com', 'Chevropar#1970', 'admin', 'Administrador General', '5624222449', '5624222449', true),
+  ('usr_jordan90', 'Jordan 90', 'jordan 90', 'jordan90@mvlmaquinaria.com', 'Chevropar#1970', 'admin', 'Administrador General', '5624222449', '5624222449', true)
 ON CONFLICT (username) DO NOTHING;
 
 -- 2. FIRMAS CORPORATIVAS POR USUARIO
