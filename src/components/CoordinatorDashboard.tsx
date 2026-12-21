@@ -17,7 +17,14 @@ import {
 import SalesQuoteModule from './SalesQuoteModule';
 import SalesQuoteIIModule from './SalesQuoteIIModule';
 import { SalesAgendaModule } from './SalesAgendaModule';
-import { getStoredNotifications, markNotificationAsRead, markAllNotificationsAsRead, addNotification } from '../lib/notificationStore';
+import {
+  getStoredNotifications,
+  markNotificationAsRead,
+  markAllNotificationsAsRead,
+  addNotification,
+  subscribeToQuoteSyncEvents,
+  fetchNotificationsFromSupabase
+} from '../lib/notificationStore';
 import {
   fetchQuotesFromSupabase,
   fetchQuotesIIFromSupabase,
@@ -27,7 +34,7 @@ import {
 } from '../lib/dataSyncService';
 import { downloadQuoteAsPdf } from '../lib/quotePdfGenerator';
 import { buildQuoteWhatsAppUrl, resolveClientWhatsApp } from '../lib/whatsappShare';
-import { QuoteFullDetailModal, isQuoteAuthorizedStatus } from './QuoteFullDetailModal';
+import { QuoteFullDetailModal, isQuoteAuthorizedStatus, formatQuoteAuthorizationDateTime } from './QuoteFullDetailModal';
 
 export type CoordinatorFilterType = 
   | 'commercial_panel'
@@ -176,22 +183,36 @@ export default function CoordinatorDashboard({
     };
 
     syncAuthQuotesFromCloud(false);
+    fetchNotificationsFromSupabase()
+      .then(() => setNotifTick(t => t + 1))
+      .catch(() => {});
     window.addEventListener('mvl:quotes-updated', handleQuotesUpdated);
     window.addEventListener('mvl_notifications_updated', handleNotificationsUpdated);
     window.addEventListener('storage', handleNotificationsUpdated);
     window.addEventListener('focus', handleFocus);
 
+    const unsubscribeQuoteSync = subscribeToQuoteSyncEvents(() => {
+      syncAuthQuotesFromCloud(false);
+      fetchNotificationsFromSupabase()
+        .then(() => setNotifTick(t => t + 1))
+        .catch(() => {});
+    });
+
     const pollInterval = window.setInterval(() => {
-      if (statusFilter === 'quote_authorizations' || statusFilter === 'notifications') {
-        syncAuthQuotesFromCloud(false);
+      syncAuthQuotesFromCloud(false);
+      if (statusFilter === 'notifications') {
+        fetchNotificationsFromSupabase()
+          .then(() => setNotifTick(t => t + 1))
+          .catch(() => {});
       }
-    }, 5000);
+    }, 3000);
 
     return () => {
       window.removeEventListener('mvl:quotes-updated', handleQuotesUpdated);
       window.removeEventListener('mvl_notifications_updated', handleNotificationsUpdated);
       window.removeEventListener('storage', handleNotificationsUpdated);
       window.removeEventListener('focus', handleFocus);
+      unsubscribeQuoteSync();
       window.clearInterval(pollInterval);
     };
   }, [statusFilter, syncAuthQuotesFromCloud, mergeQuoteSources]);
@@ -842,7 +863,15 @@ export default function CoordinatorDashboard({
                       {isPending ? (
                         <span className="text-[9px] font-black uppercase bg-amber-100 text-amber-800 px-2 py-0.5 rounded">⏳ Pendiente de autorización Admin</span>
                       ) : isAuthorized ? (
-                        <span className="text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded">✅ Autorizada por Admin</span>
+                        <>
+                          <span className="text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded">✅ Autorizada por Admin</span>
+                          {formatQuoteAuthorizationDateTime(q.authorizedAt) && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-white border border-emerald-200 px-2 py-0.5 rounded">
+                              <Clock className="w-3 h-3 shrink-0" />
+                              {formatQuoteAuthorizationDateTime(q.authorizedAt)}
+                            </span>
+                          )}
+                        </>
                       ) : (
                         <span className="text-[9px] font-black uppercase bg-slate-100 text-slate-800 px-2 py-0.5 rounded">{q.status}</span>
                       )}

@@ -109,6 +109,8 @@ export interface Quote {
   tax: number;
   total: number;
   status: 'draft' | 'sent' | 'approved' | 'rejected' | 'discount_requested' | 'denied' | 'pending_inventory' | 'pendiente_revision' | 'autorizada';
+  authorizedAt?: string; // ISO timestamp de autorización por Dirección
+  authorizedBy?: string; // Nombre de quien autorizó la cotización
   quoteType?: 'vendedor' | 'cliente' | 'publico';
   quoteOrigin?: 'nuevo' | 'registrado' | 'publico_general';
   quoteCategory?: 'standard' | 'poliza' | 'suministro_instalacion' | 'personalizado';

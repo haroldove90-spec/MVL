@@ -34,7 +34,7 @@ import { TechnicalDocViewerModal, TechnicalDocViewerModalProps } from './Technic
 import { SendQuoteEmailModal } from './SendQuoteEmailModal';
 import { DigitalSignaturePad, CorporateSignatureData } from './DigitalSignaturePad';
 import { SmartCombobox, SmartComboboxOption } from './SmartCombobox';
-import { QuoteFullDetailModal, isQuoteAuthorizedStatus } from './QuoteFullDetailModal';
+import { QuoteFullDetailModal, isQuoteAuthorizedStatus, formatQuoteAuthorizationDateTime } from './QuoteFullDetailModal';
 import { 
   FileText, Plus, UserPlus, Send, CheckCircle2, Clock, XCircle, 
   AlertTriangle, Phone, Mail, MessageSquare, Building2, Upload, 
@@ -2921,6 +2921,7 @@ export default function SalesQuoteModule({
         return {
           ...q,
           status: 'approved' as const,
+          authorizedAt: q.authorizedAt || new Date().toISOString(),
           clientPoNumber: poNum,
           poPdfUrl: poUrl,
           poApprovalDate: new Date().toISOString().split('T')[0],
@@ -5834,9 +5835,17 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
                       )}
 
                       {q.status === 'approved' && (
-                        <span className="text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded flex items-center gap-1">
-                          <Check className="w-3 h-3 text-emerald-600" /> Aprobada {q.clientPoNumber ? `(OC: ${q.clientPoNumber})` : ''}
-                        </span>
+                        <>
+                          <span className="text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded flex items-center gap-1">
+                            <Check className="w-3 h-3 text-emerald-600" /> Aprobada {q.clientPoNumber ? `(OC: ${q.clientPoNumber})` : ''}
+                          </span>
+                          {formatQuoteAuthorizationDateTime(q.authorizedAt) && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
+                              <Clock className="w-3 h-3 shrink-0" />
+                              {formatQuoteAuthorizationDateTime(q.authorizedAt)}
+                            </span>
+                          )}
+                        </>
                       )}
 
                       {q.status === 'rejected' && (
@@ -5858,9 +5867,17 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
                       )}
 
                       {q.status === 'autorizada' && (
-                        <span className="text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded flex items-center gap-1">
-                          <CheckCircle2 className="w-3 h-3 text-emerald-600" /> ✅ Autorizada
-                        </span>
+                        <>
+                          <span className="text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded flex items-center gap-1">
+                            <CheckCircle2 className="w-3 h-3 text-emerald-600" /> ✅ Autorizada
+                          </span>
+                          {formatQuoteAuthorizationDateTime(q.authorizedAt) && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
+                              <Clock className="w-3 h-3 shrink-0" />
+                              {formatQuoteAuthorizationDateTime(q.authorizedAt)}
+                            </span>
+                          )}
+                        </>
                       )}
                     </div>
                     <p className="text-xs font-medium text-slate-700">{q.concept}</p>

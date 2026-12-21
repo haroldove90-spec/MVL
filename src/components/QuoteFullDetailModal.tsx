@@ -36,6 +36,34 @@ export function isQuoteAuthorizedStatus(status?: Quote['status']): boolean {
   return status === 'autorizada' || status === 'approved';
 }
 
+export function formatQuoteAuthorizationTime(authorizedAt?: string): string | null {
+  if (!authorizedAt) return null;
+  const parsed = new Date(authorizedAt);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toLocaleTimeString('es-MX', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true
+  });
+}
+
+export function formatQuoteAuthorizationDateTime(authorizedAt?: string): string | null {
+  if (!authorizedAt) return null;
+  const parsed = new Date(authorizedAt);
+  if (Number.isNaN(parsed.getTime())) return null;
+  const datePart = parsed.toLocaleDateString('es-MX', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric'
+  });
+  const timePart = parsed.toLocaleTimeString('es-MX', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true
+  });
+  return `${datePart} • ${timePart}`;
+}
+
 export const QuoteFullDetailModal: React.FC<QuoteFullDetailModalProps> = ({
   quote,
   onClose,
@@ -150,7 +178,8 @@ export const QuoteFullDetailModal: React.FC<QuoteFullDetailModalProps> = ({
             </span>
             {isAuthorized ? (
               <span className="text-[10px] font-black uppercase bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2 py-0.5 rounded-full flex items-center gap-1">
-                <CheckCircle2 className="w-3 h-3" /> Autorizada
+                <CheckCircle2 className="w-3 h-3" />
+                Autorizada{formatQuoteAuthorizationTime(quote.authorizedAt) ? ` • ${formatQuoteAuthorizationTime(quote.authorizedAt)}` : ''}
               </span>
             ) : quote.status === 'rejected' ? (
               <span className="text-[10px] font-black uppercase bg-red-500/20 text-red-300 border border-red-500/40 px-2 py-0.5 rounded-full flex items-center gap-1">
@@ -293,6 +322,17 @@ export const QuoteFullDetailModal: React.FC<QuoteFullDetailModalProps> = ({
               <p className="text-[10px] text-slate-500 font-bold mt-1">Fecha: {quote.date || '—'}</p>
               {quote.validUntil && (
                 <p className="text-[10px] text-slate-500">Vigencia: {quote.validUntil}</p>
+              )}
+              {isAuthorized && formatQuoteAuthorizationDateTime(quote.authorizedAt) && (
+                <p className="text-[10px] text-emerald-700 font-extrabold mt-1 flex items-center sm:justify-end gap-1">
+                  <Clock className="w-3 h-3 shrink-0" />
+                  <span>Autorizada: {formatQuoteAuthorizationDateTime(quote.authorizedAt)}</span>
+                </p>
+              )}
+              {isAuthorized && quote.authorizedBy && (
+                <p className="text-[9px] text-emerald-600 font-bold">
+                  Por: {quote.authorizedBy}
+                </p>
               )}
             </div>
           </div>

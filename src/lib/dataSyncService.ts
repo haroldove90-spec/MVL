@@ -695,6 +695,8 @@ function unpackCorporateSignatureAndMeta(rawSig: any): {
     clientAddress?: string;
     clientPhone?: string;
     whatsapp?: string;
+    authorizedAt?: string;
+    authorizedBy?: string;
   };
 } {
   if (!rawSig || typeof rawSig !== 'object') return {};
@@ -714,6 +716,8 @@ function packCorporateSignatureWithMeta(q: Quote): any {
   if (q.clientAddress || q.plantAddress) meta.clientAddress = q.clientAddress || q.plantAddress;
   if (q.clientPhone) meta.clientPhone = q.clientPhone;
   if (q.whatsapp || q.clientWhatsapp) meta.whatsapp = q.whatsapp || q.clientWhatsapp;
+  if (q.authorizedAt) meta.authorizedAt = q.authorizedAt;
+  if (q.authorizedBy) meta.authorizedBy = q.authorizedBy;
 
   const hasMeta = Object.keys(meta).length > 0;
   if (!q.corporateSignature && !hasMeta) return null;
@@ -761,6 +765,8 @@ export async function fetchQuotesFromSupabase(): Promise<Quote[]> {
           discountRequested: meta?.discountRequested ?? (row.discount_requested ? Number(row.discount_requested) : undefined),
           discountAmount: meta?.discountAmount,
           status: (row.status as any) || 'pendiente_revision',
+          authorizedAt: row.authorized_at || meta?.authorizedAt || undefined,
+          authorizedBy: row.authorized_by || meta?.authorizedBy || undefined,
           itemsTable: parsedItems,
           items: parsedItems,
           agentName: row.agent_name || '',
@@ -835,6 +841,8 @@ export async function fetchQuotesIIFromSupabase(): Promise<Quote[]> {
           discountRequested: meta?.discountRequested,
           discountAmount: meta?.discountAmount,
           status: (row.status as any) || 'pendiente_revision',
+          authorizedAt: row.authorized_at || meta?.authorizedAt || undefined,
+          authorizedBy: row.authorized_by || meta?.authorizedBy || undefined,
           itemsTable: parsedItems,
           items: parsedItems,
           agentName: row.agent_name || '',
@@ -1078,8 +1086,17 @@ export async function persistQuoteToSupabase(q: Quote): Promise<boolean> {
 
 export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
   try {
-    const safeDate = q.date || new Date().toISOString().split('T')[0];
+    const nowLocal = new Date();
+    const localToday = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}-${String(nowLocal.getDate()).padStart(2, '0')}`;
+    const safeDate = q.date || localToday;
     const safeValidUntil = q.validUntil && q.validUntil.trim() ? q.validUntil.trim() : computeDefaultValidUntil(safeDate);
+    const safeNum = (v: any) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Number(n.toFixed(2)) : 0;
+    };
+    const itemsList = Array.isArray(q.itemsTable) && q.itemsTable.length > 0
+      ? q.itemsTable
+      : (Array.isArray(q.items) ? q.items : []);
 
     const buildPayload = (opts: { clientId: string | null; folNum: string }) => ({
       id: q.id,
@@ -1093,9 +1110,9 @@ export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
       date: safeDate,
       valid_until: safeValidUntil,
       concept: q.concept || 'Cotización Industrial',
-      subtotal: Number(q.subtotal) || 0,
-      tax: Number(q.tax) || 0,
-      total: Number(q.total) || 0,
+      subtotal: safeNum(q.subtotal),
+      tax: safeNum(q.tax),
+      total: safeNum(q.total),
       currency: q.currency || 'MXN',
       status: q.status || 'pendiente_revision',
       quote_category: q.quoteCategory || 'personalizado',
@@ -1113,18 +1130,22 @@ export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
       issuer_signature_url: q.issuerSignatureUrl || null,
       corporate_signature: packCorporateSignatureWithMeta(q),
       equipment_details: q.equipmentDetails || null,
-      items_table: q.itemsTable || q.items || []
+      items_table: itemsList
     });
 
     let currentClientId: string = (q.clientId || '').trim() || 'manual_client';
-    let currentFolNum = q.folNum || `COT-${Date.now().toString().slice(-6)}`;
+    let currentFolNum = (q.folNum || '').trim() || `COT-${Date.now().toString().slice(-6)}`;
+    let savedToQuotesII = false;
 
     for (let attempt = 0; attempt < 4; attempt++) {
       const { error } = await supabase
         .from('quotes_ii')
         .upsert(buildPayload({ clientId: currentClientId, folNum: currentFolNum }), { onConflict: 'id' });
 
-      if (!error) return true;
+      if (!error) {
+        savedToQuotesII = true;
+        break;
+      }
 
       const msg = (error.message || '').toLowerCase();
       console.warn(`[dataSync] quotes_ii upsert attempt ${attempt + 1} failed:`, error.code, error.message);
@@ -1140,33 +1161,45 @@ export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
       break;
     }
 
-    // Core fallback on quotes_ii before falling back to quotes (never pass null client_id on quotes_ii)
-    const { error: coreErr } = await supabase.from('quotes_ii').upsert(
-      {
-        id: q.id,
-        fol_num: currentFolNum,
-        client_id: currentClientId || 'manual_client',
-        client_name: q.clientName || 'Cliente Industrial',
-        date: safeDate,
-        valid_until: safeValidUntil,
-        concept: q.concept || 'Cotización Industrial',
-        subtotal: Number(q.subtotal) || 0,
-        tax: Number(q.tax) || 0,
-        total: Number(q.total) || 0,
-        currency: q.currency || 'MXN',
-        status: q.status || 'pendiente_revision',
-        agent_name: q.agentName || null,
-        corporate_signature: packCorporateSignatureWithMeta(q),
-        equipment_details: q.equipmentDetails || null,
-        items_table: q.itemsTable || q.items || []
-      },
-      { onConflict: 'id' }
-    );
+    if (!savedToQuotesII) {
+      // Core fallback on quotes_ii before falling back to quotes (never pass null client_id on quotes_ii)
+      const { error: coreErr } = await supabase.from('quotes_ii').upsert(
+        {
+          id: q.id,
+          fol_num: currentFolNum,
+          client_id: currentClientId || 'manual_client',
+          client_name: q.clientName || 'Cliente Industrial',
+          date: safeDate,
+          valid_until: safeValidUntil,
+          concept: q.concept || 'Cotización Industrial',
+          subtotal: safeNum(q.subtotal),
+          tax: safeNum(q.tax),
+          total: safeNum(q.total),
+          currency: q.currency || 'MXN',
+          status: q.status || 'pendiente_revision',
+          agent_name: q.agentName || null,
+          corporate_signature: packCorporateSignatureWithMeta(q),
+          equipment_details: q.equipmentDetails || null,
+          items_table: itemsList
+        },
+        { onConflict: 'id' }
+      );
+      if (!coreErr) {
+        savedToQuotesII = true;
+      } else {
+        console.warn('[dataSync] quotes_ii core fallback failed:', coreErr.code, coreErr.message);
+      }
+    }
 
-    if (!coreErr) return true;
+    // Also mirror into public.quotes so both tables in Supabase Dashboard stay synchronized
+    const mirroredToQuotes = await persistQuoteToSupabase({
+      ...q,
+      folNum: currentFolNum,
+      date: safeDate,
+      validUntil: safeValidUntil
+    }).catch(() => false);
 
-    console.warn('[dataSync] quotes_ii fallback failed, mirroring into quotes:', coreErr.message);
-    return persistQuoteToSupabase({ ...q, folNum: currentFolNum });
+    return savedToQuotesII || mirroredToQuotes;
   } catch (err) {
     console.warn('[dataSync] Exception saving Quote II:', err);
     return false;

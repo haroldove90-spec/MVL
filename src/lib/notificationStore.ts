@@ -100,34 +100,76 @@ function mapSupabaseNotificationRow(row: any, existing?: AppNotification): AppNo
   };
 }
 
-async function persistNotificationToSupabase(notif: AppNotification) {
-  try {
-    // Primary: live `public.notifications` table (exists in Supabase project)
-    const { error } = await supabase.from('notifications').upsert(
-      {
-        id: notif.id,
-        title: notif.title,
-        message: notif.message,
-        type: notif.type || 'general',
-        target_role: notif.targetRole || 'all',
-        quote_fol_num: notif.quoteFolNum || null,
-        read: Boolean(notif.read),
-        created_at: notif.createdAtIso || new Date().toISOString()
-      },
-      { onConflict: 'id' }
-    );
-    if (error) {
-      console.warn('[notifications] Supabase upsert notice:', error.message);
+async function persistNotificationToSupabase(notif: AppNotification): Promise<boolean> {
+  const payload = {
+    id: notif.id,
+    title: notif.title,
+    message: notif.message,
+    type: notif.type || 'general',
+    target_role: notif.targetRole || 'all',
+    quote_fol_num: notif.quoteFolNum || null,
+    read: Boolean(notif.read),
+    created_at: notif.createdAtIso || new Date().toISOString()
+  };
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const { error } = await supabase
+        .from('notifications')
+        .upsert(payload, { onConflict: 'id' });
+      if (!error) return true;
+      console.warn(`[notifications] Supabase upsert attempt ${attempt + 1} failed:`, error.code, error.message);
+    } catch (err) {
+      console.warn(`[notifications] Supabase upsert attempt ${attempt + 1} exception:`, err);
     }
-  } catch {
-    // Broadcast + quote polling still deliver in real time
+    if (attempt === 0) {
+      await new Promise(resolve => setTimeout(resolve, 400));
+    }
   }
+  return false;
 }
 
 let liveBroadcastChannel: ReturnType<typeof supabase.channel> | null = null;
 let liveBroadcastSubscribed = false;
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 const liveBroadcastListeners = new Set<(notif: AppNotification) => void>();
-const pendingBroadcastQueue: AppNotification[] = [];
+const liveQuoteSyncListeners = new Set<(payload: any) => void>();
+const pendingBroadcastQueue: Array<{ event: 'notification' | 'quote_sync'; payload: any }> = [];
+
+let localTabChannel: BroadcastChannel | null = null;
+function ensureLocalTabBroadcastChannel(): BroadcastChannel | null {
+  if (typeof window === 'undefined' || typeof BroadcastChannel === 'undefined') return null;
+  if (localTabChannel) return localTabChannel;
+  try {
+    localTabChannel = new BroadcastChannel('mvl_instant_notifications_v1');
+    localTabChannel.onmessage = (evt: MessageEvent) => {
+      const data = evt?.data;
+      if (!data || typeof data !== 'object') return;
+      if (data.kind === 'notification' && data.payload?.id) {
+        const notif = data.payload as AppNotification;
+        mergeIncomingNotification(notif, false);
+        liveBroadcastListeners.forEach(cb => {
+          try {
+            cb(notif);
+          } catch {
+            // ignore
+          }
+        });
+      } else if (data.kind === 'quote_sync') {
+        liveQuoteSyncListeners.forEach(cb => {
+          try {
+            cb(data.payload);
+          } catch {
+            // ignore
+          }
+        });
+      }
+    };
+  } catch {
+    localTabChannel = null;
+  }
+  return localTabChannel;
+}
 
 function flushPendingBroadcasts() {
   if (!liveBroadcastChannel || !liveBroadcastSubscribed) return;
@@ -137,14 +179,32 @@ function flushPendingBroadcasts() {
     liveBroadcastChannel
       .send({
         type: 'broadcast',
-        event: 'notification',
-        payload: next
+        event: next.event,
+        payload: next.payload
       })
       .catch(() => {});
   }
 }
 
+function scheduleChannelReconnect() {
+  if (reconnectTimer) return;
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    if (liveBroadcastChannel) {
+      try {
+        supabase.removeChannel(liveBroadcastChannel);
+      } catch {
+        // ignore
+      }
+      liveBroadcastChannel = null;
+      liveBroadcastSubscribed = false;
+    }
+    ensurePersistentBroadcastChannel();
+  }, 2500);
+}
+
 function ensurePersistentBroadcastChannel() {
+  ensureLocalTabBroadcastChannel();
   if (liveBroadcastChannel) return liveBroadcastChannel;
   try {
     liveBroadcastChannel = supabase
@@ -164,19 +224,37 @@ function ensurePersistentBroadcastChannel() {
           });
         }
       })
+      .on('broadcast', { event: 'quote_sync' }, ({ payload }) => {
+        liveQuoteSyncListeners.forEach(cb => {
+          try {
+            cb(payload);
+          } catch {
+            // ignore
+          }
+        });
+      })
       .subscribe((status) => {
         liveBroadcastSubscribed = status === 'SUBSCRIBED';
         if (liveBroadcastSubscribed) {
           flushPendingBroadcasts();
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          scheduleChannelReconnect();
         }
       });
   } catch {
     liveBroadcastChannel = null;
+    scheduleChannelReconnect();
   }
   return liveBroadcastChannel;
 }
 
 async function broadcastLiveNotification(notif: AppNotification) {
+  try {
+    const tabCh = ensureLocalTabBroadcastChannel();
+    tabCh?.postMessage({ kind: 'notification', payload: notif });
+  } catch {
+    // ignore
+  }
   try {
     const channel = ensurePersistentBroadcastChannel();
     if (!channel) return;
@@ -187,17 +265,49 @@ async function broadcastLiveNotification(notif: AppNotification) {
         payload: notif
       });
     } else {
-      pendingBroadcastQueue.push(notif);
+      pendingBroadcastQueue.push({ event: 'notification', payload: notif });
     }
   } catch {
     // Ignore broadcast transport issues
   }
 }
 
-export function addNotification(
+export async function broadcastQuoteSyncEvent(quotePayload: any) {
+  try {
+    const tabCh = ensureLocalTabBroadcastChannel();
+    tabCh?.postMessage({ kind: 'quote_sync', payload: quotePayload });
+  } catch {
+    // ignore
+  }
+  try {
+    const channel = ensurePersistentBroadcastChannel();
+    if (!channel) return;
+    if (liveBroadcastSubscribed) {
+      await channel.send({
+        type: 'broadcast',
+        event: 'quote_sync',
+        payload: quotePayload
+      });
+    } else {
+      pendingBroadcastQueue.push({ event: 'quote_sync', payload: quotePayload });
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function subscribeToQuoteSyncEvents(onQuoteSync: (payload: any) => void): () => void {
+  ensurePersistentBroadcastChannel();
+  liveQuoteSyncListeners.add(onQuoteSync);
+  return () => {
+    liveQuoteSyncListeners.delete(onQuoteSync);
+  };
+}
+
+function buildAndStoreNotification(
   notif: Omit<AppNotification, 'id' | 'timestamp' | 'read'>,
   options?: { playSound?: boolean; showLocalPopup?: boolean }
-) {
+): AppNotification {
   const now = new Date();
   const newNotif: AppNotification = {
     ...notif,
@@ -219,11 +329,32 @@ export function addNotification(
     window.dispatchEvent(new CustomEvent('mvl_new_notification_popup', { detail: newNotif }));
   }
 
+  return newNotif;
+}
+
+export function addNotification(
+  notif: Omit<AppNotification, 'id' | 'timestamp' | 'read'>,
+  options?: { playSound?: boolean; showLocalPopup?: boolean }
+) {
+  const newNotif = buildAndStoreNotification(notif, options);
+
   // Sync to Supabase & live Realtime Broadcast for cross-device / cross-browser delivery
   persistNotificationToSupabase(newNotif).catch(() => {});
   broadcastLiveNotification(newNotif).catch(() => {});
 
   return newNotif;
+}
+
+export async function addNotificationAsync(
+  notif: Omit<AppNotification, 'id' | 'timestamp' | 'read'>,
+  options?: { playSound?: boolean; showLocalPopup?: boolean }
+): Promise<{ notification: AppNotification; cloudSaved: boolean }> {
+  const newNotif = buildAndStoreNotification(notif, options);
+  const [cloudSaved] = await Promise.all([
+    persistNotificationToSupabase(newNotif),
+    broadcastLiveNotification(newNotif)
+  ]);
+  return { notification: newNotif, cloudSaved };
 }
 
 export async function fetchNotificationsFromSupabase(): Promise<AppNotification[]> {
@@ -270,17 +401,17 @@ export function subscribeToLiveNotifications(
 ): () => void {
   const cleanups: Array<() => void> = [];
 
-  // 1. Persistent Supabase Realtime Broadcast (works immediately across devices)
+  // 1. Persistent Supabase Realtime Broadcast + native cross-tab BroadcastChannel
   ensurePersistentBroadcastChannel();
   liveBroadcastListeners.add(onIncoming);
   cleanups.push(() => {
     liveBroadcastListeners.delete(onIncoming);
   });
 
-  // 2. Supabase Postgres Changes on `notifications` table
+  // 2. Supabase Postgres Changes on `notifications` table (INSERT + UPDATE)
   try {
     const dbChannel = supabase
-      .channel('mvl_notifications_db_live')
+      .channel(`mvl_notifications_db_live_${Date.now()}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, (payload: any) => {
         const row = payload?.new;
         if (!row || !row.id) return;
@@ -289,6 +420,9 @@ export function subscribeToLiveNotifications(
         if (added) {
           onIncoming(notif);
         }
+      })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'notifications' }, () => {
+        fetchNotificationsFromSupabase().catch(() => {});
       })
       .subscribe();
     cleanups.push(() => {

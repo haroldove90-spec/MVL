@@ -17,6 +17,7 @@ import {
   markAllNotificationsAsRead,
   fetchNotificationsFromSupabase,
   subscribeToLiveNotifications,
+  subscribeToQuoteSyncEvents,
   mergeIncomingNotification,
   hasPopupKeyBeenShown,
   markPopupKeyAsShown
@@ -28,6 +29,7 @@ import { downloadQuoteAsPdf } from '../lib/quotePdfGenerator';
 import { buildQuoteWhatsAppUrl, resolveClientWhatsApp } from '../lib/whatsappShare';
 import { loadFromStorage, saveToStorage } from '../mockData';
 import { Client, Quote, UserAccount } from '../types';
+import { formatQuoteAuthorizationDateTime } from './QuoteFullDetailModal';
 
 interface NotificationBellModalProps {
   role: 'admin' | 'coordinator' | 'all';
@@ -162,7 +164,12 @@ export function NotificationBellModal({
           fetchQuotesIIFromSupabase().catch(() => [] as Quote[])
         ]);
 
-        const combined = [...q1, ...q2];
+        // Deduplicate by quote ID (prefer quotes_ii when present)
+        const combinedMap = new Map<string, Quote>();
+        q1.forEach(item => item?.id && combinedMap.set(item.id, item));
+        q2.forEach(item => item?.id && combinedMap.set(item.id, item));
+        const combined = Array.from(combinedMap.values());
+
         const persistedStatuses = loadKnownStatuses(role);
         const prevStatuses: Record<string, string> = {
           ...persistedStatuses,
@@ -177,7 +184,7 @@ export function NotificationBellModal({
           let changed1 = false;
           q1.forEach(item => {
             const prev = localMap.get(item.id);
-            if (!prev || prev.status !== item.status || prev.total !== item.total) changed1 = true;
+            if (!prev || prev.status !== item.status || prev.total !== item.total || prev.authorizedAt !== item.authorizedAt) changed1 = true;
             localMap.set(item.id, item);
           });
           if (changed1) {
@@ -191,7 +198,7 @@ export function NotificationBellModal({
           let changed2 = false;
           q2.forEach(item => {
             const prev = localMap.get(item.id);
-            if (!prev || prev.status !== item.status || prev.total !== item.total) changed2 = true;
+            if (!prev || prev.status !== item.status || prev.total !== item.total || prev.authorizedAt !== item.authorizedAt) changed2 = true;
             localMap.set(item.id, item);
           });
           if (changed2) {
@@ -200,9 +207,19 @@ export function NotificationBellModal({
           }
         }
 
-        // Use local date (YYYY-MM-DD) so late-evening quotes in Mexico (UTC-6) match today properly
-        const nowLocal = new Date();
-        const todayStr = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}-${String(nowLocal.getDate()).padStart(2, '0')}`;
+        const nowMs = Date.now();
+        const isRecentQuote = (q: Quote, maxDays: number) => {
+          const idMatch = String(q.id || '').match(/(\d{13})/);
+          if (idMatch) {
+            const createdMs = Number(idMatch[1]);
+            if (Number.isFinite(createdMs) && Math.abs(nowMs - createdMs) <= maxDays * 86400000) return true;
+          }
+          if (q.date) {
+            const parsedDate = Date.parse(q.date);
+            if (!Number.isNaN(parsedDate) && Math.abs(nowMs - parsedDate) <= (maxDays + 1) * 86400000) return true;
+          }
+          return false;
+        };
 
         combined.forEach(q => {
           if (!q || !q.id) return;
@@ -212,11 +229,11 @@ export function NotificationBellModal({
           const currStatus = q.status || 'pendiente_revision';
           nextStatuses[q.id] = currStatus;
 
-          // 1. ADMIN: pop up + sound whenever a quote is newly pending authorization
+          // 1. ADMIN: pop up + sound whenever a quote is newly pending authorization (timezone-safe!)
           if (role === 'admin' && currStatus === 'pendiente_revision') {
             const isBrandNewPending = !prevStatus || prevStatus !== 'pendiente_revision';
             const dedupeKey = `synth_admin_pending_${q.id}`;
-            if ((!isInitialSeed && isBrandNewPending) || (isInitialSeed && prevStatus === undefined && q.date === todayStr)) {
+            if ((!isInitialSeed && isBrandNewPending) || (isInitialSeed && prevStatus === undefined && isRecentQuote(q, 7))) {
               const synth: AppNotification = {
                 id: `notif_pending_${q.id}`,
                 title: 'Nueva Cotización Pendiente de Autorización',
@@ -242,14 +259,20 @@ export function NotificationBellModal({
           // 2. SALES / COORDINATOR: pop up + sound immediately when Admin authorizes a quote!
           if (role === 'coordinator' && currStatus === 'autorizada') {
             const transitionedToAuthorized = prevStatus !== undefined && prevStatus !== 'autorizada';
+            const recentlyAuthorized = Boolean(
+              q.authorizedAt &&
+              !Number.isNaN(Date.parse(q.authorizedAt)) &&
+              nowMs - Date.parse(q.authorizedAt) <= 86400000
+            );
             const dedupeKey = `synth_sales_auth_${q.id}`;
-            if (transitionedToAuthorized) {
+            if (transitionedToAuthorized || (isInitialSeed && prevStatus === undefined && recentlyAuthorized)) {
+              const authTimeLabel = formatQuoteAuthorizationDateTime(q.authorizedAt);
               const synth: AppNotification = {
                 id: `notif_auth_${q.id}`,
                 title: '¡Cotización Autorizada por Dirección!',
-                message: `Tu cotización ${q.folNum} para ${q.clientName} ya fue AUTORIZADA por el Administrador. Los botones de Descargar PDF y Compartir por WhatsApp ya están activos.`,
-                timestamp: new Date().toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' }),
-                createdAtIso: new Date().toISOString(),
+                message: `Tu cotización ${q.folNum} para ${q.clientName} ya fue AUTORIZADA por el Administrador${authTimeLabel ? ` (${authTimeLabel})` : ''}. Los botones de Descargar PDF y Compartir por WhatsApp ya están activos.`,
+                timestamp: authTimeLabel || new Date().toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' }),
+                createdAtIso: q.authorizedAt || new Date().toISOString(),
                 read: false,
                 type: 'quote_authorized',
                 quoteFolNum: q.folNum,
@@ -362,6 +385,16 @@ export function NotificationBellModal({
       }
     });
 
+    // Instant cross-device / cross-tab quote sync listener
+    const unsubscribeQuoteSync = subscribeToQuoteSyncEvents(() => {
+      syncCloudQuotesAndDetectChanges(false);
+      fetchNotificationsFromSupabase().then(cloudNotifs => {
+        const filtered = cloudNotifs.filter(isNotificationForMe);
+        setNotifications(filtered);
+        checkUnreadAndPopup(filtered);
+      });
+    });
+
     // Direct Postgres Realtime listener on quotes & quotes_ii for instant zero-refresh popups
     let quotesRtChannel: ReturnType<typeof supabase.channel> | null = null;
     try {
@@ -378,7 +411,7 @@ export function NotificationBellModal({
       quotesRtChannel = null;
     }
 
-    // Fast 3-second background cloud poll as guaranteed fallback even if Realtime websocket is sleeping
+    // Fast 2.5-second background cloud poll as guaranteed fallback even if Realtime websocket is sleeping
     const pollId = window.setInterval(() => {
       syncCloudQuotesAndDetectChanges(false);
       fetchNotificationsFromSupabase().then(cloudNotifs => {
@@ -386,7 +419,7 @@ export function NotificationBellModal({
         setNotifications(filtered);
         checkUnreadAndPopup(filtered);
       });
-    }, 3000);
+    }, 2500);
 
     return () => {
       window.removeEventListener('mvl_notifications_updated', handleLocalUpdate);
@@ -395,6 +428,7 @@ export function NotificationBellModal({
       window.removeEventListener('focus', handleFocusOrVisible);
       document.removeEventListener('visibilitychange', handleFocusOrVisible);
       unsubscribeLive();
+      unsubscribeQuoteSync();
       if (quotesRtChannel) {
         supabase.removeChannel(quotesRtChannel);
       }
@@ -494,21 +528,30 @@ export function NotificationBellModal({
 
   return (
     <>
-      {/* Notification Bell Button */}
+      {/* Header Notification Bell Button (Reinforced with live unread count & cloud refresh on click) */}
       <div className="relative">
         <button
           type="button"
           onClick={() => {
             loadNotifs();
             setIsOpen(true);
+            syncCloudQuotesAndDetectChanges(false);
+            fetchNotificationsFromSupabase().then(cloudNotifs => {
+              setNotifications(cloudNotifs.filter(isNotificationForMe));
+            });
           }}
-          className="relative p-2 bg-white/10 hover:bg-white/20 text-white rounded-xl border border-white/15 transition-all cursor-pointer flex items-center justify-center shadow-sm"
-          title="Notificaciones del Sistema"
+          className={`relative px-2.5 py-1.5 rounded-xl border transition-all cursor-pointer flex items-center gap-1.5 shadow-sm ${
+            unreadCount > 0
+              ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border-amber-400/60 ring-2 ring-amber-400/30'
+              : 'bg-white/10 hover:bg-white/20 text-white border-white/15'
+          }`}
+          title={unreadCount > 0 ? `Tienes ${unreadCount} notificación(es) sin leer` : 'Notificaciones del Sistema'}
         >
-          <Bell className="w-4 h-4 text-amber-300" />
+          <Bell className={`w-4 h-4 ${unreadCount > 0 ? 'text-amber-300 animate-bounce' : 'text-amber-300'}`} />
+          <span className="hidden lg:inline text-[11px] font-bold">Notificaciones</span>
           {unreadCount > 0 && (
-            <span className="absolute -top-1.5 -right-1.5 bg-rose-600 text-white font-black text-[10px] min-w-[20px] h-5 px-1 rounded-full flex items-center justify-center border-2 border-[#282829] shadow-md animate-pulse">
-              {unreadCount}
+            <span className="bg-rose-600 text-white font-black text-[10px] min-w-[20px] h-5 px-1.5 rounded-full flex items-center justify-center border border-white/70 shadow-md animate-pulse">
+              {unreadCount > 99 ? '99+' : unreadCount}
             </span>
           )}
         </button>

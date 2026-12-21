@@ -29,15 +29,23 @@ import {
   ShieldCheck, AlertTriangle, Building, Activity, FileText, Search, Edit2, Edit, X, Eye, RefreshCw,
   BookOpen, HelpCircle, Lightbulb, PlayCircle, CheckCircle2, ChevronRight, Info, Building2,
   Power, PowerOff, Copy, Send, Key, Database, LogOut, Check, Sparkles,
-  Compass, UserCheck, Wrench, FileCheck, ArrowRight, LayoutGrid, CheckCheck, Download
+  Compass, UserCheck, Wrench, FileCheck, ArrowRight, LayoutGrid, CheckCheck, Download, Clock
 } from 'lucide-react';
 import { downloadSystemManualPdf } from '../lib/systemManualPdfGenerator';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts';
 import SalesCatalogModule from './SalesCatalogModule';
 import { Quote } from '../types';
-import { QuoteFullDetailModal } from './QuoteFullDetailModal';
+import { QuoteFullDetailModal, formatQuoteAuthorizationDateTime } from './QuoteFullDetailModal';
 import { AdminQuoteEditorModal } from './AdminQuoteEditorModal';
-import { addNotification, getStoredNotifications, markNotificationAsRead, markAllNotificationsAsRead } from '../lib/notificationStore';
+import {
+  addNotificationAsync,
+  broadcastQuoteSyncEvent,
+  subscribeToQuoteSyncEvents,
+  fetchNotificationsFromSupabase,
+  getStoredNotifications,
+  markNotificationAsRead,
+  markAllNotificationsAsRead
+} from '../lib/notificationStore';
 import { playBeepSound } from '../lib/notificationService';
 
 interface AdminDashboardProps {
@@ -112,9 +120,12 @@ export default function AdminDashboard({
     }
   };
 
-  // Always load quotes on mount and whenever switching to quote_authorizations or notifications
+  // Always load quotes & notifications on mount and whenever switching tabs
   useEffect(() => {
     refreshAuthQuotes(activeTab !== 'quote_authorizations');
+    fetchNotificationsFromSupabase()
+      .then(() => setRefreshTrigger(prev => prev + 1))
+      .catch(() => {});
   }, [activeTab]);
 
   useEffect(() => {
@@ -132,6 +143,7 @@ export default function AdminDashboard({
     };
     const onNotifOrFocus = () => {
       refreshAuthQuotes(true);
+      fetchNotificationsFromSupabase().catch(() => {});
       setRefreshTrigger(prev => prev + 1);
     };
 
@@ -140,77 +152,137 @@ export default function AdminDashboard({
     window.addEventListener('storage', onNotifOrFocus);
     window.addEventListener('focus', onNotifOrFocus);
 
+    // Instant cross-device / cross-tab sync when Ventas creates or updates a quote
+    const unsubscribeQuoteSync = subscribeToQuoteSyncEvents(() => {
+      refreshAuthQuotes(true);
+      fetchNotificationsFromSupabase()
+        .then(() => setRefreshTrigger(prev => prev + 1))
+        .catch(() => {});
+    });
+
+    // Direct Supabase Realtime watch on quotes & quotes_ii for zero-refresh Admin Dashboard
+    let rtChannel: ReturnType<typeof supabase.channel> | null = null;
+    try {
+      rtChannel = supabase
+        .channel(`mvl_admin_quotes_watch_${Date.now()}`)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'quotes' }, () => {
+          refreshAuthQuotes(true);
+        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'quotes_ii' }, () => {
+          refreshAuthQuotes(true);
+        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, () => {
+          fetchNotificationsFromSupabase()
+            .then(() => setRefreshTrigger(prev => prev + 1))
+            .catch(() => {});
+        })
+        .subscribe();
+    } catch {
+      rtChannel = null;
+    }
+
     const pollInterval = window.setInterval(() => {
       refreshAuthQuotes(true);
-    }, 5000);
+      fetchNotificationsFromSupabase()
+        .then(() => setRefreshTrigger(prev => prev + 1))
+        .catch(() => {});
+    }, 3000);
 
     return () => {
       window.removeEventListener('mvl:quotes-updated', onLiveQuotesUpdate);
       window.removeEventListener('mvl_notifications_updated', onNotifOrFocus);
       window.removeEventListener('storage', onNotifOrFocus);
       window.removeEventListener('focus', onNotifOrFocus);
+      unsubscribeQuoteSync();
+      if (rtChannel) {
+        supabase.removeChannel(rtChannel);
+      }
       window.clearInterval(pollInterval);
     };
   }, []);
 
   const handleAdminAuthorizeQuote = async (q: Quote) => {
-    const authorizedQuote: Quote = { ...q, status: 'autorizada' };
+    const nowIso = new Date().toISOString();
+    const formattedAuthTime = formatQuoteAuthorizationDateTime(nowIso);
+    const authorizedQuote: Quote = {
+      ...q,
+      status: 'autorizada',
+      authorizedAt: nowIso,
+      authorizedBy: currentUser?.name || 'Dirección'
+    };
     await syncQuoteUpdateEverywhere(authorizedQuote);
     setCloudAuthQuotes(prev => {
       const exists = prev.some(item => item.id === q.id);
       return exists ? prev.map(item => (item.id === q.id ? authorizedQuote : item)) : [authorizedQuote, ...prev];
     });
     window.dispatchEvent(new CustomEvent('mvl:quotes-updated', { detail: { updatedQuote: authorizedQuote } }));
+    await broadcastQuoteSyncEvent({ quote: authorizedQuote, action: 'authorized' });
 
-    addNotification({
-      title: '¡Cotización Autorizada por Dirección!',
-      message: `La cotización ${q.folNum} para ${q.clientName} ha sido AUTORIZADA por el Administrador. Los botones de Descargar PDF y Compartir por WhatsApp ya están activos.`,
-      type: 'quote_authorized',
-      quoteFolNum: q.folNum,
-      quoteId: q.id,
-      clientName: q.clientName,
-      total: q.total,
-      currency: q.currency || 'MXN',
-      createdByName: q.agentName,
-      targetRole: 'coordinator'
-    });
+    await addNotificationAsync(
+      {
+        title: '¡Cotización Autorizada por Dirección!',
+        message: `La cotización ${q.folNum} para ${q.clientName} ha sido AUTORIZADA por el Administrador${formattedAuthTime ? ` (${formattedAuthTime})` : ''}. Los botones de Descargar PDF y Compartir por WhatsApp ya están activos.`,
+        type: 'quote_authorized',
+        quoteFolNum: q.folNum,
+        quoteId: q.id,
+        clientName: q.clientName,
+        total: q.total,
+        currency: q.currency || 'MXN',
+        createdByName: q.agentName,
+        targetRole: 'coordinator'
+      },
+      { playSound: false, showLocalPopup: false }
+    );
     playBeepSound('authorized');
     setAdminInspectingQuote(null);
     setAdminEditingQuote(null);
-    setAuthActionNotice(`✅ Cotización ${q.folNum} autorizada y sincronizada. El Coordinador ya puede descargar el PDF y compartirla por WhatsApp.`);
+    setAuthActionNotice(`✅ Cotización ${q.folNum} autorizada${formattedAuthTime ? ` (${formattedAuthTime})` : ''} y sincronizada. El Coordinador ya puede descargar el PDF y compartirla por WhatsApp.`);
     setTimeout(() => setAuthActionNotice(null), 6000);
     setRefreshTrigger(prev => prev + 1);
   };
 
   const handleAdminSaveEditedQuote = async (updatedQuote: Quote, authorizeNow: boolean) => {
-    const finalQuote: Quote = authorizeNow ? { ...updatedQuote, status: 'autorizada' } : updatedQuote;
+    const nowIso = new Date().toISOString();
+    const formattedAuthTime = formatQuoteAuthorizationDateTime(nowIso);
+    const finalQuote: Quote = authorizeNow
+      ? {
+          ...updatedQuote,
+          status: 'autorizada',
+          authorizedAt: nowIso,
+          authorizedBy: currentUser?.name || 'Dirección'
+        }
+      : updatedQuote;
     await syncQuoteUpdateEverywhere(finalQuote);
     setCloudAuthQuotes(prev => {
       const exists = prev.some(item => item.id === finalQuote.id);
       return exists ? prev.map(item => (item.id === finalQuote.id ? finalQuote : item)) : [finalQuote, ...prev];
     });
     window.dispatchEvent(new CustomEvent('mvl:quotes-updated', { detail: { updatedQuote: finalQuote } }));
+    await broadcastQuoteSyncEvent({ quote: finalQuote, action: authorizeNow ? 'authorized' : 'updated' });
 
     if (authorizeNow) {
-      addNotification({
-        title: '¡Cotización Editada y Autorizada por Dirección!',
-        message: `El Administrador revisó, ajustó y AUTORIZÓ la cotización ${finalQuote.folNum} (${finalQuote.clientName}). Ya puedes descargar el PDF y compartirla por WhatsApp.`,
-        type: 'quote_authorized',
-        quoteFolNum: finalQuote.folNum,
-        quoteId: finalQuote.id,
-        clientName: finalQuote.clientName,
-        total: finalQuote.total,
-        currency: finalQuote.currency || 'MXN',
-        createdByName: finalQuote.agentName,
-        targetRole: 'coordinator'
-      });
+      await addNotificationAsync(
+        {
+          title: '¡Cotización Editada y Autorizada por Dirección!',
+          message: `El Administrador revisó, ajustó y AUTORIZÓ la cotización ${finalQuote.folNum} (${finalQuote.clientName})${formattedAuthTime ? ` el ${formattedAuthTime}` : ''}. Ya puedes descargar el PDF y compartirla por WhatsApp.`,
+          type: 'quote_authorized',
+          quoteFolNum: finalQuote.folNum,
+          quoteId: finalQuote.id,
+          clientName: finalQuote.clientName,
+          total: finalQuote.total,
+          currency: finalQuote.currency || 'MXN',
+          createdByName: finalQuote.agentName,
+          targetRole: 'coordinator'
+        },
+        { playSound: false, showLocalPopup: false }
+      );
       playBeepSound('authorized');
     }
 
     setAdminEditingQuote(null);
     setAuthActionNotice(
       authorizeNow
-        ? `✅ Cotización ${finalQuote.folNum} modificada y AUTORIZADA con éxito.`
+        ? `✅ Cotización ${finalQuote.folNum} modificada y AUTORIZADA${formattedAuthTime ? ` (${formattedAuthTime})` : ''} con éxito.`
         : `✅ Cambios en la cotización ${finalQuote.folNum} guardados y sincronizados.`
     );
     setTimeout(() => setAuthActionNotice(null), 6000);
@@ -225,18 +297,22 @@ export default function AdminDashboard({
       return exists ? prev.map(item => (item.id === q.id ? rejectedQuote : item)) : [rejectedQuote, ...prev];
     });
     window.dispatchEvent(new CustomEvent('mvl:quotes-updated', { detail: { updatedQuote: rejectedQuote } }));
-    addNotification({
-      title: 'Cotización Rechazada por Dirección',
-      message: `La cotización ${q.folNum} (${q.clientName}) fue rechazada. Motivo: ${reason}`,
-      type: 'general',
-      quoteFolNum: q.folNum,
-      quoteId: q.id,
-      clientName: q.clientName,
-      total: q.total,
-      currency: q.currency || 'MXN',
-      createdByName: q.agentName,
-      targetRole: 'coordinator'
-    });
+    await broadcastQuoteSyncEvent({ quote: rejectedQuote, action: 'rejected' });
+    await addNotificationAsync(
+      {
+        title: 'Cotización Rechazada por Dirección',
+        message: `La cotización ${q.folNum} (${q.clientName}) fue rechazada. Motivo: ${reason}`,
+        type: 'general',
+        quoteFolNum: q.folNum,
+        quoteId: q.id,
+        clientName: q.clientName,
+        total: q.total,
+        currency: q.currency || 'MXN',
+        createdByName: q.agentName,
+        targetRole: 'coordinator'
+      },
+      { playSound: false, showLocalPopup: false }
+    );
     setAdminEditingQuote(null);
     setAuthActionNotice(`Cotización ${q.folNum} marcada como rechazada.`);
     setTimeout(() => setAuthActionNotice(null), 6000);
@@ -1549,9 +1625,18 @@ export default function AdminDashboard({
                             ⏳ Pendiente de revisión
                           </span>
                         ) : isAuthorized ? (
-                          <span className="text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded">
-                            ✅ Autorizada por Dirección
-                          </span>
+                          <>
+                            <span className="text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded">
+                              ✅ Autorizada por Dirección
+                            </span>
+                            {formatQuoteAuthorizationDateTime(q.authorizedAt) && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
+                                <Clock className="w-3 h-3 shrink-0" />
+                                {formatQuoteAuthorizationDateTime(q.authorizedAt)}
+                                {q.authorizedBy ? ` • ${q.authorizedBy}` : ''}
+                              </span>
+                            )}
+                          </>
                         ) : isRejected ? (
                           <span className="text-[9px] font-black uppercase bg-red-100 text-red-800 px-2 py-0.5 rounded">
                             ❌ Rechazada

@@ -26,13 +26,13 @@ import {
   persistUserSignatureToSupabase
 } from '../lib/dataSyncService';
 import { getCurrentUser } from '../lib/authService';
-import { addNotification } from '../lib/notificationStore';
+import { addNotificationAsync, broadcastQuoteSyncEvent } from '../lib/notificationStore';
 import { playBeepSound } from '../lib/notificationService';
 import { DigitalSignaturePad, CorporateSignatureData } from './DigitalSignaturePad';
 import { downloadQuoteAsPdf } from '../lib/quotePdfGenerator';
 import { buildQuoteWhatsAppUrl } from '../lib/whatsappShare';
 import { SmartCombobox, SmartComboboxOption } from './SmartCombobox';
-import { QuoteFullDetailModal, isQuoteAuthorizedStatus } from './QuoteFullDetailModal';
+import { QuoteFullDetailModal, isQuoteAuthorizedStatus, formatQuoteAuthorizationDateTime } from './QuoteFullDetailModal';
 import { 
   FileText, Plus, Send, CheckCircle2, Clock, XCircle, 
   AlertTriangle, Phone, Mail, Building2, Upload, 
@@ -165,6 +165,7 @@ export default function SalesQuoteIIModule({
   const [selectedQuoteForPreview, setSelectedQuoteForPreview] = useState<Quote | null>(null);
   const [savedPendingModalQuote, setSavedPendingModalQuote] = useState<Quote | null>(null);
   const [isRefreshingQuotes, setIsRefreshingQuotes] = useState(false);
+  const [isSubmittingQuote, setIsSubmittingQuote] = useState(false);
   const [authLockNotice, setAuthLockNotice] = useState<string | null>(null);
   const [inlineSaveToast, setInlineSaveToast] = useState<string | null>(null);
   const [customCatalogOptions, setCustomCatalogOptions] = useState<CustomCatalogOption[]>(() =>
@@ -1632,151 +1633,186 @@ export default function SalesQuoteIIModule({
     setTimeout(() => setAuthLockNotice(null), 6000);
   };
 
-  const handleSaveAndEmit = (e: React.FormEvent) => {
+  const handleSaveAndEmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingQuote) return;
+
     const resolvedClientName = (clientNameInput.trim() || selectedClient?.name || '').trim();
     if (!resolvedClientName) {
       setAuthLockNotice('⚠️ Por favor selecciona o escribe el nombre del cliente antes de registrar la cotización.');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
     if (!quoteConcept.trim() || items.length === 0) {
       setAuthLockNotice('⚠️ Por favor ingresa el concepto y agrega al menos una partida antes de registrar la cotización.');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
 
-    const quotePayload: Quote = {
-      id: editingQuoteId || ('q_ii_' + Date.now()),
-      folNum: folNumInput,
-      clientId: selectedClientId || 'manual_client',
-      clientName: resolvedClientName,
-      date: new Date().toISOString().split('T')[0],
-      validUntil: new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0],
-      concept: quoteConcept.trim(),
-      subtotal: calculatedSubtotal,
-      tax: calculatedTax,
-      total: calculatedTotal,
-      currency: quoteCurrency,
-      discountType: calculatedDiscountAmount > 0 ? discountType : undefined,
-      discountRequested: discountType === 'percent' && discountValue > 0 ? Math.min(100, discountValue) : undefined,
-      discountAmount: calculatedDiscountAmount > 0 ? calculatedDiscountAmount : undefined,
-      status: 'pendiente_revision', // Every quote created/updated in Ventas MUST be authorized by Admin
-      quoteCategory: 'personalizado',
-      agentName: agentName || selectedPartner?.name || loggedUserName,
-      plantName: plantName.trim() || undefined,
-      plantAddress: clientAddressInput.trim() || undefined,
-      clientAddress: clientAddressInput.trim() || selectedClient?.address || undefined,
-      clientRfc: clientRfcInput.trim() || selectedClient?.rfc || '',
-      contactName: contactName.trim() || undefined,
-      contactEmail: contactEmailInput.trim() || selectedClient?.contacts?.[0]?.email || selectedClient?.email || undefined,
-      clientEmail: contactEmailInput.trim() || selectedClient?.contacts?.[0]?.email || selectedClient?.email || undefined,
-      clientPhone:
-        clientPhoneInput.trim() ||
-        selectedClient?.contacts?.find(c => c.name?.toLowerCase() === contactName.trim().toLowerCase())?.phone ||
-        selectedClient?.contacts?.[0]?.phone ||
-        selectedClient?.phone ||
-        clientWhatsappInput.trim() ||
-        undefined,
-      whatsapp:
-        clientWhatsappInput.trim() ||
-        clientPhoneInput.trim() ||
-        selectedClient?.whatsapp ||
-        selectedClient?.contacts?.find(c => c.name?.toLowerCase() === contactName.trim().toLowerCase())?.phone ||
-        selectedClient?.contacts?.[0]?.phone ||
-        selectedClient?.phone ||
-        undefined,
-      clientWhatsapp:
-        clientWhatsappInput.trim() ||
-        clientPhoneInput.trim() ||
-        selectedClient?.whatsapp ||
-        undefined,
-      deliveryLeadTime: deliveryTimeInput.trim() || undefined,
-      commercialConditions: commercialTermsInput.trim() || undefined,
-      scopeNotes: scopeNotesInput.trim() || undefined,
-      issuerPartnerId: selectedPartner.id,
-      issuerPartnerName: selectedPartner.name,
-      issuerPartnerRfc: selectedPartner.rfc,
-      issuerPartnerBusinessName: selectedPartner.businessName,
-      issuerPartnerAddress: selectedPartner.address,
-      issuerPartnerPhone: selectedPartner.phone,
-      corporateSignature: corporateSignature || loadLocalUserSignature(usernameKey, activeLoggedUser),
-      equipmentDetails: (() => {
-        const manualSerial = equipmentSerialInput.trim();
-        if (selectedEquipmentObj) {
-          const cleanBrand = stripEmbeddedSerialFromText(selectedEquipmentObj.brand || '').cleanText;
-          const cleanModel = stripEmbeddedSerialFromText(selectedEquipmentObj.model || '').cleanText;
-          const isSame = cleanBrand.toLowerCase() === cleanModel.toLowerCase();
-          return {
-            equipmentType: selectedEquipmentObj.type === 'secador' ? 'Secador' : selectedEquipmentObj.type === 'aire_acondicionado' ? 'Aire Acondicionado' : selectedEquipmentObj.type === 'compresor' ? 'Compresor' : 'Otros',
-            brand: isSame ? '' : cleanBrand,
-            model: cleanModel || cleanBrand,
-            serialNumber: manualSerial || (selectedEquipmentObj.serialNumber || '').trim(),
-            capacity: selectedEquipmentObj.capacity,
-            voltage: selectedEquipmentObj.voltage
-          };
-        }
-        if (equipmentInput.trim() || manualSerial) {
-          const parsed = parseManualEquipmentText(equipmentInput);
-          return {
-            equipmentType: 'Otros',
-            brand: parsed.brand,
-            model: parsed.model,
-            serialNumber: manualSerial || parsed.serialNumber
-          };
-        }
-        return undefined;
-      })(),
-      itemsTable: items
-    };
+    setIsSubmittingQuote(true);
+    setAuthLockNotice(null);
 
-    const wasEditing = Boolean(editingQuoteId);
-    if (editingQuoteId) {
-      setQuotes(prev => {
-        const updated = prev.map(q => q.id === editingQuoteId ? quotePayload : q);
-        saveToStorage('mvl_quotes_ii', updated);
-        return updated;
-      });
-      setSuccessNotice(`✅ Cotización II ${folNumInput} actualizada y enviada a Dirección para autorización.`);
-      setEditingQuoteId(null);
-    } else {
-      setQuotes(prev => {
-        const updated = [quotePayload, ...prev];
-        saveToStorage('mvl_quotes_ii', updated);
-        return updated;
-      });
-      setSuccessNotice(
-        `✅ Cotización II ${folNumInput} guardada y enviada a Dirección para autorización. El PDF y WhatsApp se activarán automáticamente al ser autorizada.`
-      );
-    }
+    try {
+      const nowLocal = new Date();
+      const localToday = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}-${String(nowLocal.getDate()).padStart(2, '0')}`;
+      const validUntilDate = new Date(nowLocal.getTime() + 30 * 86400000);
+      const localValidUntil = `${validUntilDate.getFullYear()}-${String(validUntilDate.getMonth() + 1).padStart(2, '0')}-${String(validUntilDate.getDate()).padStart(2, '0')}`;
 
-    // Sync to cloud
-    persistQuoteIIToSupabase(quotePayload).catch(err => console.warn('Supabase sync error:', err));
-    persistUserSignatureToSupabase(usernameKey, corporateSignature).catch(() => {});
-    window.dispatchEvent(new CustomEvent('mvl:quotes-updated', { detail: { updatedQuote: quotePayload } }));
-
-    // Trigger Notification with Sound for Admin review (real-time across devices)
-    addNotification(
-      {
-        title: wasEditing ? 'Cotización II Actualizada (Pendiente de Autorización)' : 'Nueva Cotización Pendiente de Autorización',
-        message: `${loggedUserName || agentName} ${wasEditing ? 'actualizó' : 'creó'} la cotización ${folNumInput} (${resolvedClientName}) por $${calculatedTotal.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${quoteCurrency}. Requiere tu autorización.`,
-        type: 'quote_pending',
-        quoteFolNum: folNumInput,
-        quoteId: quotePayload.id,
+      const quotePayload: Quote = {
+        id: editingQuoteId || ('q_ii_' + Date.now()),
+        folNum: (folNumInput || '').trim() || `COT-${nowLocal.getFullYear()}-${Date.now().toString().slice(-4)}`,
+        clientId: selectedClientId || 'manual_client',
         clientName: resolvedClientName,
+        date: localToday,
+        validUntil: localValidUntil,
+        concept: quoteConcept.trim(),
+        subtotal: calculatedSubtotal,
+        tax: calculatedTax,
         total: calculatedTotal,
         currency: quoteCurrency,
-        createdByUsername: activeLoggedUser?.username,
-        createdByName: loggedUserName || agentName,
-        targetRole: 'admin'
-      },
-      { playSound: false, showLocalPopup: false }
-    );
+        discountType: calculatedDiscountAmount > 0 ? discountType : undefined,
+        discountRequested: discountType === 'percent' && discountValue > 0 ? Math.min(100, discountValue) : undefined,
+        discountAmount: calculatedDiscountAmount > 0 ? calculatedDiscountAmount : undefined,
+        status: 'pendiente_revision', // Every quote created/updated in Ventas MUST be authorized by Admin
+        quoteCategory: 'personalizado',
+        agentName: agentName || selectedPartner?.name || loggedUserName,
+        plantName: plantName.trim() || undefined,
+        plantAddress: clientAddressInput.trim() || undefined,
+        clientAddress: clientAddressInput.trim() || selectedClient?.address || undefined,
+        clientRfc: clientRfcInput.trim() || selectedClient?.rfc || '',
+        contactName: contactName.trim() || undefined,
+        contactEmail: contactEmailInput.trim() || selectedClient?.contacts?.[0]?.email || selectedClient?.email || undefined,
+        clientEmail: contactEmailInput.trim() || selectedClient?.contacts?.[0]?.email || selectedClient?.email || undefined,
+        clientPhone:
+          clientPhoneInput.trim() ||
+          selectedClient?.contacts?.find(c => c.name?.toLowerCase() === contactName.trim().toLowerCase())?.phone ||
+          selectedClient?.contacts?.[0]?.phone ||
+          selectedClient?.phone ||
+          clientWhatsappInput.trim() ||
+          undefined,
+        whatsapp:
+          clientWhatsappInput.trim() ||
+          clientPhoneInput.trim() ||
+          selectedClient?.whatsapp ||
+          selectedClient?.contacts?.find(c => c.name?.toLowerCase() === contactName.trim().toLowerCase())?.phone ||
+          selectedClient?.contacts?.[0]?.phone ||
+          selectedClient?.phone ||
+          undefined,
+        clientWhatsapp:
+          clientWhatsappInput.trim() ||
+          clientPhoneInput.trim() ||
+          selectedClient?.whatsapp ||
+          undefined,
+        deliveryLeadTime: deliveryTimeInput.trim() || undefined,
+        commercialConditions: commercialTermsInput.trim() || undefined,
+        scopeNotes: scopeNotesInput.trim() || undefined,
+        issuerPartnerId: selectedPartner.id,
+        issuerPartnerName: selectedPartner.name,
+        issuerPartnerRfc: selectedPartner.rfc,
+        issuerPartnerBusinessName: selectedPartner.businessName,
+        issuerPartnerAddress: selectedPartner.address,
+        issuerPartnerPhone: selectedPartner.phone,
+        corporateSignature: corporateSignature || loadLocalUserSignature(usernameKey, activeLoggedUser),
+        equipmentDetails: (() => {
+          const manualSerial = equipmentSerialInput.trim();
+          if (selectedEquipmentObj) {
+            const cleanBrand = stripEmbeddedSerialFromText(selectedEquipmentObj.brand || '').cleanText;
+            const cleanModel = stripEmbeddedSerialFromText(selectedEquipmentObj.model || '').cleanText;
+            const isSame = cleanBrand.toLowerCase() === cleanModel.toLowerCase();
+            return {
+              equipmentType: selectedEquipmentObj.type === 'secador' ? 'Secador' : selectedEquipmentObj.type === 'aire_acondicionado' ? 'Aire Acondicionado' : selectedEquipmentObj.type === 'compresor' ? 'Compresor' : 'Otros',
+              brand: isSame ? '' : cleanBrand,
+              model: cleanModel || cleanBrand,
+              serialNumber: manualSerial || (selectedEquipmentObj.serialNumber || '').trim(),
+              capacity: selectedEquipmentObj.capacity,
+              voltage: selectedEquipmentObj.voltage
+            };
+          }
+          if (equipmentInput.trim() || manualSerial) {
+            const parsed = parseManualEquipmentText(equipmentInput);
+            return {
+              equipmentType: 'Otros',
+              brand: parsed.brand,
+              model: parsed.model,
+              serialNumber: manualSerial || parsed.serialNumber
+            };
+          }
+          return undefined;
+        })(),
+        itemsTable: items
+      };
 
-    // Show immediate Pop-Up with Sound to Sales user confirming saved & awaiting Admin authorization
-    playBeepSound('saved');
-    setSavedPendingModalQuote(quotePayload);
+      const wasEditing = Boolean(editingQuoteId);
+      if (editingQuoteId) {
+        setQuotes(prev => {
+          const updated = prev.map(q => q.id === editingQuoteId ? quotePayload : q);
+          saveToStorage('mvl_quotes_ii', updated);
+          return updated;
+        });
+        setEditingQuoteId(null);
+      } else {
+        setQuotes(prev => {
+          const updated = [quotePayload, ...prev];
+          saveToStorage('mvl_quotes_ii', updated);
+          return updated;
+        });
+      }
 
-    resetNewQuoteForm([quotePayload, ...quotes]);
-    setActiveView('list');
+      // 1. Await Supabase cloud persistence (with automatic 1x retry if transient blip)
+      let cloudSaved = await persistQuoteIIToSupabase(quotePayload);
+      if (!cloudSaved) {
+        await new Promise(resolve => setTimeout(resolve, 450));
+        cloudSaved = await persistQuoteIIToSupabase(quotePayload);
+      }
+      persistUserSignatureToSupabase(usernameKey, corporateSignature).catch(() => {});
+
+      // 2. Await real-time notification persistence + broadcast to Admin (zero-refresh delivery!)
+      const { cloudSaved: notifSaved } = await addNotificationAsync(
+        {
+          title: wasEditing ? 'Cotización II Actualizada (Pendiente de Autorización)' : 'Nueva Cotización Pendiente de Autorización',
+          message: `${loggedUserName || agentName} ${wasEditing ? 'actualizó' : 'creó'} la cotización ${quotePayload.folNum} (${resolvedClientName}) por $${calculatedTotal.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${quoteCurrency}. Requiere tu autorización.`,
+          type: 'quote_pending',
+          quoteFolNum: quotePayload.folNum,
+          quoteId: quotePayload.id,
+          clientName: resolvedClientName,
+          total: calculatedTotal,
+          currency: quoteCurrency,
+          createdByUsername: activeLoggedUser?.username,
+          createdByName: loggedUserName || agentName,
+          targetRole: 'admin'
+        },
+        { playSound: false, showLocalPopup: false }
+      );
+
+      // 3. Broadcast instant quote sync event so Admin Dashboard updates live without refreshing
+      await broadcastQuoteSyncEvent({ quote: quotePayload, action: wasEditing ? 'updated' : 'created' });
+      window.dispatchEvent(new CustomEvent('mvl:quotes-updated', { detail: { updatedQuote: quotePayload } }));
+
+      if (cloudSaved) {
+        setSuccessNotice(
+          wasEditing
+            ? `✅ Cotización II ${quotePayload.folNum} actualizada, guardada en Supabase y notificada a Dirección.`
+            : `✅ Cotización II ${quotePayload.folNum} guardada en Supabase y enviada a Dirección${notifSaved ? ' (notificación entregada en tiempo real)' : ''}. El PDF y WhatsApp se activarán al ser autorizada.`
+        );
+      } else {
+        setAuthLockNotice(
+          `⚠️ La cotización ${quotePayload.folNum} se guardó localmente, pero hubo un problema de conexión con Supabase. Verifica tu internet y presiona "Actualizar Estatus" o vuelve a guardar.`
+        );
+      }
+
+      // Show immediate Pop-Up with Sound to Sales user confirming saved & awaiting Admin authorization
+      playBeepSound('saved');
+      setSavedPendingModalQuote(quotePayload);
+
+      resetNewQuoteForm([quotePayload, ...quotes]);
+      setActiveView('list');
+    } catch (err: any) {
+      console.error('Error saving Quote II:', err);
+      setAuthLockNotice(`⚠️ Error al guardar la cotización: ${err?.message || 'Error inesperado. Intenta de nuevo.'}`);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } finally {
+      setIsSubmittingQuote(false);
+    }
   };
 
   const [isDownloadingPdf, setIsDownloadingPdf] = useState<string | null>(null);
@@ -1906,7 +1942,7 @@ export default function SalesQuoteIIModule({
 
       {/* VIEW: FORM */}
       {activeView === 'form' && (
-        <form onSubmit={handleSaveAndEmit} className="bg-white p-6 rounded-2xl border border-slate-200/90 shadow-sm space-y-6">
+        <form noValidate onSubmit={handleSaveAndEmit} className="bg-white p-6 rounded-2xl border border-slate-200/90 shadow-sm space-y-6">
           
           {/* Template Selector Banner */}
           <div className="p-4 bg-sky-50/70 border border-sky-100 rounded-2xl space-y-2.5">
@@ -2366,6 +2402,7 @@ export default function SalesQuoteIIModule({
                       <td className="p-2">
                         <input
                           type="number"
+                          step="any"
                           min="0"
                           value={item.quantity ? item.quantity : ''}
                           onChange={e => handleUpdateItem(index, 'quantity', e.target.value === '' ? 0 : Number(e.target.value))}
@@ -2389,7 +2426,7 @@ export default function SalesQuoteIIModule({
                       <td className="p-2 text-right">
                         <input
                           type="number"
-                          step="0.01"
+                          step="any"
                           min="0"
                           value={item.catalogPrice ? item.catalogPrice : ''}
                           onChange={e => handleUpdateItem(index, 'catalogPrice', e.target.value === '' ? 0 : Number(e.target.value))}
@@ -2595,13 +2632,30 @@ export default function SalesQuoteIIModule({
           />
 
           {/* Submit Action */}
-          <div className="pt-2 flex justify-end gap-3">
-            <button
-              type="submit"
-              className="px-6 py-3 bg-[#0196C1] hover:bg-[#017fa4] text-white text-xs font-black uppercase tracking-wider rounded-xl shadow-sm cursor-pointer flex items-center gap-2 transition-all"
-            >
-              <Send className="w-4 h-4" /> Generar y Enviar Cotización II a Dirección
-            </button>
+          <div className="pt-2 space-y-2">
+            {authLockNotice && (
+              <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-xs font-bold text-amber-900 flex items-center justify-between gap-2">
+                <span>{authLockNotice}</span>
+                <button type="button" onClick={() => setAuthLockNotice(null)} className="text-amber-700 hover:text-amber-950 cursor-pointer">✕</button>
+              </div>
+            )}
+            <div className="flex justify-end gap-3">
+              <button
+                type="submit"
+                disabled={isSubmittingQuote}
+                className="px-6 py-3 bg-[#0196C1] hover:bg-[#017fa4] text-white text-xs font-black uppercase tracking-wider rounded-xl shadow-sm cursor-pointer flex items-center gap-2 transition-all disabled:opacity-60 disabled:cursor-wait"
+              >
+                {isSubmittingQuote ? (
+                  <>
+                    <RefreshCw className="w-4 h-4 animate-spin" /> Guardando en Supabase y Notificando...
+                  </>
+                ) : (
+                  <>
+                    <Send className="w-4 h-4" /> Generar y Enviar Cotización II a Dirección
+                  </>
+                )}
+              </button>
+            </div>
           </div>
 
         </form>
@@ -2655,9 +2709,17 @@ export default function SalesQuoteIIModule({
                       <span className="text-[10px] text-slate-400">({q.date})</span>
                       
                       {(q.status === 'autorizada' || q.status === 'approved') && (
-                        <span className="text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded">
-                          ✓ Autorizada
-                        </span>
+                        <>
+                          <span className="text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded">
+                            ✓ Autorizada
+                          </span>
+                          {formatQuoteAuthorizationDateTime(q.authorizedAt) && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
+                              <Clock className="w-3 h-3 shrink-0" />
+                              {formatQuoteAuthorizationDateTime(q.authorizedAt)}
+                            </span>
+                          )}
+                        </>
                       )}
                       {(!q.status || q.status === 'pendiente_revision' || q.status === 'draft') && (
                         <span className="text-[9px] font-black uppercase bg-amber-100 text-amber-800 px-2 py-0.5 rounded">

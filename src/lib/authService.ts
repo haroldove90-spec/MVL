@@ -753,6 +753,17 @@ CREATE TABLE IF NOT EXISTS public.catalog_items (
   updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS public.notifications (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  type TEXT NOT NULL DEFAULT 'general',
+  target_role TEXT DEFAULT 'all',
+  quote_fol_num TEXT,
+  read BOOLEAN NOT NULL DEFAULT false,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- 14. RLS Y POLÍTICAS EN TODAS LAS TABLAS
 DO $$
 DECLARE
@@ -760,7 +771,8 @@ DECLARE
   tables TEXT[] := ARRAY[
     'user_accounts', 'user_signatures', 'staff', 'clients', 'equipment',
     'inventory', 'work_orders', 'quotes', 'quotes_ii', 'customer_kits',
-    'expense_control', 'purchase_orders', 'catalog_categories', 'catalog_items'
+    'expense_control', 'purchase_orders', 'catalog_categories', 'catalog_items',
+    'notifications'
   ];
 BEGIN
   FOREACH t IN ARRAY tables LOOP
@@ -782,7 +794,7 @@ DROP POLICY IF EXISTS "Lectura publica bucket face" ON storage.objects;
 DO $$
 DECLARE
   t TEXT;
-  rt_tables TEXT[] := ARRAY['clients', 'equipment', 'staff', 'user_accounts', 'user_signatures', 'quotes', 'quotes_ii'];
+  rt_tables TEXT[] := ARRAY['clients', 'equipment', 'staff', 'user_accounts', 'user_signatures', 'quotes', 'quotes_ii', 'notifications'];
 BEGIN
   FOREACH t IN ARRAY rt_tables LOOP
     BEGIN

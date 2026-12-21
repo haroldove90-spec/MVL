@@ -19,6 +19,7 @@ import {
   FileCheck, ShieldAlert, Upload, CheckCircle2, AlertTriangle, 
   Building2, Plus, Send, FileText, Clock, Calendar, Check, Search, Download, BookOpen
 } from 'lucide-react';
+import { formatQuoteAuthorizationDateTime } from './QuoteFullDetailModal';
 
 interface AccountingDashboardProps {
   clients: Client[];
@@ -169,7 +170,11 @@ export default function AccountingDashboard({
     setCustomInvoiceNum(`FAC-${new Date().getFullYear()}-${String(nextSeq + 1).padStart(3, '0')}`);
 
     // Update quote status everywhere (local + Supabase quotes / quotes_ii)
-    const updatedQuote: Quote = { ...quote, status: 'approved' };
+    const updatedQuote: Quote = {
+      ...quote,
+      status: 'approved',
+      authorizedAt: quote.authorizedAt || new Date().toISOString()
+    };
     const updatedQuotes = quotes.map(q => q.id === quote.id ? updatedQuote : q);
     setQuotes(updatedQuotes);
     await syncQuoteUpdateEverywhere(updatedQuote);
@@ -343,6 +348,12 @@ export default function AccountingDashboard({
                         {isApproved && !sentInv && (
                           <span className="text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded animate-pulse">
                             ⚡ Autorizada / Lista para Facturar
+                          </span>
+                        )}
+                        {isApproved && formatQuoteAuthorizationDateTime(q.authorizedAt) && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-white border border-emerald-200 px-2 py-0.5 rounded">
+                            <Clock className="w-3 h-3 shrink-0" />
+                            {formatQuoteAuthorizationDateTime(q.authorizedAt)}
                           </span>
                         )}
                       </div>
