@@ -18,7 +18,7 @@ export interface AppNotification {
   currency?: string;
   createdByUsername?: string;
   createdByName?: string;
-  targetRole?: 'admin' | 'coordinator' | 'all';
+  targetRole?: 'admin' | 'coordinator' | 'accounting' | 'technician' | 'client' | 'all';
   targetUsername?: string;
 }
 

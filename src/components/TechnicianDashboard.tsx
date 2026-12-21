@@ -221,7 +221,7 @@ export default function TechnicianDashboard({
             Ejecución Técnica en Campo
           </div>
           <div className="bg-[#0196C1] p-1.5 rounded-xl text-white">
-            <NotificationBellModal role="all" disablePopups />
+            <NotificationBellModal role="technician" disablePopups />
           </div>
         </div>
       </div>

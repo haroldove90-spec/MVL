@@ -7,6 +7,60 @@ import { UserAccount, UserRole, Staff } from '../types';
 import { supabase } from './supabase';
 import { loadFromStorage, saveToStorage, getDeletedRecordIds, markRecordAsDeleted } from '../mockData';
 
+export type CanonicalRole = 'admin' | 'coordinator' | 'accounting' | 'technician' | 'client';
+
+/**
+ * Normalize any English/Spanish/alias role string into one of the 5 strict system roles.
+ * Never defaults an empty or unknown role to 'admin'.
+ */
+export function normalizeUserRole(role?: string | null): CanonicalRole {
+  if (!role) return 'technician';
+  const r = role
+    .toString()
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+  if (r === 'admin' || r === 'administrador' || r === 'socios' || r === 'direccion' || r === 'superadmin') {
+    return 'admin';
+  }
+  if (
+    r === 'coordinator' ||
+    r === 'coordinador' ||
+    r === 'ventas' ||
+    r === 'sales' ||
+    r === 'comercial' ||
+    r === 'asesor' ||
+    r === 'vendedor'
+  ) {
+    return 'coordinator';
+  }
+  if (
+    r === 'accounting' ||
+    r === 'contabilidad' ||
+    r === 'contador' ||
+    r === 'facturacion' ||
+    r === 'sat'
+  ) {
+    return 'accounting';
+  }
+  if (r === 'client' || r === 'cliente') {
+    return 'client';
+  }
+  if (
+    r === 'technician' ||
+    r === 'tecnico' ||
+    r === 'campo' ||
+    r === 'warehouse' ||
+    r === 'almacen' ||
+    r === 'rh'
+  ) {
+    return 'technician';
+  }
+  return 'technician';
+}
+
 export const INITIAL_USER_ACCOUNTS: UserAccount[] = [
   {
     id: 'usr_master',
@@ -160,7 +214,7 @@ export async function syncUserAccountsFromSupabase(): Promise<UserAccount[]> {
           username: row.username || '',
           email: row.email || '',
           password: row.password || 'Chevropar#1970',
-          role: (row.role as UserRole) || 'technician',
+          role: normalizeUserRole(row.role),
           customJobTitle: row.custom_job_title || row.customJobTitle || '',
           phone: row.phone || row.whatsapp || '',
           whatsapp: row.whatsapp || row.phone || '',
@@ -273,7 +327,7 @@ export async function authenticateUser(
           username: dbUser.username || '',
           email: dbUser.email || '',
           password: dbUser.password,
-          role: (dbUser.role as UserRole) || 'admin',
+          role: normalizeUserRole(dbUser.role),
           customJobTitle: dbUser.custom_job_title || dbUser.customJobTitle || '',
           phone: dbUser.phone || dbUser.whatsapp || '',
           whatsapp: dbUser.whatsapp || dbUser.phone || '',
@@ -345,8 +399,81 @@ export async function authenticateUser(
     return { success: false, error: 'Esta cuenta está dada de baja o inactiva.' };
   }
 
-  saveCurrentUser(user);
-  return { success: true, user };
+  const normalizedLocalUser: UserAccount = {
+    ...user,
+    role: normalizeUserRole(user.role)
+  };
+  saveCurrentUser(normalizedLocalUser);
+  return { success: true, user: normalizedLocalUser };
+}
+
+/**
+ * Re-verify the currently logged-in user's role and active status directly against Supabase
+ * so any role change (e.g. admin -> coordinador) or deactivation takes effect immediately.
+ */
+export async function refreshCurrentUserFromSupabase(
+  current: UserAccount
+): Promise<{ user: UserAccount | null; revoked?: boolean; changed?: boolean }> {
+  try {
+    const safeUsername = (current.username || '').replace(/[,()"'\\]/g, '').trim();
+    const safeId = (current.id || '').replace(/[,()"'\\]/g, '').trim();
+    const filters: string[] = [];
+    if (safeId) filters.push(`id.eq.${safeId}`);
+    if (safeUsername) filters.push(`username.ilike.${safeUsername}`);
+    if (filters.length === 0) return { user: current, changed: false };
+
+    const { data, error } = await supabase
+      .from('user_accounts')
+      .select('*')
+      .or(filters.join(','))
+      .limit(1);
+
+    if (error || !data || data.length === 0) {
+      return { user: current, changed: false };
+    }
+
+    const row = data[0];
+    if (row.active === false) {
+      return { user: null, revoked: true, changed: true };
+    }
+
+    const freshRole = normalizeUserRole(row.role);
+    const freshUser: UserAccount = {
+      ...current,
+      id: row.id || current.id,
+      name: row.name || row.full_name || current.name,
+      username: row.username || current.username,
+      email: row.email || current.email,
+      role: freshRole,
+      customJobTitle: row.custom_job_title || row.customJobTitle || current.customJobTitle || '',
+      phone: row.phone || current.phone || '',
+      whatsapp: row.whatsapp || current.whatsapp || '',
+      active: row.active !== false,
+      createdAt: row.created_at || current.createdAt
+    };
+
+    const changed =
+      normalizeUserRole(current.role) !== freshRole ||
+      current.name !== freshUser.name ||
+      current.active !== freshUser.active;
+
+    if (changed) {
+      saveCurrentUser(freshUser);
+      const localList = getLocalUserAccounts();
+      const idx = localList.findIndex(
+        u => u.id === freshUser.id || u.username.toLowerCase() === freshUser.username.toLowerCase()
+      );
+      if (idx >= 0) {
+        localList[idx] = freshUser;
+        saveLocalUserAccounts(localList);
+      }
+    }
+
+    return { user: freshUser, changed };
+  } catch (err) {
+    console.warn('Could not refresh current user role from Supabase:', err);
+    return { user: current, changed: false };
+  }
 }
 
 /**

@@ -656,7 +656,11 @@ export default function CoordinatorDashboard({
   }
 
   if (statusFilter === 'notifications') {
-    const notifs = getStoredNotifications().filter(n => n.targetRole === 'coordinator' || n.targetRole === 'all' || !n.targetRole);
+    const notifs = getStoredNotifications().filter(
+      n =>
+        n.type !== 'quote_pending' &&
+        (n.targetRole === 'coordinator' || n.targetRole === 'all' || !n.targetRole)
+    );
     return (
       <div className="bg-white p-6 rounded-2xl border border-slate-200/90 shadow-xs space-y-4 text-left">
         <div className="flex justify-between items-center pb-3 border-b border-slate-100">

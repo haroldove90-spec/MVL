@@ -32,7 +32,7 @@ import { Client, Quote, UserAccount } from '../types';
 import { formatQuoteAuthorizationDateTime } from './QuoteFullDetailModal';
 
 interface NotificationBellModalProps {
-  role: 'admin' | 'coordinator' | 'all';
+  role: 'admin' | 'coordinator' | 'accounting' | 'technician' | 'client' | 'all';
   currentUser?: UserAccount | null;
   clients?: Client[];
   onGoToAdminAuthorizations?: () => void;
@@ -93,6 +93,15 @@ export function NotificationBellModal({
       if (role === 'all') return true;
       if (n.targetRole && n.targetRole !== 'all' && n.targetRole !== role) {
         return false;
+      }
+      // Strictly isolate Admin-only and Coordinator-only quote notifications from other roles
+      if (role === 'coordinator' && n.type === 'quote_pending') {
+        return false;
+      }
+      if (role !== 'admin' && role !== 'coordinator') {
+        if (n.type === 'quote_pending' || n.type === 'quote_authorized') {
+          return false;
+        }
       }
       if (role === 'coordinator' && n.targetUsername) {
         const target = normalizeStr(n.targetUsername);
@@ -156,6 +165,7 @@ export function NotificationBellModal({
   // Sync quotes from Supabase & detect new pending quotes (Admin) or newly authorized quotes (Sales) in real time without refresh
   const syncCloudQuotesAndDetectChanges = useCallback(
     async (isInitialSeed = false) => {
+      if (role !== 'admin' && role !== 'coordinator') return;
       if (isSyncingRef.current) return;
       isSyncingRef.current = true;
       try {

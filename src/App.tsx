@@ -42,6 +42,8 @@ import PWAInstallBtn from './components/PWAInstallBtn';
 import LoginScreen from './components/LoginScreen';
 import SystemPresentationModal from './components/SystemPresentationModal';
 import { NotificationBellModal } from './components/NotificationBellModal';
+import { CanonicalRole, normalizeUserRole, refreshCurrentUserFromSupabase } from './lib/authService';
+import { supabase } from './lib/supabase';
 
 export default function App() {
   // --- Persistent core states ---
@@ -75,49 +77,46 @@ export default function App() {
   useEffect(() => { saveToStorage('mvl_work_orders', workOrders); }, [workOrders]);
   useEffect(() => { saveToStorage('mvl_purchase_orders', purchaseOrders); }, [purchaseOrders]);
 
-  // Normalize legacy/alias roles so navigation & views always render reliably
-  const normalizeRole = (role?: string | null): 'admin' | 'coordinator' | 'accounting' | 'technician' | 'client' => {
-    if (!role) return 'admin';
-    const r = role.toLowerCase();
-    if (r === 'admin' || r === 'socios') return 'admin';
-    if (r === 'coordinator' || r === 'ventas' || r === 'sales') return 'coordinator';
-    if (r === 'accounting' || r === 'contabilidad') return 'accounting';
-    if (r === 'technician' || r === 'tecnico') return 'technician';
-    if (r === 'client' || r === 'cliente') return 'client';
-    return 'coordinator';
-  };
-
   // --- Authenticated User Session ---
-  const [currentUser, setCurrentUser] = useState<UserAccount | null>(() =>
-    loadFromStorage<UserAccount | null>('mvl_current_user', null)
-  );
-
-  const [activeRole, setActiveRole] = useState<UserRole | null>(() => {
-    const savedUser = loadFromStorage<UserAccount | null>('mvl_current_user', null);
-    const savedRole = loadFromStorage<UserRole | null>('mvl_active_role', null);
-    if (savedUser) {
-      if (normalizeRole(savedUser.role) === 'admin' && savedRole) {
-        return normalizeRole(savedRole);
-      }
-      return normalizeRole(savedUser.role);
-    }
-    return savedRole ? normalizeRole(savedRole) : null;
+  const [currentUser, setCurrentUser] = useState<UserAccount | null>(() => {
+    const saved = loadFromStorage<UserAccount | null>('mvl_current_user', null);
+    if (!saved) return null;
+    return { ...saved, role: normalizeUserRole(saved.role) };
   });
 
-  const effectiveRole = normalizeRole(activeRole || currentUser?.role);
-  const isAdminAccount = normalizeRole(currentUser?.role) === 'admin';
+  const [activeRole, setActiveRole] = useState<CanonicalRole | null>(() => {
+    const savedUser = loadFromStorage<UserAccount | null>('mvl_current_user', null);
+    const savedRole = loadFromStorage<string | null>('mvl_active_role', null);
+    if (savedUser) {
+      const normalizedAccountRole = normalizeUserRole(savedUser.role);
+      if (normalizedAccountRole === 'admin' && savedRole) {
+        return normalizeUserRole(savedRole);
+      }
+      return normalizedAccountRole;
+    }
+    return null;
+  });
+
+  const accountRole: CanonicalRole | null = currentUser ? normalizeUserRole(currentUser.role) : null;
+  const isAdminAccount = accountRole === 'admin';
+  // Non-admin accounts are STRICTLY locked to their own assigned role — never allowed to switch roles
+  const effectiveRole: CanonicalRole = isAdminAccount
+    ? normalizeUserRole(activeRole || 'admin')
+    : (accountRole || 'technician');
 
   const handleLoginSuccess = (user: UserAccount) => {
-    const normalized = normalizeRole(user.role);
-    setCurrentUser(user);
+    const normalized = normalizeUserRole(user.role);
+    const normalizedUser: UserAccount = { ...user, role: normalized };
+    setCurrentUser(normalizedUser);
     setActiveRole(normalized);
-    saveToStorage('mvl_current_user', user);
+    saveToStorage('mvl_current_user', normalizedUser);
     saveToStorage('mvl_active_role', normalized);
   };
 
   const handleLogout = () => {
     setCurrentUser(null);
     setActiveRole(null);
+    setSidebarOpen(false);
     localStorage.removeItem('mvl_current_user');
     localStorage.removeItem('mvl_active_role');
   };
@@ -130,7 +129,8 @@ export default function App() {
   });
   const [coordFilter, setCoordFilter] = useState<'quotes' | 'quotes_ii' | 'customer_kits' | 'catalog' | 'all' | 'pending' | 'in_progress' | 'review' | 'completed' | 'agenda' | 'quote_authorizations' | 'notifications' | 'tutorial'>(() => {
     const saved = loadFromStorage<any>('mvl_coord_filter', 'quotes_ii');
-    return saved === 'quotes' ? 'quotes_ii' : saved || 'quotes_ii';
+    const allowed = ['quotes_ii', 'all', 'agenda', 'quote_authorizations', 'notifications', 'tutorial'];
+    return allowed.includes(saved) ? saved : 'quotes_ii';
   });
   const [accountingTab, setAccountingTab] = useState<'fiscal_mvl' | 'billing' | 'clients_fiscal' | 'tutorial'>(() =>
     loadFromStorage<'fiscal_mvl' | 'billing' | 'clients_fiscal' | 'tutorial'>('mvl_accounting_tab', 'fiscal_mvl')
@@ -142,8 +142,68 @@ export default function App() {
     loadFromStorage<'equipos' | 'historial' | 'falla' | 'tutorial'>('mvl_client_tab', 'equipos')
   );
 
+  // Enforce strict role lock whenever currentUser or activeRole changes
+  useEffect(() => {
+    if (!currentUser || !accountRole) return;
+    if (!isAdminAccount && activeRole !== accountRole) {
+      setActiveRole(accountRole);
+      saveToStorage('mvl_active_role', accountRole);
+    }
+  }, [currentUser, accountRole, isAdminAccount, activeRole]);
+
+  // Live role & status verification against Supabase user_accounts (so role edits take effect immediately)
+  useEffect(() => {
+    if (!currentUser) return;
+    let active = true;
+
+    const verifyUserPermissions = async () => {
+      const res = await refreshCurrentUserFromSupabase(currentUser);
+      if (!active) return;
+      if (res.revoked) {
+        handleLogout();
+        return;
+      }
+      if (res.changed && res.user) {
+        const nextRole = normalizeUserRole(res.user.role);
+        setCurrentUser({ ...res.user, role: nextRole });
+        if (nextRole !== 'admin') {
+          setActiveRole(nextRole);
+          saveToStorage('mvl_active_role', nextRole);
+        }
+      }
+    };
+
+    verifyUserPermissions();
+
+    const handleFocus = () => {
+      verifyUserPermissions();
+    };
+    window.addEventListener('focus', handleFocus);
+
+    const roleChannel = supabase
+      .channel(`mvl_user_role_watch_${currentUser.id}_${Date.now()}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'user_accounts' },
+        () => {
+          verifyUserPermissions();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      active = false;
+      window.removeEventListener('focus', handleFocus);
+      supabase.removeChannel(roleChannel);
+    };
+  }, [currentUser?.id, currentUser?.username, currentUser?.role]);
+
   // Sync session and tab/filter states
-  useEffect(() => { saveToStorage('mvl_active_role', activeRole); }, [activeRole]);
+  useEffect(() => {
+    if (!currentUser) return;
+    const roleToPersist = isAdminAccount ? effectiveRole : accountRole;
+    saveToStorage('mvl_active_role', roleToPersist);
+  }, [activeRole, currentUser, isAdminAccount, effectiveRole, accountRole]);
   useEffect(() => { saveToStorage('mvl_admin_tab', adminTab); }, [adminTab]);
   useEffect(() => { saveToStorage('mvl_coord_filter', coordFilter); }, [coordFilter]);
   useEffect(() => { saveToStorage('mvl_accounting_tab', accountingTab); }, [accountingTab]);
@@ -231,7 +291,14 @@ export default function App() {
   }, []);
 
   const handleSelectRole = (role: UserRole | null) => {
-    setActiveRole(role ? normalizeRole(role) : null);
+    if (!isAdminAccount) {
+      // Strictly block non-admin accounts from switching into any other role
+      const lockedRole = accountRole || 'technician';
+      setActiveRole(lockedRole);
+      saveToStorage('mvl_active_role', lockedRole);
+      return;
+    }
+    setActiveRole(role ? normalizeUserRole(role) : 'admin');
     if (role === null) {
       setAdminTab('financial');
       setCoordFilter('quotes_ii');
@@ -327,17 +394,25 @@ export default function App() {
             </div>
             <div className="flex items-center gap-2">
               <NotificationBellModal
-                role={effectiveRole === 'admin' ? 'admin' : effectiveRole === 'coordinator' ? 'coordinator' : 'all'}
+                role={effectiveRole}
                 currentUser={currentUser}
                 clients={clients}
-                onGoToAdminAuthorizations={() => {
-                  setActiveRole('admin');
-                  setAdminTab('quote_authorizations');
-                }}
-                onGoToSalesQuotes={() => {
-                  setActiveRole('coordinator');
-                  setCoordFilter('quote_authorizations');
-                }}
+                onGoToAdminAuthorizations={
+                  isAdminAccount
+                    ? () => {
+                        setActiveRole('admin');
+                        setAdminTab('quote_authorizations');
+                      }
+                    : undefined
+                }
+                onGoToSalesQuotes={
+                  isAdminAccount || accountRole === 'coordinator'
+                    ? () => {
+                        if (isAdminAccount) setActiveRole('coordinator');
+                        setCoordFilter('quote_authorizations');
+                      }
+                    : undefined
+                }
               />
               <button
                 type="button"
@@ -420,11 +495,11 @@ export default function App() {
               <nav className="space-y-1.5">
                 <p className="text-[9px] font-black uppercase tracking-widest text-slate-500 px-3 mb-2">Módulos del Rol</p>
 
-                {/* ROLE 1: ADMIN */}
-                {effectiveRole === 'admin' && (
+                {/* ROLE 1: ADMIN (strictly gated to Admin accounts only) */}
+                {isAdminAccount && effectiveRole === 'admin' && (
                   <>
                     <button
-                      onClick={() => setAdminTab('financial')}
+                      onClick={() => { setAdminTab('financial'); setSidebarOpen(false); }}
                       className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         adminTab === 'financial' ? 'bg-[#0196C1] text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                       }`}
@@ -433,7 +508,7 @@ export default function App() {
                       <span>Finanzas & Métricas</span>
                     </button>
                     <button
-                      onClick={() => setAdminTab('staff')}
+                      onClick={() => { setAdminTab('staff'); setSidebarOpen(false); }}
                       className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         adminTab === 'staff' ? 'bg-[#0196C1] text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                       }`}
@@ -442,7 +517,7 @@ export default function App() {
                       <span>Gestión de Personal</span>
                     </button>
                     <button
-                      onClick={() => setAdminTab('clients')}
+                      onClick={() => { setAdminTab('clients'); setSidebarOpen(false); }}
                       className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         adminTab === 'clients' ? 'bg-[#0196C1] text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                       }`}
@@ -451,7 +526,7 @@ export default function App() {
                       <span>CRM Clientes & Plantas</span>
                     </button>
                     <button
-                      onClick={() => setAdminTab('catalog')}
+                      onClick={() => { setAdminTab('catalog'); setSidebarOpen(false); }}
                       className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         adminTab === 'catalog' ? 'bg-[#0196C1] text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                       }`}
@@ -460,7 +535,7 @@ export default function App() {
                       <span>Marcas & Precios</span>
                     </button>
                     <button
-                      onClick={() => setAdminTab('inventory')}
+                      onClick={() => { setAdminTab('inventory'); setSidebarOpen(false); }}
                       className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         adminTab === 'inventory' ? 'bg-[#0196C1] text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                       }`}
@@ -469,7 +544,7 @@ export default function App() {
                       <span>Inventario & Refacciones</span>
                     </button>
                     <button
-                      onClick={() => setAdminTab('purchase_orders')}
+                      onClick={() => { setAdminTab('purchase_orders'); setSidebarOpen(false); }}
                       className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         adminTab === 'purchase_orders' ? 'bg-[#0196C1] text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                       }`}
@@ -478,7 +553,7 @@ export default function App() {
                       <span>Órdenes de Compra</span>
                     </button>
                     <button
-                      onClick={() => setAdminTab('quote_authorizations')}
+                      onClick={() => { setAdminTab('quote_authorizations'); setSidebarOpen(false); }}
                       className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         adminTab === 'quote_authorizations' ? 'bg-[#0196C1] text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                       }`}
@@ -487,7 +562,7 @@ export default function App() {
                       <span>Autorización Cotizaciones</span>
                     </button>
                     <button
-                      onClick={() => setAdminTab('expense_control')}
+                      onClick={() => { setAdminTab('expense_control'); setSidebarOpen(false); }}
                       className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         adminTab === 'expense_control' ? 'bg-[#0196C1] text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                       }`}
@@ -496,7 +571,7 @@ export default function App() {
                       <span>Control de Gastos</span>
                     </button>
                     <button
-                      onClick={() => setAdminTab('notifications')}
+                      onClick={() => { setAdminTab('notifications'); setSidebarOpen(false); }}
                       className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         adminTab === 'notifications' ? 'bg-[#0196C1] text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                       }`}
@@ -505,7 +580,7 @@ export default function App() {
                       <span>Notificaciones</span>
                     </button>
                     <button
-                      onClick={() => setAdminTab('tutorial')}
+                      onClick={() => { setAdminTab('tutorial'); setSidebarOpen(false); }}
                       className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         adminTab === 'tutorial' ? 'bg-[#0196C1] text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                       }`}
@@ -517,10 +592,10 @@ export default function App() {
                 )}
 
                 {/* ROLE 2: COORDINATOR / VENTAS */}
-                {effectiveRole === 'coordinator' && (
+                {(isAdminAccount || accountRole === 'coordinator') && effectiveRole === 'coordinator' && (
                   <>
                     <button
-                      onClick={() => setCoordFilter('quotes_ii')}
+                      onClick={() => { setCoordFilter('quotes_ii'); setSidebarOpen(false); }}
                       className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         coordFilter === 'quotes_ii' ? 'bg-amber-600 text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white border border-amber-400/40'
                       }`}
@@ -529,7 +604,7 @@ export default function App() {
                       <span>⚡ Cotizaciones II (Industrial)</span>
                     </button>
                     <button
-                      onClick={() => setCoordFilter('all')}
+                      onClick={() => { setCoordFilter('all'); setSidebarOpen(false); }}
                       className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         coordFilter === 'all' ? 'bg-[#0196C1] text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                       }`}
@@ -538,7 +613,7 @@ export default function App() {
                       <span>Historial Cotizaciones</span>
                     </button>
                     <button
-                      onClick={() => setCoordFilter('agenda')}
+                      onClick={() => { setCoordFilter('agenda'); setSidebarOpen(false); }}
                       className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         coordFilter === 'agenda' ? 'bg-[#0196C1] text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                       }`}
@@ -547,7 +622,7 @@ export default function App() {
                       <span>Agenda de Visitas</span>
                     </button>
                     <button
-                      onClick={() => setCoordFilter('quote_authorizations')}
+                      onClick={() => { setCoordFilter('quote_authorizations'); setSidebarOpen(false); }}
                       className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         coordFilter === 'quote_authorizations' ? 'bg-amber-600 text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white border border-amber-400/40'
                       }`}
@@ -556,7 +631,7 @@ export default function App() {
                       <span>Estatus Autorizaciones</span>
                     </button>
                     <button
-                      onClick={() => setCoordFilter('notifications')}
+                      onClick={() => { setCoordFilter('notifications'); setSidebarOpen(false); }}
                       className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         coordFilter === 'notifications' ? 'bg-[#0196C1] text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                       }`}
@@ -565,7 +640,7 @@ export default function App() {
                       <span>Notificaciones</span>
                     </button>
                     <button
-                      onClick={() => setCoordFilter('tutorial')}
+                      onClick={() => { setCoordFilter('tutorial'); setSidebarOpen(false); }}
                       className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         coordFilter === 'tutorial' ? 'bg-[#0196C1] text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                       }`}
@@ -577,10 +652,10 @@ export default function App() {
                 )}
 
                 {/* ROLE 3: ACCOUNTING */}
-                {effectiveRole === 'accounting' && (
+                {(isAdminAccount || accountRole === 'accounting') && effectiveRole === 'accounting' && (
                   <>
                     <button
-                      onClick={() => setAccountingTab('fiscal_mvl')}
+                      onClick={() => { setAccountingTab('fiscal_mvl'); setSidebarOpen(false); }}
                       className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         accountingTab === 'fiscal_mvl' ? 'bg-[#0196C1] text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                       }`}
@@ -589,7 +664,7 @@ export default function App() {
                       <span>Expediente Fiscal MVL</span>
                     </button>
                     <button
-                      onClick={() => setAccountingTab('billing')}
+                      onClick={() => { setAccountingTab('billing'); setSidebarOpen(false); }}
                       className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         accountingTab === 'billing' ? 'bg-[#0196C1] text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                       }`}
@@ -598,7 +673,7 @@ export default function App() {
                       <span>Facturación & Cotizaciones</span>
                     </button>
                     <button
-                      onClick={() => setAccountingTab('clients_fiscal')}
+                      onClick={() => { setAccountingTab('clients_fiscal'); setSidebarOpen(false); }}
                       className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         accountingTab === 'clients_fiscal' ? 'bg-[#0196C1] text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                       }`}
@@ -607,7 +682,7 @@ export default function App() {
                       <span>Clientes SAT & Crédito</span>
                     </button>
                     <button
-                      onClick={() => setAccountingTab('tutorial')}
+                      onClick={() => { setAccountingTab('tutorial'); setSidebarOpen(false); }}
                       className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         accountingTab === 'tutorial' ? 'bg-[#0196C1] text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                       }`}
@@ -619,10 +694,10 @@ export default function App() {
                 )}
 
                 {/* ROLE 4: TECHNICIAN */}
-                {effectiveRole === 'technician' && (
+                {(isAdminAccount || accountRole === 'technician') && effectiveRole === 'technician' && (
                   <>
                     <button
-                      onClick={() => setTechTab('agenda')}
+                      onClick={() => { setTechTab('agenda'); setSidebarOpen(false); }}
                       className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         techTab === 'agenda' ? 'bg-[#0196C1] text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                       }`}
@@ -631,7 +706,7 @@ export default function App() {
                       <span>Mi Agenda de Trabajo</span>
                     </button>
                     <button
-                      onClick={() => setTechTab('reporte')}
+                      onClick={() => { setTechTab('reporte'); setSidebarOpen(false); }}
                       className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         techTab === 'reporte' ? 'bg-[#0196C1] text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                       }`}
@@ -640,7 +715,7 @@ export default function App() {
                       <span>Captura de Reporte</span>
                     </button>
                     <button
-                      onClick={() => setTechTab('tutorial')}
+                      onClick={() => { setTechTab('tutorial'); setSidebarOpen(false); }}
                       className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         techTab === 'tutorial' ? 'bg-[#0196C1] text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                       }`}
@@ -652,10 +727,10 @@ export default function App() {
                 )}
 
                 {/* ROLE 5: CLIENT */}
-                {effectiveRole === 'client' && (
+                {(isAdminAccount || accountRole === 'client') && effectiveRole === 'client' && (
                   <>
                     <button
-                      onClick={() => setClientTab('equipos')}
+                      onClick={() => { setClientTab('equipos'); setSidebarOpen(false); }}
                       className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         clientTab === 'equipos' ? 'bg-[#0196C1] text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                       }`}
@@ -664,7 +739,7 @@ export default function App() {
                       <span>Mis Equipos & IoT</span>
                     </button>
                     <button
-                      onClick={() => setClientTab('historial')}
+                      onClick={() => { setClientTab('historial'); setSidebarOpen(false); }}
                       className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         clientTab === 'historial' ? 'bg-[#0196C1] text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                       }`}
@@ -673,7 +748,7 @@ export default function App() {
                       <span>Historial & PDF</span>
                     </button>
                     <button
-                      onClick={() => setClientTab('falla')}
+                      onClick={() => { setClientTab('falla'); setSidebarOpen(false); }}
                       className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         clientTab === 'falla' ? 'bg-[#0196C1] text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                       }`}
@@ -682,7 +757,7 @@ export default function App() {
                       <span>Reportar Incidencia</span>
                     </button>
                     <button
-                      onClick={() => setClientTab('tutorial')}
+                      onClick={() => { setClientTab('tutorial'); setSidebarOpen(false); }}
                       className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         clientTab === 'tutorial' ? 'bg-[#0196C1] text-white shadow-md' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                       }`}
@@ -786,7 +861,7 @@ export default function App() {
                 transition={{ duration: 0.15 }}
                 className="w-full max-w-7xl mx-auto"
               >
-                {effectiveRole === 'admin' && (
+                {isAdminAccount && effectiveRole === 'admin' && (
                   <AdminDashboard
                     staff={staff}
                     setStaff={setStaff}
@@ -803,7 +878,7 @@ export default function App() {
                     activeTab={adminTab}
                     setActiveTab={setAdminTab}
                     currentUser={currentUser}
-                    onSwitchRole={handleSelectRole}
+                    onSwitchRole={isAdminAccount ? handleSelectRole : undefined}
                     onCleanDemoData={() => {
                       setClients([]);
                       setEquipment([]);
@@ -814,7 +889,7 @@ export default function App() {
                   />
                 )}
 
-                {effectiveRole === 'coordinator' && (
+                {(isAdminAccount || accountRole === 'coordinator') && effectiveRole === 'coordinator' && (
                   <CoordinatorDashboard
                     workOrders={workOrders}
                     setWorkOrders={setWorkOrders}
@@ -832,7 +907,7 @@ export default function App() {
                   />
                 )}
 
-                {effectiveRole === 'accounting' && (
+                {(isAdminAccount || accountRole === 'accounting') && effectiveRole === 'accounting' && (
                   <AccountingDashboard
                     clients={clients}
                     setClients={setClients}
@@ -842,7 +917,7 @@ export default function App() {
                   />
                 )}
 
-                {effectiveRole === 'technician' && (
+                {(isAdminAccount || accountRole === 'technician') && effectiveRole === 'technician' && (
                   <TechnicianDashboard
                     workOrders={workOrders}
                     setWorkOrders={setWorkOrders}
@@ -855,7 +930,7 @@ export default function App() {
                   />
                 )}
 
-                {effectiveRole === 'client' && (
+                {(isAdminAccount || accountRole === 'client') && effectiveRole === 'client' && (
                   <ClientDashboard
                     clients={clients}
                     equipment={equipment}

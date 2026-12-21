@@ -24,7 +24,7 @@ import {
   persistUserSignatureToSupabase
 } from '../lib/dataSyncService';
 import { FACEBOOK_LOGO_URL, FACEBOOK_LOGO_FALLBACK_URL } from '../lib/supabase';
-import { getCurrentUser } from './../lib/authService';
+import { getCurrentUser, normalizeUserRole } from './../lib/authService';
 import { addNotification } from '../lib/notificationStore';
 import { playBeepSound } from '../lib/notificationService';
 import jsPDF from 'jspdf';
@@ -313,8 +313,11 @@ export default function SalesQuoteModule({
 }: SalesQuoteModuleProps) {
   const activeLoggedUser = currentUser || getCurrentUser();
   const loggedUserName = activeLoggedUser?.name || '';
-  const effectivePanelRole = propActiveRole || loadFromStorage<string>('mvl_active_role', activeLoggedUser?.role || 'coordinator') || 'coordinator';
-  const isAdminUser = effectivePanelRole === 'admin';
+  const isLoggedAccountAdmin = normalizeUserRole(activeLoggedUser?.role) === 'admin';
+  const effectivePanelRole = isLoggedAccountAdmin
+    ? normalizeUserRole(propActiveRole || loadFromStorage<string>('mvl_active_role', 'admin'))
+    : normalizeUserRole(activeLoggedUser?.role);
+  const isAdminUser = isLoggedAccountAdmin && effectivePanelRole === 'admin';
   const [quotes, setQuotes] = useState<Quote[]>(() =>
     loadFromStorage<Quote[]>('mvl_quotes', INITIAL_QUOTES)
   );

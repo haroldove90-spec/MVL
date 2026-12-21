@@ -25,7 +25,7 @@ import {
   fetchUserSignatureFromSupabase,
   persistUserSignatureToSupabase
 } from '../lib/dataSyncService';
-import { getCurrentUser } from '../lib/authService';
+import { getCurrentUser, normalizeUserRole } from '../lib/authService';
 import { addNotificationAsync, broadcastQuoteSyncEvent } from '../lib/notificationStore';
 import { playBeepSound } from '../lib/notificationService';
 import { DigitalSignaturePad, CorporateSignatureData } from './DigitalSignaturePad';
@@ -159,8 +159,11 @@ export default function SalesQuoteIIModule({
 }: SalesQuoteIIModuleProps) {
   const activeLoggedUser = currentUser || getCurrentUser();
   const loggedUserName = activeLoggedUser?.name || 'Asesor MVL';
-  const effectivePanelRole = propActiveRole || loadFromStorage<string>('mvl_active_role', activeLoggedUser?.role || 'coordinator') || 'coordinator';
-  const isAdminUser = effectivePanelRole === 'admin';
+  const isLoggedAccountAdmin = normalizeUserRole(activeLoggedUser?.role) === 'admin';
+  const effectivePanelRole = isLoggedAccountAdmin
+    ? normalizeUserRole(propActiveRole || loadFromStorage<string>('mvl_active_role', 'admin'))
+    : normalizeUserRole(activeLoggedUser?.role);
+  const isAdminUser = isLoggedAccountAdmin && effectivePanelRole === 'admin';
   const [activeView, setActiveView] = useState<'form' | 'list'>(mode === 'list_only' ? 'list' : 'form');
   const [selectedQuoteForPreview, setSelectedQuoteForPreview] = useState<Quote | null>(null);
   const [savedPendingModalQuote, setSavedPendingModalQuote] = useState<Quote | null>(null);
