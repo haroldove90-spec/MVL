@@ -915,6 +915,85 @@ export async function syncQuoteUpdateEverywhere(updatedQuote: Quote): Promise<bo
   return persistQuoteToSupabase(updatedQuote);
 }
 
+export async function deleteQuotesFromSupabase(
+  quotesToDelete: { id: string; folNum?: string }[]
+): Promise<{ success: boolean; deletedCount: number; error?: string }> {
+  if (!quotesToDelete || quotesToDelete.length === 0) {
+    return { success: true, deletedCount: 0 };
+  }
+
+  const ids = Array.from(new Set(quotesToDelete.map(q => q.id).filter(Boolean)));
+  const folNums = Array.from(new Set(quotesToDelete.map(q => q.folNum).filter(Boolean) as string[]));
+
+  try {
+    // 1. Delete from Supabase quotes_ii table
+    if (ids.length > 0) {
+      const { error: errIIById } = await supabase.from('quotes_ii').delete().in('id', ids);
+      if (errIIById) {
+        console.warn('[dataSync] Warning deleting from quotes_ii by id:', errIIById.message);
+      }
+    }
+    if (folNums.length > 0) {
+      const { error: errIIByFol } = await supabase.from('quotes_ii').delete().in('fol_num', folNums);
+      if (errIIByFol) {
+        console.warn('[dataSync] Warning deleting from quotes_ii by fol_num:', errIIByFol.message);
+      }
+    }
+
+    // 2. Delete from Supabase quotes table
+    if (ids.length > 0) {
+      const { error: errQById } = await supabase.from('quotes').delete().in('id', ids);
+      if (errQById) {
+        console.warn('[dataSync] Warning deleting from quotes by id:', errQById.message);
+      }
+    }
+    if (folNums.length > 0) {
+      const { error: errQByFol } = await supabase.from('quotes').delete().in('fol_num', folNums);
+      if (errQByFol) {
+        console.warn('[dataSync] Warning deleting from quotes by fol_num:', errQByFol.message);
+      }
+    }
+
+    // 3. Clean up localStorage for both tables
+    const filterOutQuotes = (list: Quote[]) =>
+      list.filter(q => !ids.includes(q.id) && (!q.folNum || !folNums.includes(q.folNum)));
+
+    const currentQ1 = loadFromStorage<Quote[]>('mvl_quotes', []);
+    saveToStorage('mvl_quotes', filterOutQuotes(currentQ1));
+
+    const currentQ2 = loadFromStorage<Quote[]>('mvl_quotes_ii', []);
+    saveToStorage('mvl_quotes_ii', filterOutQuotes(currentQ2));
+
+    // Register deleted IDs to prevent reviving from cache
+    ids.forEach(id => markRecordAsDeleted(id));
+
+    // 4. Notify all listening components and open tabs
+    window.dispatchEvent(
+      new CustomEvent('mvl:quotes-updated', {
+        detail: { deletedQuoteIds: ids, deletedFolios: folNums }
+      })
+    );
+
+    // 5. Broadcast to real-time sync channel
+    try {
+      const { broadcastQuoteSyncEvent } = await import('./notificationStore');
+      await broadcastQuoteSyncEvent({ deletedQuoteIds: ids, deletedFolios: folNums });
+    } catch {
+      // ignore
+    }
+
+    return { success: true, deletedCount: ids.length };
+  } catch (err: any) {
+    console.error('[dataSync] Exception deleting quotes from Supabase:', err);
+    return {
+      success: false,
+      deletedCount: 0,
+      error: err?.message || 'Error desconocido al eliminar cotizaciones'
+    };
+  }
+}
+
+
 export function getNextUniqueQuoteFolio(
   existingQuotes: Quote[],
   prefix = `COT-${new Date().getFullYear()}-`,

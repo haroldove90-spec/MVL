@@ -20,7 +20,8 @@ import {
   deleteStaffRecord,
   fetchQuotesFromSupabase,
   fetchQuotesIIFromSupabase,
-  syncQuoteUpdateEverywhere
+  syncQuoteUpdateEverywhere,
+  deleteQuotesFromSupabase
 } from '../lib/dataSyncService';
 import { saveUserAccount, generateWhatsAppCredentialLink, SUPABASE_SETUP_SQL } from '../lib/authService';
 import { 
@@ -100,6 +101,31 @@ export default function AdminDashboard({
   const [authActionNotice, setAuthActionNotice] = useState<string | null>(null);
   const [authStatusFilter, setAuthStatusFilter] = useState<'all' | 'pending' | 'authorized' | 'rejected'>('all');
   const [authSearchQuery, setAuthSearchQuery] = useState('');
+  const [selectedQuoteIds, setSelectedQuoteIds] = useState<string[]>([]);
+  const [quoteToDelete, setQuoteToDelete] = useState<{ id: string; folNum: string; clientName?: string; total?: number } | null>(null);
+  const [showBulkDeleteConfirm, setShowBulkDeleteConfirm] = useState(false);
+  const [isDeletingQuotes, setIsDeletingQuotes] = useState(false);
+
+  const handleExecuteDeleteQuotes = async (quotesList: { id: string; folNum?: string }[]) => {
+    if (!quotesList || quotesList.length === 0) return;
+    setIsDeletingQuotes(true);
+    try {
+      const res = await deleteQuotesFromSupabase(quotesList);
+      if (res.success) {
+        setAuthActionNotice(`🗑️ Se eliminaron permanentemente ${res.deletedCount} cotización(es) de Supabase y del sistema.`);
+        setSelectedQuoteIds(prev => prev.filter(id => !quotesList.some(q => q.id === id)));
+        setQuoteToDelete(null);
+        setShowBulkDeleteConfirm(false);
+        await refreshAuthQuotes(true);
+      } else {
+        alert(`Error al eliminar de Supabase: ${res.error || 'Intente de nuevo'}`);
+      }
+    } catch (err: any) {
+      alert(`Error inesperado: ${err?.message || err}`);
+    } finally {
+      setIsDeletingQuotes(false);
+    }
+  };
 
   const refreshAuthQuotes = async (silent = false) => {
     if (!silent) setIsLoadingAuthQuotes(true);
@@ -130,13 +156,18 @@ export default function AdminDashboard({
 
   useEffect(() => {
     const onLiveQuotesUpdate = (e?: Event) => {
-      const detail = (e as CustomEvent<{ updatedQuote?: Quote }> | undefined)?.detail;
+      const detail = (e as CustomEvent<{ updatedQuote?: Quote; deletedQuoteIds?: string[] }> | undefined)?.detail;
       if (detail?.updatedQuote) {
         const uq = detail.updatedQuote;
         setCloudAuthQuotes(prev => {
           const exists = prev.some(item => item.id === uq.id);
           return exists ? prev.map(item => (item.id === uq.id ? uq : item)) : [uq, ...prev];
         });
+      }
+      if (detail?.deletedQuoteIds && Array.isArray(detail.deletedQuoteIds)) {
+        const delIds = detail.deletedQuoteIds;
+        setCloudAuthQuotes(prev => prev.filter(item => !delIds.includes(item.id)));
+        setSelectedQuoteIds(prev => prev.filter(id => !delIds.includes(id)));
       }
       refreshAuthQuotes(true);
       setRefreshTrigger(prev => prev + 1);
@@ -1563,39 +1594,107 @@ export default function AdminDashboard({
             </div>
           )}
 
-          {/* Filter & Search Bar */}
-          <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center justify-between bg-slate-50 p-3 rounded-xl border border-slate-200/70">
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-              <input
-                type="text"
-                placeholder="Buscar por folio, cliente, concepto o asesor..."
-                value={authSearchQuery}
-                onChange={e => setAuthSearchQuery(e.target.value)}
-                className="w-full text-xs pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-lg outline-none font-medium"
-              />
-            </div>
-            <div className="flex items-center gap-1.5 flex-wrap">
-              {[
-                { id: 'all', label: `Todas (${allQuotesList.length})` },
-                { id: 'pending', label: `Pendientes (${pendingCount})` },
-                { id: 'authorized', label: `Autorizadas (${authorizedCount})` },
-                { id: 'rejected', label: 'Rechazadas' }
-              ].map(tab => (
+          {/* Bulk Selection Action Bar */}
+          {selectedQuoteIds.length > 0 && (
+            <div className="bg-red-50 border-2 border-red-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3 shadow-xs animate-in fade-in">
+              <div className="flex items-center gap-2.5">
+                <span className="w-7 h-7 rounded-lg bg-red-600 text-white font-black text-xs flex items-center justify-center shadow-xs">
+                  {selectedQuoteIds.length}
+                </span>
+                <div>
+                  <span className="text-xs font-black text-red-900 block">
+                    {selectedQuoteIds.length === 1 ? '1 cotización seleccionada' : `${selectedQuoteIds.length} cotizaciones seleccionadas`}
+                  </span>
+                  <span className="text-[11px] text-red-700">
+                    Puedes eliminarlas todas simultáneamente de las tablas de Supabase y del historial
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
                 <button
-                  key={tab.id}
                   type="button"
-                  onClick={() => setAuthStatusFilter(tab.id as any)}
-                  className={`px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition-all ${
-                    authStatusFilter === tab.id
-                      ? 'bg-[#0196C1] text-white shadow-xs'
-                      : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
-                  }`}
+                  onClick={() => setSelectedQuoteIds([])}
+                  className="px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold rounded-lg cursor-pointer transition-colors"
                 >
-                  {tab.label}
+                  Deseleccionar todas
                 </button>
-              ))}
+                <button
+                  type="button"
+                  onClick={() => setShowBulkDeleteConfirm(true)}
+                  disabled={isDeletingQuotes}
+                  className="px-4 py-1.5 bg-red-600 hover:bg-red-700 active:scale-95 text-white text-xs font-black rounded-lg cursor-pointer flex items-center gap-1.5 shadow-md shadow-red-600/20 transition-all disabled:opacity-50"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Eliminar seleccionadas de Supabase ({selectedQuoteIds.length})</span>
+                </button>
+              </div>
             </div>
+          )}
+
+          {/* Filter & Search Bar */}
+          <div className="space-y-2 bg-slate-50 p-3 rounded-xl border border-slate-200/70">
+            <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center justify-between">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  placeholder="Buscar por folio, cliente, concepto o asesor..."
+                  value={authSearchQuery}
+                  onChange={e => setAuthSearchQuery(e.target.value)}
+                  className="w-full text-xs pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-lg outline-none font-medium"
+                />
+              </div>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {[
+                  { id: 'all', label: `Todas (${allQuotesList.length})` },
+                  { id: 'pending', label: `Pendientes (${pendingCount})` },
+                  { id: 'authorized', label: `Autorizadas (${authorizedCount})` },
+                  { id: 'rejected', label: 'Rechazadas' }
+                ].map(tab => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setAuthStatusFilter(tab.id as any)}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition-all ${
+                      authStatusFilter === tab.id
+                        ? 'bg-[#0196C1] text-white shadow-xs'
+                        : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {filteredAuthQuotes.length > 0 && (
+              <div className="flex items-center justify-between pt-2 border-t border-slate-200/60 text-xs">
+                <label className="flex items-center gap-2 font-bold text-slate-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={filteredAuthQuotes.length > 0 && filteredAuthQuotes.every(q => selectedQuoteIds.includes(q.id))}
+                    onChange={() => {
+                      const visibleIds = filteredAuthQuotes.map(q => q.id);
+                      const allVisibleSelected = visibleIds.length > 0 && visibleIds.every(id => selectedQuoteIds.includes(id));
+                      if (allVisibleSelected) {
+                        setSelectedQuoteIds(prev => prev.filter(id => !visibleIds.includes(id)));
+                      } else {
+                        setSelectedQuoteIds(prev => Array.from(new Set([...prev, ...visibleIds])));
+                      }
+                    }}
+                    className="w-4 h-4 rounded border-slate-300 text-red-600 focus:ring-red-500 cursor-pointer"
+                  />
+                  <span className="text-[11px] text-slate-600 font-bold">
+                    Seleccionar todas las visibles ({filteredAuthQuotes.length})
+                  </span>
+                </label>
+                {selectedQuoteIds.length > 0 && (
+                  <span className="text-[11px] text-red-700 font-bold">
+                    {selectedQuoteIds.length} seleccionada(s)
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="space-y-3">
@@ -1608,58 +1707,72 @@ export default function AdminDashboard({
                 const isPending = q.status === 'pendiente_revision' || !q.status || q.status === 'draft';
                 const isAuthorized = q.status === 'autorizada' || q.status === 'approved';
                 const isRejected = q.status === 'rejected';
+                const isSelected = selectedQuoteIds.includes(q.id);
                 const itemCount = q.itemsTable?.length || q.items?.length || (q.supplyInstallationDetails ? (q.supplyInstallationDetails.equipmentItems.length + q.supplyInstallationDetails.electricalItems.length) : 0);
 
                 return (
                   <div key={q.id} className={`p-4 rounded-xl border transition-all flex flex-col md:flex-row justify-between items-start md:items-center gap-4 ${
-                    isPending ? 'bg-amber-50/50 border-amber-200' : isRejected ? 'bg-red-50/30 border-red-200' : 'bg-white border-slate-200'
+                    isSelected ? 'bg-red-50/40 border-red-300 ring-2 ring-red-400/20' : isPending ? 'bg-amber-50/50 border-amber-200' : isRejected ? 'bg-red-50/30 border-red-200' : 'bg-white border-slate-200'
                   }`}>
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-xs font-black text-[#0196C1] uppercase bg-sky-100 px-2 py-0.5 rounded">{q.folNum}</span>
-                        <span className="text-xs font-bold text-slate-800">{q.clientName}</span>
-                        <span className="text-[10px] text-slate-400">({q.date})</span>
+                    <div className="flex items-start gap-3 flex-1 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => {
+                          setSelectedQuoteIds(prev =>
+                            prev.includes(q.id) ? prev.filter(x => x !== q.id) : [...prev, q.id]
+                          );
+                        }}
+                        className="w-4 h-4 rounded border-slate-300 text-red-600 focus:ring-red-500 cursor-pointer shrink-0 mt-1"
+                        title="Seleccionar para acción en lote"
+                      />
+                      <div className="space-y-1 min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-xs font-black text-[#0196C1] uppercase bg-sky-100 px-2 py-0.5 rounded">{q.folNum}</span>
+                          <span className="text-xs font-bold text-slate-800">{q.clientName}</span>
+                          <span className="text-[10px] text-slate-400">({q.date})</span>
 
-                        {isPending ? (
-                          <span className="text-[9px] font-black uppercase bg-amber-100 text-amber-800 px-2 py-0.5 rounded">
-                            ⏳ Pendiente de revisión
-                          </span>
-                        ) : isAuthorized ? (
-                          <>
-                            <span className="text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded">
-                              ✅ Autorizada por Dirección
+                          {isPending ? (
+                            <span className="text-[9px] font-black uppercase bg-amber-100 text-amber-800 px-2 py-0.5 rounded">
+                              ⏳ Pendiente de revisión
                             </span>
-                            {formatQuoteAuthorizationDateTime(q.authorizedAt) && (
-                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
-                                <Clock className="w-3 h-3 shrink-0" />
-                                {formatQuoteAuthorizationDateTime(q.authorizedAt)}
-                                {q.authorizedBy ? ` • ${q.authorizedBy}` : ''}
+                          ) : isAuthorized ? (
+                            <>
+                              <span className="text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded">
+                                ✅ Autorizada por Dirección
                               </span>
-                            )}
-                          </>
-                        ) : isRejected ? (
-                          <span className="text-[9px] font-black uppercase bg-red-100 text-red-800 px-2 py-0.5 rounded">
-                            ❌ Rechazada
-                          </span>
-                        ) : (
-                          <span className="text-[9px] font-black uppercase bg-sky-100 text-sky-800 px-2 py-0.5 rounded">
-                            {q.status}
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs text-slate-600 font-medium">{q.concept}</p>
-                      <div className="text-[10px] text-slate-500 flex gap-3 flex-wrap">
-                        <span>Asesor: <strong>{q.agentName || 'Ventas'}</strong></span>
-                        <span>•</span>
-                        <span>Partidas: <strong>{itemCount}</strong></span>
-                        <span>•</span>
-                        <span>Total: <strong className="text-slate-800">${(q.total || 0).toLocaleString('es-MX', { minimumFractionDigits: 2 })} {q.currency || 'MXN'}</strong></span>
-                        {q.deliveryLeadTime && (
-                          <>
-                            <span>•</span>
-                            <span>Entrega: <strong>{q.deliveryLeadTime}</strong></span>
-                          </>
-                        )}
+                              {formatQuoteAuthorizationDateTime(q.authorizedAt) && (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
+                                  <Clock className="w-3 h-3 shrink-0" />
+                                  {formatQuoteAuthorizationDateTime(q.authorizedAt)}
+                                  {q.authorizedBy ? ` • ${q.authorizedBy}` : ''}
+                                </span>
+                              )}
+                            </>
+                          ) : isRejected ? (
+                            <span className="text-[9px] font-black uppercase bg-red-100 text-red-800 px-2 py-0.5 rounded">
+                              ❌ Rechazada
+                            </span>
+                          ) : (
+                            <span className="text-[9px] font-black uppercase bg-sky-100 text-sky-800 px-2 py-0.5 rounded">
+                              {q.status}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-600 font-medium">{q.concept}</p>
+                        <div className="text-[10px] text-slate-500 flex gap-3 flex-wrap">
+                          <span>Asesor: <strong>{q.agentName || 'Ventas'}</strong></span>
+                          <span>•</span>
+                          <span>Partidas: <strong>{itemCount}</strong></span>
+                          <span>•</span>
+                          <span>Total: <strong className="text-slate-800">${(q.total || 0).toLocaleString('es-MX', { minimumFractionDigits: 2 })} {q.currency || 'MXN'}</strong></span>
+                          {q.deliveryLeadTime && (
+                            <>
+                              <span>•</span>
+                              <span>Entrega: <strong>{q.deliveryLeadTime}</strong></span>
+                            </>
+                          )}
+                        </div>
                       </div>
                     </div>
 
@@ -1696,6 +1809,15 @@ export default function AdminDashboard({
                       >
                         <FileText className="w-3.5 h-3.5" /> PDF
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => setQuoteToDelete({ id: q.id, folNum: q.folNum, clientName: q.clientName, total: q.total })}
+                        className="px-2.5 py-2 bg-red-50 hover:bg-red-100 text-red-600 hover:text-red-700 text-xs font-bold rounded-xl cursor-pointer flex items-center gap-1 transition-colors border border-red-200/60"
+                        title="Eliminar permanentemente esta cotización de Supabase"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">Eliminar</span>
+                      </button>
                     </div>
                   </div>
                 );
@@ -1728,6 +1850,125 @@ export default function AdminDashboard({
             }}
             onAdminAuthorize={handleAdminAuthorizeQuote}
           />
+
+          {/* CONFIRM DELETE MODAL (Single or Bulk Deletion from Supabase) */}
+          {(showBulkDeleteConfirm || quoteToDelete) && (
+            <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+              <div className="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-red-200 overflow-hidden flex flex-col">
+                <div className="bg-red-600 px-6 py-4 flex items-center justify-between text-white">
+                  <div className="flex items-center gap-2">
+                    <div className="p-2 bg-white/20 rounded-xl">
+                      <Trash2 className="w-5 h-5 text-white" />
+                    </div>
+                    <div>
+                      <h3 className="font-black text-sm uppercase tracking-wide">
+                        {showBulkDeleteConfirm ? 'Eliminar Cotizaciones Seleccionadas' : 'Eliminar Cotización'}
+                      </h3>
+                      <p className="text-[11px] text-red-100">Confirmación de eliminación en Supabase</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowBulkDeleteConfirm(false);
+                      setQuoteToDelete(null);
+                    }}
+                    className="p-1 rounded-lg hover:bg-white/20 text-white cursor-pointer"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <div className="p-6 space-y-4 text-left">
+                  <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-start gap-2.5">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-bold">Esta acción es permanente e irreversible.</p>
+                      <p className="text-[11px] text-amber-800 mt-0.5">
+                        Los registros se eliminarán definitivamente de las tablas <code>quotes</code> y <code>quotes_ii</code> en Supabase, así como del historial del sistema.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5 max-h-52 overflow-y-auto">
+                    <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wide block">
+                      {showBulkDeleteConfirm
+                        ? `Cotizaciones a eliminar (${selectedQuoteIds.length}):`
+                        : 'Cotización a eliminar:'}
+                    </span>
+                    {showBulkDeleteConfirm ? (
+                      allQuotesList
+                        .filter(q => selectedQuoteIds.includes(q.id))
+                        .map(q => (
+                          <div key={q.id} className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg flex items-center justify-between text-xs">
+                            <div>
+                              <span className="font-black text-red-600 mr-2">{q.folNum}</span>
+                              <span className="text-slate-700 font-medium">{q.clientName}</span>
+                            </div>
+                            <span className="font-bold text-slate-900">
+                              ${(q.total || 0).toLocaleString('es-MX', { minimumFractionDigits: 2 })} {q.currency || 'MXN'}
+                            </span>
+                          </div>
+                        ))
+                    ) : quoteToDelete ? (
+                      <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg flex items-center justify-between text-xs">
+                        <div>
+                          <span className="font-black text-red-600 mr-2">{quoteToDelete.folNum}</span>
+                          <span className="text-slate-700 font-medium">{quoteToDelete.clientName}</span>
+                        </div>
+                        {typeof quoteToDelete.total === 'number' && (
+                          <span className="font-bold text-slate-900">
+                            ${quoteToDelete.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })}
+                          </span>
+                        )}
+                      </div>
+                    ) : null}
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
+                    <button
+                      type="button"
+                      disabled={isDeletingQuotes}
+                      onClick={() => {
+                        setShowBulkDeleteConfirm(false);
+                        setQuoteToDelete(null);
+                      }}
+                      className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl cursor-pointer disabled:opacity-50"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isDeletingQuotes}
+                      onClick={() => {
+                        if (showBulkDeleteConfirm) {
+                          const toDelete = allQuotesList
+                            .filter(q => selectedQuoteIds.includes(q.id))
+                            .map(q => ({ id: q.id, folNum: q.folNum }));
+                          handleExecuteDeleteQuotes(toDelete);
+                        } else if (quoteToDelete) {
+                          handleExecuteDeleteQuotes([quoteToDelete]);
+                        }
+                      }}
+                      className="px-5 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-black rounded-xl cursor-pointer flex items-center gap-1.5 shadow-md shadow-red-600/20 disabled:opacity-50"
+                    >
+                      {isDeletingQuotes ? (
+                        <>
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                          <span>Borrando de Supabase...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Confirmar y Borrar de Supabase</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
           );
         })()

@@ -21,7 +21,8 @@ import {
   loadLocalUserSignature,
   saveLocalUserSignature,
   fetchUserSignatureFromSupabase,
-  persistUserSignatureToSupabase
+  persistUserSignatureToSupabase,
+  deleteQuotesFromSupabase
 } from '../lib/dataSyncService';
 import { FACEBOOK_LOGO_URL, FACEBOOK_LOGO_FALLBACK_URL } from '../lib/supabase';
 import { getCurrentUser, normalizeUserRole } from './../lib/authService';
@@ -6022,6 +6023,22 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
                             <MessageSquare className="w-3 h-3" /> WhatsApp
                           </button>
                         </>
+                      )}
+
+                      {isAdminUser && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (window.confirm(`¿Estás seguro de eliminar permanentemente la cotización ${q.folNum} de Supabase? Esta acción no se puede deshacer.`)) {
+                              await deleteQuotesFromSupabase([{ id: q.id, folNum: q.folNum }]);
+                              setQuotes(prev => prev.filter(item => item.id !== q.id));
+                            }
+                          }}
+                          className="px-2 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors border border-red-200/60"
+                          title="Eliminar permanentemente de Supabase"
+                        >
+                          <Trash2 className="w-3 h-3" /> Eliminar
+                        </button>
                       )}
                     </div>
                   </div>
