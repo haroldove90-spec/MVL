@@ -1,7 +1,12 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Calendar as CalendarIcon, Clock, Plus, Trash2, ExternalLink, Download, MapPin, User, Building, CheckCircle2, AlertCircle, Sparkles } from 'lucide-react';
 import { Client } from '../types';
 import { saveToStorage, loadFromStorage } from '../mockData';
+import {
+  fetchSalesAgendaFromSupabase,
+  persistSalesAgendaVisitToSupabase,
+  deleteSalesAgendaVisitFromSupabase
+} from '../lib/dataSyncService';
 
 export interface VisitAppointment {
   id: string;
@@ -63,6 +68,23 @@ export const SalesAgendaModule: React.FC<SalesAgendaModuleProps> = ({ clients, a
   const [visitTime, setVisitTime] = useState('09:00');
   const [purpose, setPurpose] = useState('');
 
+  // Sync sales agenda visits from Supabase on mount
+  useEffect(() => {
+    let mounted = true;
+    fetchSalesAgendaFromSupabase().then((cloudVisits) => {
+      if (!mounted || !cloudVisits || cloudVisits.length === 0) return;
+      setVisits(prev => {
+        const map = new Map<string, VisitAppointment>();
+        prev.forEach(v => map.set(v.id, v));
+        cloudVisits.forEach(cv => map.set(cv.id, cv));
+        const merged = Array.from(map.values()).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+        saveToStorage('mvl_sales_agenda_visits', merged);
+        return merged;
+      });
+    }).catch(() => {});
+    return () => { mounted = false; };
+  }, []);
+
   const handleSaveVisit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!clientName.trim() || !visitDate || !visitTime) {
@@ -86,6 +108,7 @@ export const SalesAgendaModule: React.FC<SalesAgendaModuleProps> = ({ clients, a
     const updated = [newVisit, ...visits];
     setVisits(updated);
     saveToStorage('mvl_sales_agenda_visits', updated);
+    persistSalesAgendaVisitToSupabase(newVisit);
 
     setClientName('');
     setPlantName('Planta Principal');
@@ -100,19 +123,23 @@ export const SalesAgendaModule: React.FC<SalesAgendaModuleProps> = ({ clients, a
       const updated = visits.filter(v => v.id !== id);
       setVisits(updated);
       saveToStorage('mvl_sales_agenda_visits', updated);
+      deleteSalesAgendaVisitFromSupabase(id);
     }
   };
 
   const handleToggleStatus = (id: string) => {
+    let toggledVisit: VisitAppointment | null = null;
     const updated = visits.map(v => {
       if (v.id === id) {
-        const nextStatus = v.status === 'programada' ? 'completada' : 'programada';
-        return { ...v, status: nextStatus };
+        const nextStatus: VisitAppointment['status'] = v.status === 'programada' ? 'completada' : 'programada';
+        toggledVisit = { ...v, status: nextStatus };
+        return toggledVisit;
       }
       return v;
     });
     setVisits(updated);
     saveToStorage('mvl_sales_agenda_visits', updated);
+    if (toggledVisit) persistSalesAgendaVisitToSupabase(toggledVisit);
   };
 
   const getGoogleCalendarUrl = (v: VisitAppointment) => {

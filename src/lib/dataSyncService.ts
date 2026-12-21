@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import { Client, Equipment, Staff, Quote, InventoryItem, CustomerKitItem } from '../types';
+import { Client, Equipment, Staff, Quote, InventoryItem, CustomerKitItem, WorkOrder, PurchaseOrder, CompanyTaxDoc } from '../types';
 import { 
   INITIAL_CLIENTS, 
   INITIAL_EQUIPMENT, 
@@ -7,6 +7,9 @@ import {
   INITIAL_INVENTORY, 
   INITIAL_QUOTES, 
   INITIAL_CUSTOMER_KITS,
+  INITIAL_WORK_ORDERS,
+  INITIAL_PURCHASE_ORDERS,
+  INITIAL_COMPANY_TAX_DOCS,
   saveToStorage,
   loadFromStorage,
   getDeletedRecordIds,
@@ -66,26 +69,43 @@ export async function fetchClientsFromSupabase(): Promise<Client[]> {
 
 export async function persistClientToSupabase(client: Client): Promise<boolean> {
   try {
-    const dbPayload = {
+    const fullPayload = {
       id: client.id,
       name: client.name,
       company_name: client.companyName || client.name,
       rfc: client.rfc || '',
       email: client.email || '',
-      phone: client.phone || '',
+      phone: client.phone || client.whatsapp || '',
       whatsapp: client.whatsapp || client.phone || '',
       address: client.address || '',
       city: client.city || '',
+      giro: client.giro || client.industryGiro || 'Industrial',
       plants: client.plants || [],
       contacts: client.contacts || []
     };
 
     const { error } = await supabase
       .from('clients')
-      .upsert(dbPayload, { onConflict: 'id' });
+      .upsert(fullPayload, { onConflict: 'id' });
 
-    if (error) {
-      console.warn('[dataSync] Failed to upsert client to Supabase:', error.message);
+    if (!error) return true;
+
+    // Schema-safe fallback if extended columns (whatsapp/address/city/plants/contacts) haven't been added yet
+    console.warn('[dataSync] Full clients upsert notice, retrying base columns:', error.message);
+    const basePayload = {
+      id: client.id,
+      name: client.name,
+      company_name: client.companyName || client.name,
+      rfc: client.rfc || '',
+      email: client.email || '',
+      phone: client.phone || client.whatsapp || ''
+    };
+    const { error: baseErr } = await supabase
+      .from('clients')
+      .upsert(basePayload, { onConflict: 'id' });
+
+    if (baseErr) {
+      console.warn('[dataSync] Failed to upsert client to Supabase:', baseErr.message);
       return false;
     }
     return true;
@@ -146,14 +166,20 @@ export async function fetchEquipmentFromSupabase(): Promise<Equipment[]> {
 
 export async function persistEquipmentToSupabase(eq: Equipment): Promise<boolean> {
   try {
-    const fullPayload: any = {
+    const normalizeClientId = (cid?: string | null): string | null => {
+      const clean = (cid || '').trim();
+      if (!clean || clean === 'general_catalog' || clean === 'manual_client' || clean === 'publico') return null;
+      return clean;
+    };
+
+    const buildFull = (clientId: string | null) => ({
       id: eq.id,
-      client_id: eq.clientId || null,
+      client_id: clientId,
       plant_id: eq.plantId || null,
       name: eq.name,
-      brand: eq.brand,
-      model: eq.model,
-      serial_number: eq.serialNumber,
+      brand: eq.brand || '',
+      model: eq.model || '',
+      serial_number: eq.serialNumber || '',
       oil_type: eq.oilType || 'Sintético S-460',
       capacity: eq.capacity || '',
       filters_required: eq.filtersRequired || 'Kit estándar',
@@ -167,49 +193,53 @@ export async function persistEquipmentToSupabase(eq: Equipment): Promise<boolean
       data_plate_photo_url: eq.dataPlatePhotoUrl || null,
       manual_pdf_url: eq.manualPdfUrl || null,
       telemetry: eq.telemetry || {}
-    };
+    });
 
-    const { error } = await supabase
-      .from('equipment')
-      .upsert(fullPayload, { onConflict: 'id' });
-
-    if (error) {
-      console.warn('[dataSync] Full payload upsert notice, trying base schema fallback:', error.message);
-      // Fallback with base columns in case extended columns don't exist yet in Supabase
-      const basePayload = {
-        id: eq.id,
-        client_id: eq.clientId || null,
-        plant_id: eq.plantId || null,
-        name: eq.name,
-        brand: eq.brand,
-        model: eq.model,
-        serial_number: eq.serialNumber,
-        oil_type: eq.oilType || 'Sintético S-460',
-        capacity: eq.capacity || '',
-        filters_required: eq.filtersRequired || 'Kit estándar',
-        status: eq.status || 'active',
-        last_maintenance: eq.lastMaintenance || null,
-        next_maintenance: eq.nextMaintenance || null,
-        engine_hours: eq.engineHours || 0,
-        telemetry: {
-          ...(eq.telemetry || {}),
-          voltage: eq.voltage,
-          type: eq.type,
-          mode: eq.mode,
-          dataPlatePhotoUrl: eq.dataPlatePhotoUrl,
-          manualPdfUrl: eq.manualPdfUrl
-        }
-      };
-      const { error: fallbackError } = await supabase
-        .from('equipment')
-        .upsert(basePayload, { onConflict: 'id' });
-
-      if (fallbackError) {
-        console.warn('[dataSync] Error saving equipment to Supabase:', fallbackError.message);
-        return false;
+    const buildBase = (clientId: string | null) => ({
+      id: eq.id,
+      client_id: clientId,
+      plant_id: eq.plantId || null,
+      name: eq.name,
+      brand: eq.brand || '',
+      model: eq.model || '',
+      serial_number: eq.serialNumber || '',
+      oil_type: eq.oilType || 'Sintético S-460',
+      capacity: eq.capacity || '',
+      filters_required: eq.filtersRequired || 'Kit estándar',
+      status: eq.status || 'active',
+      last_maintenance: eq.lastMaintenance || null,
+      next_maintenance: eq.nextMaintenance || null,
+      engine_hours: eq.engineHours || 0,
+      telemetry: {
+        ...(eq.telemetry || {}),
+        voltage: eq.voltage,
+        type: eq.type,
+        mode: eq.mode,
+        dataPlatePhotoUrl: eq.dataPlatePhotoUrl,
+        manualPdfUrl: eq.manualPdfUrl
       }
+    });
+
+    let currentClientId = normalizeClientId(eq.clientId);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { error } = await supabase.from('equipment').upsert(buildFull(currentClientId), { onConflict: 'id' });
+      if (!error) return true;
+      const msg = (error.message || '').toLowerCase();
+      if ((error.code === '23503' || msg.includes('foreign key') || msg.includes('client_id')) && currentClientId !== null) {
+        currentClientId = null;
+        continue;
+      }
+      console.warn('[dataSync] Equipment full upsert notice, trying base fallback:', error.message);
+      const { error: baseErr } = await supabase.from('equipment').upsert(buildBase(currentClientId), { onConflict: 'id' });
+      if (!baseErr) return true;
+      if ((baseErr.code === '23503' || (baseErr.message || '').toLowerCase().includes('foreign key')) && currentClientId !== null) {
+        currentClientId = null;
+        continue;
+      }
+      console.warn('[dataSync] Error saving equipment to Supabase:', baseErr.message);
+      return false;
     }
-    return true;
+    return false;
   } catch (err) {
     console.warn('[dataSync] Exception saving equipment:', err);
     return false;
@@ -360,34 +390,56 @@ export async function deleteStaffRecord(
 
 export async function persistStaffToSupabase(s: Staff): Promise<boolean> {
   try {
-    const dbPayload = {
+    const username = (s.username || (s.email ? s.email.split('@')[0] : '') || s.name.toLowerCase().replace(/[^a-z0-9]/g, '_')).slice(0, 30);
+    const fullStaffPayload = {
       id: s.id,
       name: s.name,
+      username,
       role: s.role,
       custom_job_title: s.customJobTitle || null,
       phone: s.phone || s.whatsapp || '',
       whatsapp: s.whatsapp || s.phone || '',
       email: s.email || '',
-      active: s.active !== false
+      active: s.active !== false,
+      status: s.active !== false ? 'active' : 'inactive'
     };
 
-    // Upsert into staff table
-    await supabase.from('staff').upsert(dbPayload, { onConflict: 'id' });
+    const { error: staffErr } = await supabase.from('staff').upsert(fullStaffPayload, { onConflict: 'id' });
+    if (staffErr) {
+      // Schema-safe fallback if staff only has base columns (id, name, role, phone, email, status)
+      await supabase.from('staff').upsert(
+        {
+          id: s.id,
+          name: s.name,
+          role: s.role,
+          phone: s.phone || s.whatsapp || '',
+          email: s.email || '',
+          status: s.active !== false ? 'active' : 'inactive'
+        },
+        { onConflict: 'id' }
+      );
+    }
 
-    // Also keep user_accounts in sync if matching email or username exists
-    const username = (s.username || s.email.split('@')[0] || s.name.toLowerCase().replace(/\s+/g, '_')).slice(0, 30);
-    await supabase.from('user_accounts').upsert({
-      id: s.id,
-      name: s.name,
-      username: username,
-      email: s.email || `${username}@mvl.com`,
-      role: s.role,
-      custom_job_title: s.customJobTitle || null,
-      phone: s.phone || s.whatsapp || '',
-      whatsapp: s.whatsapp || s.phone || '',
-      active: s.active !== false
-    }, { onConflict: 'id' });
+    // Also keep user_accounts in sync
+    const { error: uaErr } = await supabase.from('user_accounts').upsert(
+      {
+        id: s.id,
+        name: s.name,
+        username,
+        email: s.email || `${username}@mvl.com`,
+        password: s.password || 'Chevropar#1970',
+        role: s.role,
+        custom_job_title: s.customJobTitle || null,
+        phone: s.phone || s.whatsapp || '',
+        whatsapp: s.whatsapp || s.phone || '',
+        active: s.active !== false
+      },
+      { onConflict: 'id' }
+    );
 
+    if (uaErr) {
+      console.warn('[dataSync] user_accounts upsert notice:', uaErr.message);
+    }
     return true;
   } catch (err) {
     console.warn('[dataSync] Exception persisting staff:', err);
@@ -1064,7 +1116,7 @@ export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
       items_table: q.itemsTable || q.items || []
     });
 
-    let currentClientId: string | null = q.clientId || null;
+    let currentClientId: string = (q.clientId || '').trim() || 'manual_client';
     let currentFolNum = q.folNum || `COT-${Date.now().toString().slice(-6)}`;
 
     for (let attempt = 0; attempt < 4; attempt++) {
@@ -1077,8 +1129,8 @@ export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
       const msg = (error.message || '').toLowerCase();
       console.warn(`[dataSync] quotes_ii upsert attempt ${attempt + 1} failed:`, error.code, error.message);
 
-      if ((error.code === '23503' || msg.includes('foreign key') || msg.includes('client_id')) && currentClientId !== null) {
-        currentClientId = null;
+      if ((error.code === '23503' || msg.includes('foreign key') || msg.includes('client_id')) && currentClientId !== 'manual_client') {
+        currentClientId = 'manual_client';
         continue;
       }
       if (error.code === '23505' || msg.includes('fol_num') || msg.includes('unique')) {
@@ -1088,12 +1140,12 @@ export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
       break;
     }
 
-    // Core fallback on quotes_ii before falling back to quotes
+    // Core fallback on quotes_ii before falling back to quotes (never pass null client_id on quotes_ii)
     const { error: coreErr } = await supabase.from('quotes_ii').upsert(
       {
         id: q.id,
         fol_num: currentFolNum,
-        client_id: null,
+        client_id: currentClientId || 'manual_client',
         client_name: q.clientName || 'Cliente Industrial',
         date: safeDate,
         valid_until: safeValidUntil,
@@ -1104,6 +1156,8 @@ export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
         currency: q.currency || 'MXN',
         status: q.status || 'pendiente_revision',
         agent_name: q.agentName || null,
+        corporate_signature: packCorporateSignatureWithMeta(q),
+        equipment_details: q.equipmentDetails || null,
         items_table: q.itemsTable || q.items || []
       },
       { onConflict: 'id' }
@@ -1169,7 +1223,7 @@ export async function fetchInventoryFromSupabase(): Promise<InventoryItem[]> {
 export async function persistInventoryItemToSupabase(item: InventoryItem): Promise<boolean> {
   try {
     const cleanCode = (item.code || item.partNumber || `SKU-${Date.now().toString().slice(-6)}`).trim().toUpperCase();
-    const payload = {
+    const fullPayload = {
       id: item.id,
       code: cleanCode,
       name: item.name.trim(),
@@ -1184,26 +1238,35 @@ export async function persistInventoryItemToSupabase(item: InventoryItem): Promi
       compatible_codes: item.compatibleCodes || []
     };
 
-    const { error } = await supabase
-      .from('inventory')
-      .upsert(payload, { onConflict: 'id' });
+    const { error } = await supabase.from('inventory').upsert(fullPayload, { onConflict: 'id' });
+    if (!error) return true;
 
-    if (error) {
-      // Retry with unique code suffix if unique constraint on code triggered
-      if (error.message.toLowerCase().includes('code') || error.code === '23505') {
-        const retryPayload = {
-          ...payload,
-          code: `${cleanCode}-${Date.now().toString().slice(-4)}`
-        };
-        const { error: retryErr } = await supabase
-          .from('inventory')
-          .upsert(retryPayload, { onConflict: 'id' });
-        if (!retryErr) return true;
-      }
-      console.warn('[dataSync] Error saving inventory item to Supabase:', error.message);
-      return false;
+    // Schema-safe fallback if part_number / currency columns haven't been added yet
+    const basePayload = {
+      id: item.id,
+      code: cleanCode,
+      name: item.name.trim(),
+      category: item.category || 'otros',
+      brand: item.brand || '',
+      stock: Number(item.stock) || 0,
+      min_stock: Number(item.minStock) || 1,
+      price: Number(item.price) || 0,
+      unit: item.unit || 'pza',
+      compatible_codes: item.compatibleCodes || []
+    };
+    const { error: baseErr } = await supabase.from('inventory').upsert(basePayload, { onConflict: 'id' });
+    if (!baseErr) return true;
+
+    if (baseErr.message.toLowerCase().includes('code') || baseErr.code === '23505') {
+      const retryPayload = {
+        ...basePayload,
+        code: `${cleanCode}-${Date.now().toString().slice(-4)}`
+      };
+      const { error: retryErr } = await supabase.from('inventory').upsert(retryPayload, { onConflict: 'id' });
+      if (!retryErr) return true;
     }
-    return true;
+    console.warn('[dataSync] Error saving inventory item to Supabase:', baseErr.message);
+    return false;
   } catch (err) {
     console.warn('[dataSync] Exception saving inventory item:', err);
     return false;
@@ -1339,8 +1402,448 @@ export async function persistCustomCatalogOptionToSupabase(
   return { option, syncedToCloud };
 }
 
+// ==========================================
+// 8. ÓRDENES DE TRABAJO (work_orders)
+// ==========================================
+export async function fetchWorkOrdersFromSupabase(): Promise<WorkOrder[]> {
+  const local = loadFromStorage<WorkOrder[]>('mvl_work_orders', INITIAL_WORK_ORDERS);
+  try {
+    const { data, error } = await supabase
+      .from('work_orders')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (error || !data || data.length === 0) return local;
+
+    const mapped: WorkOrder[] = data.map(row => {
+      const meta = row.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+      return {
+        id: row.id,
+        code: row.code || row.fol_num || meta.code || `OT-${row.id.slice(-4)}`,
+        equipmentId: row.equipment_id || meta.equipmentId || '',
+        clientId: row.client_id || meta.clientId || '',
+        plantId: row.plant_id || meta.plantId || '',
+        type: (row.type as any) || 'preventive',
+        status: (row.status as any) || 'pending',
+        scheduledDate: row.scheduled_date || new Date().toISOString().split('T')[0],
+        engineHours: Number(row.engine_hours ?? meta.engineHours) || 0,
+        assignedTechnicianId: row.technician_id || meta.assignedTechnicianId || '',
+        assignedTechnicianName: row.technician_name || meta.assignedTechnicianName || 'Por Asignar',
+        checklist: Array.isArray(row.checklist) ? row.checklist : Array.isArray(meta.checklist) ? meta.checklist : [],
+        observations: row.observations || row.description || meta.observations || '',
+        partsUsed: Array.isArray(row.parts_used) ? row.parts_used : Array.isArray(meta.partsUsed) ? meta.partsUsed : [],
+        beforePhoto: row.before_photo || meta.beforePhoto || undefined,
+        afterPhoto: row.after_photo || meta.afterPhoto || undefined,
+        signature: row.signature_url || meta.signature || undefined,
+        signatureName: row.signature_name || meta.signatureName || undefined,
+        dateCompleted: row.completed_date || meta.dateCompleted || undefined,
+        approvedByCoordinator: Boolean(row.approved_by_coordinator ?? meta.approvedByCoordinator),
+        partsAvailable: row.parts_available ?? meta.partsAvailable,
+        plantAccessDocsValid: row.plant_access_docs_valid ?? meta.plantAccessDocsValid,
+        toolsReady: row.tools_ready ?? meta.toolsReady,
+        technicianAvailable: row.technician_available ?? meta.technicianAvailable,
+        clientPoNumber: row.client_po_number || meta.clientPoNumber || undefined,
+        quoteFolNum: row.quote_fol_num || meta.quoteFolNum || undefined,
+        clientFeedback: row.client_feedback || meta.clientFeedback || undefined,
+        laborHours: row.labor_hours ?? meta.laborHours
+      };
+    });
+
+    const map = new Map<string, WorkOrder>();
+    local.forEach(item => map.set(item.id, item));
+    mapped.forEach(item => map.set(item.id, item));
+    const merged = Array.from(map.values());
+    saveToStorage('mvl_work_orders', merged);
+    return merged;
+  } catch (err) {
+    console.warn('[dataSync] Exception syncing work_orders:', err);
+    return local;
+  }
+}
+
+export async function persistWorkOrderToSupabase(ot: WorkOrder, extra?: { clientName?: string; equipmentName?: string }): Promise<boolean> {
+  try {
+    const safeFk = (val?: string | null) => {
+      const c = (val || '').trim();
+      return !c || c === 'manual_client' || c === 'general_catalog' ? null : c;
+    };
+
+    const fullPayload: Record<string, any> = {
+      id: ot.id,
+      code: ot.code,
+      fol_num: ot.code,
+      client_id: safeFk(ot.clientId),
+      client_name: extra?.clientName || null,
+      plant_id: ot.plantId || null,
+      equipment_id: safeFk(ot.equipmentId),
+      equipment_name: extra?.equipmentName || null,
+      technician_id: safeFk(ot.assignedTechnicianId),
+      technician_name: ot.assignedTechnicianName || null,
+      type: ot.type || 'preventive',
+      priority: 'normal',
+      status: ot.status || 'pending',
+      description: ot.observations || '',
+      observations: ot.observations || '',
+      scheduled_date: ot.scheduledDate || new Date().toISOString().split('T')[0],
+      completed_date: ot.dateCompleted || null,
+      engine_hours: Number(ot.engineHours) || 0,
+      checklist: ot.checklist || [],
+      parts_used: ot.partsUsed || [],
+      before_photo: ot.beforePhoto || null,
+      after_photo: ot.afterPhoto || null,
+      signature_url: ot.signature || null,
+      signature_name: ot.signatureName || null,
+      approved_by_coordinator: Boolean(ot.approvedByCoordinator),
+      client_po_number: ot.clientPoNumber || null,
+      quote_fol_num: ot.quoteFolNum || null,
+      client_feedback: ot.clientFeedback || null,
+      metadata: {
+        code: ot.code,
+        clientId: ot.clientId,
+        equipmentId: ot.equipmentId,
+        plantId: ot.plantId,
+        engineHours: ot.engineHours,
+        checklist: ot.checklist,
+        partsUsed: ot.partsUsed,
+        beforePhoto: ot.beforePhoto,
+        afterPhoto: ot.afterPhoto,
+        signature: ot.signature,
+        signatureName: ot.signatureName,
+        dateCompleted: ot.dateCompleted,
+        approvedByCoordinator: ot.approvedByCoordinator,
+        partsAvailable: ot.partsAvailable,
+        plantAccessDocsValid: ot.plantAccessDocsValid,
+        toolsReady: ot.toolsReady,
+        technicianAvailable: ot.technicianAvailable,
+        clientPoNumber: ot.clientPoNumber,
+        quoteFolNum: ot.quoteFolNum,
+        clientFeedback: ot.clientFeedback,
+        laborHours: ot.laborHours
+      }
+    };
+
+    const { error } = await supabase.from('work_orders').upsert(fullPayload, { onConflict: 'id' });
+    if (!error) return true;
+
+    // Base fallback matching existing minimal live columns
+    const basePayload = {
+      id: ot.id,
+      client_id: null,
+      client_name: extra?.clientName || ot.code,
+      equipment_id: null,
+      equipment_name: extra?.equipmentName || '',
+      technician_id: null,
+      technician_name: ot.assignedTechnicianName || '',
+      type: ot.type || 'preventive',
+      priority: 'normal',
+      status: ot.status || 'pending',
+      description: ot.observations || '',
+      scheduled_date: ot.scheduledDate || new Date().toISOString().split('T')[0]
+    };
+    const { error: baseErr } = await supabase.from('work_orders').upsert(basePayload, { onConflict: 'id' });
+    if (baseErr) {
+      console.warn('[dataSync] Error saving work_order:', baseErr.message);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn('[dataSync] Exception saving work_order:', err);
+    return false;
+  }
+}
+
+export async function deleteWorkOrderFromSupabase(id: string): Promise<boolean> {
+  try {
+    const { error } = await supabase.from('work_orders').delete().eq('id', id);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+// ==========================================
+// 9. ÓRDENES DE COMPRA (purchase_orders)
+// ==========================================
+export async function fetchPurchaseOrdersFromSupabase(): Promise<PurchaseOrder[]> {
+  const local = loadFromStorage<PurchaseOrder[]>('mvl_purchase_orders', INITIAL_PURCHASE_ORDERS);
+  try {
+    const { data, error } = await supabase
+      .from('purchase_orders')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (error || !data || data.length === 0) return local;
+
+    const mapped: PurchaseOrder[] = data.map(row => ({
+      id: String(row.id),
+      orderNumber: row.order_number || row.po_number || '',
+      code: row.code || '',
+      date: row.date || (row.created_at ? String(row.created_at).split('T')[0] : ''),
+      concept: row.concept || '',
+      utility: Number(row.utility) || 0,
+      savings: Number(row.savings) || 0,
+      utilityAfterSavings: Number(row.utility_after_savings) || 0,
+      marcoPercent: Number(row.marco_percent) || 0,
+      victorPercent: Number(row.victor_percent) || 0,
+      leoPercent: Number(row.leo_percent) || 0,
+      rikyPercent: Number(row.riky_percent) || 0,
+      marcoAmount: Number(row.marco_amount) || 0,
+      victorAmount: Number(row.victor_amount) || 0,
+      leoAmount: Number(row.leo_amount) || 0,
+      rikyAmount: Number(row.riky_amount) || 0,
+      marcoFinal: Number(row.marco_final) || 0,
+      victorFinal: Number(row.victor_final) || 0,
+      leoFinal: Number(row.leo_final) || 0
+    }));
+
+    const map = new Map<string, PurchaseOrder>();
+    local.forEach(item => map.set(item.id, item));
+    mapped.forEach(item => map.set(item.id, item));
+    const merged = Array.from(map.values());
+    saveToStorage('mvl_purchase_orders', merged);
+    return merged;
+  } catch (err) {
+    console.warn('[dataSync] Exception syncing purchase_orders:', err);
+    return local;
+  }
+}
+
+export async function persistPurchaseOrderToSupabase(po: PurchaseOrder): Promise<boolean> {
+  try {
+    const fullPayload = {
+      id: po.id,
+      po_number: po.orderNumber || po.code || po.id,
+      order_number: po.orderNumber || '',
+      code: po.code || '',
+      date: po.date || new Date().toISOString().split('T')[0],
+      concept: po.concept || '',
+      utility: Number(po.utility) || 0,
+      savings: Number(po.savings) || 0,
+      utility_after_savings: Number(po.utilityAfterSavings) || 0,
+      marco_percent: Number(po.marcoPercent) || 0,
+      victor_percent: Number(po.victorPercent) || 0,
+      leo_percent: Number(po.leoPercent) || 0,
+      riky_percent: Number(po.rikyPercent) || 0,
+      marco_amount: Number(po.marcoAmount) || 0,
+      victor_amount: Number(po.victorAmount) || 0,
+      leo_amount: Number(po.leoAmount) || 0,
+      riky_amount: Number(po.rikyAmount) || 0,
+      marco_final: Number(po.marcoFinal) || 0,
+      victor_final: Number(po.victorFinal) || 0,
+      leo_final: Number(po.leoFinal) || 0,
+      status: 'active'
+    };
+
+    const { error } = await supabase.from('purchase_orders').upsert(fullPayload, { onConflict: 'id' });
+    if (!error) return true;
+
+    // Minimal fallback if extended columns aren't deployed yet
+    const { error: baseErr } = await supabase.from('purchase_orders').upsert(
+      {
+        id: po.id,
+        po_number: po.orderNumber || po.code || po.id,
+        concept: po.concept || '',
+        status: 'active'
+      },
+      { onConflict: 'id' }
+    );
+    if (baseErr) {
+      console.warn('[dataSync] Error saving purchase_order:', baseErr.message);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn('[dataSync] Exception saving purchase_order:', err);
+    return false;
+  }
+}
+
+export async function deletePurchaseOrderFromSupabase(id: string): Promise<boolean> {
+  try {
+    const { error } = await supabase.from('purchase_orders').delete().eq('id', id);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+// ==========================================
+// 10. AGENDA DE VISITAS (sales_agenda)
+// ==========================================
+export interface SalesAgendaRecord {
+  id: string;
+  clientName: string;
+  plantName: string;
+  contactName: string;
+  phone: string;
+  date: string;
+  time: string;
+  purpose: string;
+  agentName: string;
+  status: 'programada' | 'completada' | 'cancelada';
+}
+
+export async function fetchSalesAgendaFromSupabase(): Promise<SalesAgendaRecord[] | null> {
+  try {
+    const { data, error } = await supabase
+      .from('sales_agenda')
+      .select('*')
+      .order('visit_date', { ascending: false });
+
+    if (error || !data) return null;
+
+    const mapped: SalesAgendaRecord[] = data.map(row => ({
+      id: row.id,
+      clientName: row.client_name || '',
+      plantName: row.plant_name || 'Planta Principal',
+      contactName: row.contact_name || '',
+      phone: row.phone || '',
+      date: row.visit_date || new Date().toISOString().split('T')[0],
+      time: row.visit_time || '09:00',
+      purpose: row.purpose || '',
+      agentName: row.agent_name || 'Asesor MVL',
+      status: (row.status as any) || 'programada'
+    }));
+    if (mapped.length > 0) {
+      saveToStorage('mvl_sales_agenda_visits', mapped);
+    }
+    return mapped;
+  } catch {
+    return null;
+  }
+}
+
+export async function persistSalesAgendaVisitToSupabase(visit: SalesAgendaRecord): Promise<boolean> {
+  try {
+    const { error } = await supabase.from('sales_agenda').upsert(
+      {
+        id: visit.id,
+        client_name: visit.clientName,
+        plant_name: visit.plantName,
+        contact_name: visit.contactName,
+        phone: visit.phone,
+        visit_date: visit.date,
+        visit_time: visit.time,
+        purpose: visit.purpose,
+        agent_name: visit.agentName,
+        status: visit.status
+      },
+      { onConflict: 'id' }
+    );
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function deleteSalesAgendaVisitFromSupabase(id: string): Promise<boolean> {
+  try {
+    const { error } = await supabase.from('sales_agenda').delete().eq('id', id);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+// ==========================================
+// 11. CONTABILIDAD: DOCUMENTOS FISCALES & FACTURAS (tax_documents / sent_invoices)
+// ==========================================
+export interface SentInvoiceRecord {
+  id: string;
+  quoteId: string;
+  invoiceNum: string;
+  sentDate: string;
+  dueDate: string;
+}
+
+export async function fetchTaxDocsFromSupabase(): Promise<CompanyTaxDoc[]> {
+  const local = loadFromStorage<CompanyTaxDoc[]>('mvl_tax_docs', INITIAL_COMPANY_TAX_DOCS);
+  try {
+    const { data, error } = await supabase
+      .from('tax_documents')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (error || !data || data.length === 0) return local;
+    const mapped: CompanyTaxDoc[] = data.map(row => ({
+      id: row.id,
+      title: row.title || '',
+      category: (row.category as any) || 'Opinión SAT',
+      period: row.period || '',
+      uploadDate: row.upload_date || new Date().toISOString().split('T')[0],
+      status: (row.status as any) || 'valid',
+      fileUrl: row.file_url || undefined
+    }));
+    saveToStorage('mvl_tax_docs', mapped);
+    return mapped;
+  } catch {
+    return local;
+  }
+}
+
+export async function persistTaxDocToSupabase(doc: CompanyTaxDoc): Promise<boolean> {
+  try {
+    const { error } = await supabase.from('tax_documents').upsert(
+      {
+        id: doc.id,
+        title: doc.title,
+        category: doc.category,
+        period: doc.period,
+        upload_date: doc.uploadDate,
+        status: doc.status,
+        file_url: doc.fileUrl || null
+      },
+      { onConflict: 'id' }
+    );
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchSentInvoicesFromSupabase(): Promise<SentInvoiceRecord[]> {
+  const local = loadFromStorage<SentInvoiceRecord[]>('mvl_sent_invoices', []);
+  try {
+    const { data, error } = await supabase
+      .from('sent_invoices')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (error || !data || data.length === 0) return local;
+    const mapped: SentInvoiceRecord[] = data.map(row => ({
+      id: row.id,
+      quoteId: row.quote_id || '',
+      invoiceNum: row.invoice_num || '',
+      sentDate: row.sent_date || '',
+      dueDate: row.due_date || ''
+    }));
+    saveToStorage('mvl_sent_invoices', mapped);
+    return mapped;
+  } catch {
+    return local;
+  }
+}
+
+export async function persistSentInvoiceToSupabase(inv: SentInvoiceRecord): Promise<boolean> {
+  try {
+    const { error } = await supabase.from('sent_invoices').upsert(
+      {
+        id: inv.id,
+        quote_id: inv.quoteId,
+        invoice_num: inv.invoiceNum,
+        sent_date: inv.sentDate,
+        due_date: inv.dueDate
+      },
+      { onConflict: 'id' }
+    );
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
 export function subscribeToAllChanges(
-  callback: (entity: 'clients' | 'equipment' | 'inventory' | 'staff' | 'quotes' | 'custom_catalog', payload: any) => void
+  callback: (entity: 'clients' | 'equipment' | 'inventory' | 'staff' | 'quotes' | 'custom_catalog' | 'work_orders' | 'purchase_orders' | 'sales_agenda', payload: any) => void
 ): () => void {
   try {
     const channel = supabase
@@ -1368,6 +1871,15 @@ export function subscribeToAllChanges(
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'custom_catalog_options' }, (payload) => {
         callback('custom_catalog', payload);
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'work_orders' }, (payload) => {
+        callback('work_orders', payload);
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'purchase_orders' }, (payload) => {
+        callback('purchase_orders', payload);
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'sales_agenda' }, (payload) => {
+        callback('sales_agenda', payload);
       })
       .subscribe();
 

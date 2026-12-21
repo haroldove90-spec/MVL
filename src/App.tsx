@@ -26,6 +26,8 @@ import {
   fetchInventoryFromSupabase,
   fetchStaffFromSupabase,
   fetchCustomCatalogOptionsFromSupabase,
+  fetchWorkOrdersFromSupabase,
+  fetchPurchaseOrdersFromSupabase,
   subscribeToAllChanges
 } from './lib/dataSyncService';
 
@@ -126,7 +128,7 @@ export default function App() {
     if (saved === 'customer_kits') return 'financial';
     return (saved as any) || 'financial';
   });
-  const [coordFilter, setCoordFilter] = useState<'quotes' | 'quotes_ii' | 'customer_kits' | 'catalog' | 'all' | 'pending' | 'in_progress' | 'review' | 'completed' | 'agenda' | 'notifications' | 'tutorial'>(() => {
+  const [coordFilter, setCoordFilter] = useState<'quotes' | 'quotes_ii' | 'customer_kits' | 'catalog' | 'all' | 'pending' | 'in_progress' | 'review' | 'completed' | 'agenda' | 'quote_authorizations' | 'notifications' | 'tutorial'>(() => {
     const saved = loadFromStorage<any>('mvl_coord_filter', 'quotes_ii');
     return saved === 'quotes' ? 'quotes_ii' : saved || 'quotes_ii';
   });
@@ -154,11 +156,20 @@ export default function App() {
 
     async function loadCloudData() {
       try {
-        const [cloudClients, cloudEquipment, cloudInventory, cloudStaff] = await Promise.all([
+        const [
+          cloudClients,
+          cloudEquipment,
+          cloudInventory,
+          cloudStaff,
+          cloudWorkOrders,
+          cloudPurchaseOrders
+        ] = await Promise.all([
           fetchClientsFromSupabase(),
           fetchEquipmentFromSupabase(),
           fetchInventoryFromSupabase(),
           fetchStaffFromSupabase(),
+          fetchWorkOrdersFromSupabase(),
+          fetchPurchaseOrdersFromSupabase(),
           fetchCustomCatalogOptionsFromSupabase()
         ]);
 
@@ -174,6 +185,12 @@ export default function App() {
           }
           if (cloudStaff && cloudStaff.length > 0) {
             setStaff(cloudStaff);
+          }
+          if (cloudWorkOrders && cloudWorkOrders.length > 0) {
+            setWorkOrders(cloudWorkOrders);
+          }
+          if (cloudPurchaseOrders && cloudPurchaseOrders.length > 0) {
+            setPurchaseOrders(cloudPurchaseOrders);
           }
         }
       } catch (e) {
@@ -194,6 +211,10 @@ export default function App() {
         fetchInventoryFromSupabase().then(res => res && setInventory(res));
       } else if (entity === 'staff') {
         fetchStaffFromSupabase().then(res => res && setStaff(res));
+      } else if (entity === 'work_orders') {
+        fetchWorkOrdersFromSupabase().then(res => res && setWorkOrders(res));
+      } else if (entity === 'purchase_orders') {
+        fetchPurchaseOrdersFromSupabase().then(res => res && setPurchaseOrders(res));
       } else if (entity === 'quotes') {
         window.dispatchEvent(new CustomEvent('mvl:quotes-updated', { detail: { source: 'realtime' } }));
       } else if (entity === 'custom_catalog') {

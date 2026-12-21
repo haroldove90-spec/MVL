@@ -31,7 +31,7 @@ const isReplacedKey =
 const SUPABASE_ANON_KEY = (!isReplacedKey && (rawKey || '').trim()) || ACTIVE_PROJECT_KEY;
 
 export const FACEBOOK_LOGO_URL = `${SUPABASE_URL}/storage/v1/object/public/face/logoface.png`;
-export const FACEBOOK_LOGO_FALLBACK_URL = 'https://ublmbkaqfrlmhvzvlndo.supabase.co/storage/v1/object/public/face/facebook.png';
+export const FACEBOOK_LOGO_FALLBACK_URL = `${SUPABASE_URL}/storage/v1/object/public/face/logoface.png`;
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 

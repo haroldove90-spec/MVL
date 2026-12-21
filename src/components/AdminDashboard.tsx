@@ -12,6 +12,10 @@ import {
 } from '../mockData';
 import {
   persistClientToSupabase,
+  persistEquipmentToSupabase,
+  persistInventoryItemToSupabase,
+  persistPurchaseOrderToSupabase,
+  deletePurchaseOrderFromSupabase,
   persistStaffToSupabase,
   deleteStaffRecord,
   fetchQuotesFromSupabase,
@@ -487,9 +491,21 @@ export default function AdminDashboard({
         console.warn('Supabase delete error:', err);
       }
     } else if (type === 'plant' && extraId) {
-      setClients(prev => prev.map(c => c.id === extraId ? { ...c, plants: c.plants.filter(p => p.id !== id) } : c));
+      let updatedClient: Client | null = null;
+      setClients(prev => prev.map(c => {
+        if (c.id !== extraId) return c;
+        updatedClient = { ...c, plants: c.plants.filter(p => p.id !== id) };
+        return updatedClient;
+      }));
+      if (updatedClient) persistClientToSupabase(updatedClient);
     } else if (type === 'contact' && extraId) {
-      setClients(prev => prev.map(c => c.id === extraId ? { ...c, contacts: c.contacts.filter(ct => ct.name !== id) } : c));
+      let updatedClient: Client | null = null;
+      setClients(prev => prev.map(c => {
+        if (c.id !== extraId) return c;
+        updatedClient = { ...c, contacts: c.contacts.filter(ct => ct.name !== id) };
+        return updatedClient;
+      }));
+      if (updatedClient) persistClientToSupabase(updatedClient);
     }
   };
 
@@ -562,10 +578,11 @@ export default function AdminDashboard({
     setExpensesList(updatedList);
     saveToStorage('mvl_expense_control', updatedList);
 
-    // Sync with Supabase (upsert)
+    // Sync with Supabase (upsert with fallback for UUID or minimal schema)
     try {
-      const dbPayload = {
-        id: targetId.startsWith('exp_') ? undefined : targetId, // let db assign if text/uuid, or keep if existing
+      const dbPayload: Record<string, any> = {
+        id: targetId,
+        amount: formExpClientPayment || formExpSubtotal || formExpExpenses || 0,
         project_description: formExpDescription,
         client_name: formExpClientName,
         agent_name: formExpAgentName,
@@ -580,14 +597,10 @@ export default function AdminDashboard({
         savings: formExpSavings
       };
 
-      let result;
-      if (activeExpModal === 'create') {
-        result = await supabase.from('expense_control').insert([dbPayload]);
-      } else {
-        // Since ID might be client-side generated (e.g. 'exp1', 'exp2') or uuid, we can filter or upsert
-        result = await supabase.from('expense_control').upsert([
-          { id: targetId, ...dbPayload }
-        ]);
+      let result = await supabase.from('expense_control').upsert([dbPayload], { onConflict: 'id' });
+      if (result.error && result.error.code === '22P02') {
+        const { id: _ignored, ...withoutId } = dbPayload;
+        result = await supabase.from('expense_control').insert([withoutId]);
       }
 
       if (result.error) throw result.error;
@@ -846,47 +859,46 @@ export default function AdminDashboard({
       if (setPurchaseOrders) {
         setPurchaseOrders(prev => [newPo, ...prev]);
       }
+      persistPurchaseOrderToSupabase(newPo);
     } else if (activePoModal === 'edit' && selectedPo) {
+      const updatedPo: PurchaseOrder = {
+        ...selectedPo,
+        orderNumber: orderNum,
+        code: formPoCode,
+        date: formPoDate,
+        concept: formPoConcept,
+        utility,
+        savings,
+        utilityAfterSavings,
+        marcoPercent: mPercent,
+        victorPercent: vPercent,
+        leoPercent: lPercent,
+        rikyPercent: rPercent,
+        marcoAmount,
+        victorAmount,
+        leoAmount,
+        rikyAmount,
+        marcoFinal,
+        victorFinal,
+        leoFinal
+      };
       if (setPurchaseOrders) {
-        setPurchaseOrders(prev => prev.map(item => item.id === selectedPo.id ? {
-          ...item,
-          orderNumber: orderNum,
-          code: formPoCode,
-          date: formPoDate,
-          concept: formPoConcept,
-          utility,
-          savings,
-          utilityAfterSavings,
-          marcoPercent: mPercent,
-          victorPercent: vPercent,
-          leoPercent: lPercent,
-          rikyPercent: rPercent,
-          marcoAmount,
-          victorAmount,
-          leoAmount,
-          rikyAmount,
-          marcoFinal,
-          victorFinal,
-          leoFinal
-        } : item));
+        setPurchaseOrders(prev => prev.map(item => item.id === selectedPo.id ? updatedPo : item));
       }
+      persistPurchaseOrderToSupabase(updatedPo);
     }
 
     setActivePoModal(null);
     setSelectedPo(null);
   };
 
-  const handleDeletePo = (id: string) => {
+  const handleDeletePo = async (id: string) => {
     if (confirm('¿Está seguro de eliminar este registro de orden de compra? Ya no se volverá a mostrar en el sistema ni en la base de datos.')) {
       markRecordAsDeleted(id);
       if (setPurchaseOrders) {
         setPurchaseOrders(prev => prev.filter(item => item.id !== id));
       }
-      try {
-        supabase.from('purchase_orders').delete().eq('id', id);
-      } catch (err) {
-        console.warn('Supabase PO delete error:', err);
-      }
+      await deletePurchaseOrderFromSupabase(id);
     }
   };
 
@@ -1069,8 +1081,8 @@ export default function AdminDashboard({
     setStaff(updated);
     const target = updated.find(s => s.id === id);
     if (target) {
+      await persistStaffToSupabase(target);
       try {
-        await supabase.from('staff').update({ active: target.active }).eq('id', target.id);
         if (target.username) {
           await supabase.from('user_accounts').update({ active: target.active }).eq('username', target.username);
         }
@@ -1129,6 +1141,7 @@ export default function AdminDashboard({
       price: Number(newPartPrice)
     };
     setInventory(prev => [...prev, item]);
+    persistInventoryItemToSupabase(item);
     setNewPartName('');
     setNewPartCode('');
     setNewPartBrand('Kaeser');
@@ -3322,13 +3335,12 @@ export default function AdminDashboard({
                             <button
                               onClick={() => {
                                 if (confirm(`¿Eliminar la sucursal "${p.name}"?`)) {
-                                  setClients(prev => prev.map(c => {
-                                    if (c.id !== activeCrmClient.id) return c;
-                                    return {
-                                      ...c,
-                                      plants: c.plants.filter(pl => pl.id !== p.id)
-                                    };
-                                  }));
+                                  const updatedClient: Client = {
+                                    ...activeCrmClient,
+                                    plants: activeCrmClient.plants.filter(pl => pl.id !== p.id)
+                                  };
+                                  setClients(prev => prev.map(c => c.id === activeCrmClient.id ? updatedClient : c));
+                                  persistClientToSupabase(updatedClient);
                                 }
                               }}
                               className="p-1 text-slate-400 hover:text-rose-600 transition-colors cursor-pointer"
@@ -3400,13 +3412,12 @@ export default function AdminDashboard({
                             <button
                               onClick={() => {
                                 if (confirm(`¿Eliminar al contacto "${contact.name}"?`)) {
-                                  setClients(prev => prev.map(c => {
-                                    if (c.id !== activeCrmClient.id) return c;
-                                    return {
-                                      ...c,
-                                      contacts: c.contacts.filter((_, i) => i !== idx)
-                                    };
-                                  }));
+                                  const updatedClient: Client = {
+                                    ...activeCrmClient,
+                                    contacts: activeCrmClient.contacts.filter((_, i) => i !== idx)
+                                  };
+                                  setClients(prev => prev.map(c => c.id === activeCrmClient.id ? updatedClient : c));
+                                  persistClientToSupabase(updatedClient);
                                 }
                               }}
                               className="p-1 text-slate-400 hover:text-rose-600 transition-colors cursor-pointer"
@@ -3506,13 +3517,17 @@ export default function AdminDashboard({
                               </button>
                               <button
                                 onClick={() => {
-                                  const nextStatus: Record<string, 'active' | 'warning' | 'critical'> = {
+                                  const nextStatus: Record<string, 'active' | 'warning' | 'maintenance'> = {
                                     active: 'warning',
-                                    warning: 'critical',
-                                    critical: 'active',
+                                    warning: 'maintenance',
+                                    maintenance: 'active',
                                   };
                                   const updatedStatus = nextStatus[eq.status] || 'active';
-                                  setEquipment(prev => prev.map(e => e.id === eq.id ? { ...e, status: updatedStatus } : e));
+                                  const updatedEq: Equipment = { ...eq, status: updatedStatus };
+                                  if (setEquipment) {
+                                    setEquipment(prev => prev.map(e => e.id === eq.id ? updatedEq : e));
+                                  }
+                                  persistEquipmentToSupabase(updatedEq);
                                 }}
                                 className="p-1 text-slate-400 hover:text-sky-600 transition-colors cursor-pointer"
                                 title="Cambiar Estado Operativo"
@@ -4802,6 +4817,7 @@ export default function AdminDashboard({
               onSubmit={(e) => {
                 e.preventDefault();
                 setClients(prev => prev.map(c => c.id === editingClient.id ? editingClient : c));
+                persistClientToSupabase(editingClient);
                 setEditingClient(null);
               }}
               className="p-5 space-y-3 text-xs"
@@ -4898,6 +4914,7 @@ export default function AdminDashboard({
               onSubmit={(e) => {
                 e.preventDefault();
                 setStaff(prev => prev.map(s => s.id === editingStaff.id ? editingStaff : s));
+                persistStaffToSupabase(editingStaff);
                 setEditingStaff(null);
               }}
               className="p-5 space-y-3 text-xs"
@@ -4986,6 +5003,7 @@ export default function AdminDashboard({
               onSubmit={(e) => {
                 e.preventDefault();
                 setInventory(prev => prev.map(p => p.id === editingPart.id ? editingPart : p));
+                persistInventoryItemToSupabase(editingPart);
                 setEditingPart(null);
               }}
               className="p-5 space-y-3 text-xs"
@@ -5091,7 +5109,10 @@ export default function AdminDashboard({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                setEquipment(prev => prev.map(eq => eq.id === editingEquipment.id ? editingEquipment : eq));
+                if (setEquipment) {
+                  setEquipment(prev => prev.map(eq => eq.id === editingEquipment.id ? editingEquipment : eq));
+                }
+                persistEquipmentToSupabase(editingEquipment);
                 setEditingEquipment(null);
               }}
               className="p-5 space-y-3 text-xs"
@@ -5342,8 +5363,9 @@ export default function AdminDashboard({
                 e.preventDefault();
                 if (!credentialEditStaff) return;
 
-                // Update in staff list
+                // Update in staff list & Supabase staff + user_accounts
                 setStaff(prev => prev.map(s => s.id === credentialEditStaff.id ? credentialEditStaff : s));
+                await persistStaffToSupabase(credentialEditStaff);
 
                 // Save to Supabase and LocalStorage
                 const userRoleMapping: UserRole = 

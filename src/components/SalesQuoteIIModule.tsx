@@ -8,6 +8,7 @@ import { Client, Equipment, InventoryItem, Quote, QuoteItem, Staff, WorkOrder, I
 import { INITIAL_ISSUER_PARTNERS, INITIAL_CUSTOMER_KITS, loadFromStorage, saveToStorage } from '../mockData';
 import {
   persistQuoteIIToSupabase,
+  fetchQuotesFromSupabase,
   fetchQuotesIIFromSupabase,
   getNextUniqueQuoteFolio,
   persistClientToSupabase,
@@ -334,12 +335,16 @@ export default function SalesQuoteIIModule({
   const handleRefreshQuotesFromCloud = async () => {
     setIsRefreshingQuotes(true);
     try {
-      const cloudQuotes = await fetchQuotesIIFromSupabase();
-      if (cloudQuotes && cloudQuotes.length > 0) {
+      const [cloudQuotesII, cloudQuotesLegacy] = await Promise.all([
+        fetchQuotesIIFromSupabase().catch(() => [] as Quote[]),
+        mode === 'list_only' ? fetchQuotesFromSupabase().catch(() => [] as Quote[]) : Promise.resolve([] as Quote[])
+      ]);
+      const combinedCloud = [...cloudQuotesLegacy, ...cloudQuotesII];
+      if (combinedCloud.length > 0) {
         setQuotes(prev => {
           const map = new Map<string, Quote>();
           prev.forEach(q => map.set(q.id, q));
-          for (const cq of cloudQuotes) {
+          for (const cq of combinedCloud) {
             const existing = map.get(cq.id);
             map.set(cq.id, existing ? {
               ...existing,
@@ -350,7 +355,9 @@ export default function SalesQuoteIIModule({
             } : cq);
           }
           const merged = Array.from(map.values()).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-          saveToStorage('mvl_quotes_ii', merged);
+          if (mode !== 'list_only') {
+            saveToStorage('mvl_quotes_ii', merged);
+          }
           // Prevent folio collision if initial auto-generated folio already exists in Supabase
           setFolNumInput(currFol => {
             const existsInCloud = merged.some(q => (q.folNum || '').trim().toLowerCase() === (currFol || '').trim().toLowerCase());

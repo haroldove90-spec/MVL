@@ -10,6 +10,7 @@ import {
   HelpCircle, Sparkles, Wrench, RefreshCw, Calendar, Download, X, Activity,
   BookOpen, Lightbulb, PlayCircle, CheckCircle2, ChevronRight, Info
 } from 'lucide-react';
+import { persistWorkOrderToSupabase } from '../lib/dataSyncService';
 
 interface ClientDashboardProps {
   clients: Client[];
@@ -187,6 +188,10 @@ export default function ClientDashboard({
     };
 
     setWorkOrders(prev => [newRequest, ...prev]);
+    persistWorkOrderToSupabase(newRequest, {
+      clientName: activeClient?.name || activeClient?.companyName,
+      equipmentName: `${selectedMachine.brand} ${selectedMachine.model}`.trim() || selectedMachine.name
+    });
     setSuccessMessage(`Solicitud creada con éxito. Folio: ${newCode}. Un técnico será asignado en breve.`);
     setIssueDescription('');
     setSelectedMachineId('');
@@ -700,19 +705,20 @@ export default function ClientDashboard({
                           type="button"
                           onClick={() => {
                             if (ot.id) {
-                              setWorkOrders(prev => prev.map(o => {
-                                if (o.id === ot.id) {
-                                  return {
-                                    ...o,
-                                    clientFeedback: {
-                                      rating: ratingStars,
-                                      nps: ratingNps,
-                                      comments: ratingComments
-                                    }
-                                  };
+                              const ratedOt: WorkOrder = {
+                                ...ot,
+                                clientFeedback: {
+                                  rating: ratingStars,
+                                  nps: ratingNps,
+                                  comments: ratingComments
                                 }
-                                return o;
-                              }));
+                              };
+                              setWorkOrders(prev => prev.map(o => (o.id === ot.id ? ratedOt : o)));
+                              const matchedEq = equipment.find(e => e.id === ot.equipmentId);
+                              persistWorkOrderToSupabase(ratedOt, {
+                                clientName: activeClient?.name || activeClient?.companyName,
+                                equipmentName: matchedEq ? `${matchedEq.brand} ${matchedEq.model}`.trim() || matchedEq.name : undefined
+                              });
                               setRatingOtId(null);
                               setRatingSuccess("¡Calificación registrada exitosamente! Gracias por tu valioso feedback.");
                               setTimeout(() => setRatingSuccess(null), 4000);

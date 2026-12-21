@@ -3,9 +3,18 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Client, CompanyTaxDoc, Quote, WorkOrder } from '../types';
 import { INITIAL_COMPANY_TAX_DOCS, INITIAL_QUOTES, loadFromStorage, saveToStorage } from '../mockData';
+import {
+  fetchQuotesFromSupabase,
+  fetchQuotesIIFromSupabase,
+  syncQuoteUpdateEverywhere,
+  fetchTaxDocsFromSupabase,
+  persistTaxDocToSupabase,
+  fetchSentInvoicesFromSupabase,
+  persistSentInvoiceToSupabase
+} from '../lib/dataSyncService';
 import { 
   FileCheck, ShieldAlert, Upload, CheckCircle2, AlertTriangle, 
   Building2, Plus, Send, FileText, Clock, Calendar, Check, Search, Download, BookOpen
@@ -35,10 +44,14 @@ export default function AccountingDashboard({
     loadFromStorage<CompanyTaxDoc[]>('mvl_tax_docs', INITIAL_COMPANY_TAX_DOCS)
   );
 
-  // Quotes / OCs to Invoice State
-  const [quotes, setQuotes] = useState<Quote[]>(() =>
-    loadFromStorage<Quote[]>('mvl_quotes', INITIAL_QUOTES)
-  );
+  // Quotes / OCs to Invoice State (merges both Cotizaciones I & Cotizaciones II)
+  const [quotes, setQuotes] = useState<Quote[]>(() => {
+    const q1 = loadFromStorage<Quote[]>('mvl_quotes', INITIAL_QUOTES);
+    const q2 = loadFromStorage<Quote[]>('mvl_quotes_ii', []);
+    const map = new Map<string, Quote>();
+    [...q1, ...q2].forEach(q => { if (q && q.id) map.set(q.id, q); });
+    return Array.from(map.values()).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  });
 
   // Invoices sent tracking
   const [sentInvoices, setSentInvoices] = useState<{ id: string; quoteId: string; invoiceNum: string; sentDate: string; dueDate: string }[]>(() =>
@@ -47,6 +60,64 @@ export default function AccountingDashboard({
     ])
   );
 
+  // Cloud sync for Quotes (I + II), Tax Docs, and Sent Invoices
+  const syncAccountingDataFromCloud = useCallback(async () => {
+    try {
+      const [cloudQ1, cloudQ2, cloudTaxDocs, cloudInvoices] = await Promise.all([
+        fetchQuotesFromSupabase().catch(() => [] as Quote[]),
+        fetchQuotesIIFromSupabase().catch(() => [] as Quote[]),
+        fetchTaxDocsFromSupabase().catch(() => [] as CompanyTaxDoc[]),
+        fetchSentInvoicesFromSupabase().catch(() => [])
+      ]);
+
+      if (cloudQ1.length > 0 || cloudQ2.length > 0) {
+        setQuotes(prev => {
+          const map = new Map<string, Quote>();
+          prev.forEach(q => map.set(q.id, q));
+          [...cloudQ1, ...cloudQ2].forEach(cq => {
+            if (cq && cq.id) map.set(cq.id, cq);
+          });
+          return Array.from(map.values()).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+        });
+      }
+
+      if (cloudTaxDocs.length > 0) {
+        setTaxDocs(prev => {
+          const map = new Map<string, CompanyTaxDoc>();
+          prev.forEach(d => map.set(d.id, d));
+          cloudTaxDocs.forEach(d => map.set(d.id, d));
+          const merged = Array.from(map.values());
+          saveToStorage('mvl_tax_docs', merged);
+          return merged;
+        });
+      }
+
+      if (cloudInvoices.length > 0) {
+        setSentInvoices(prev => {
+          const map = new Map<string, { id: string; quoteId: string; invoiceNum: string; sentDate: string; dueDate: string }>();
+          prev.forEach(inv => map.set(inv.id, inv));
+          cloudInvoices.forEach(inv => map.set(inv.id, inv));
+          const merged = Array.from(map.values());
+          saveToStorage('mvl_sent_invoices', merged);
+          return merged;
+        });
+      }
+    } catch (err) {
+      console.warn('Accounting cloud sync notice:', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    syncAccountingDataFromCloud();
+    const onLiveUpdate = () => syncAccountingDataFromCloud();
+    window.addEventListener('mvl:quotes-updated', onLiveUpdate);
+    window.addEventListener('focus', onLiveUpdate);
+    return () => {
+      window.removeEventListener('mvl:quotes-updated', onLiveUpdate);
+      window.removeEventListener('focus', onLiveUpdate);
+    };
+  }, [syncAccountingDataFromCloud]);
+
   // New Tax Doc Form
   const [newDocTitle, setNewDocTitle] = useState('');
   const [newDocCat, setNewDocCat] = useState<'CSF' | 'Opinión SAT' | 'Acta Constitutiva' | 'Comprobante Domicilio' | 'Póliza Seguro'>('Opinión SAT');
@@ -54,7 +125,7 @@ export default function AccountingDashboard({
 
   // Form to issue invoice
   const [selectedQuoteId, setSelectedQuoteId] = useState<string | null>(null);
-  const [customInvoiceNum, setCustomInvoiceNum] = useState('FAC-2026-090');
+  const [customInvoiceNum, setCustomInvoiceNum] = useState(() => `FAC-${new Date().getFullYear()}-${String(90 + sentInvoices.length).padStart(3, '0')}`);
 
   const handleAddTaxDoc = (e: React.FormEvent) => {
     e.preventDefault();
@@ -70,32 +141,39 @@ export default function AccountingDashboard({
     const updated = [doc, ...taxDocs];
     setTaxDocs(updated);
     saveToStorage('mvl_tax_docs', updated);
+    persistTaxDocToSupabase(doc);
     setNewDocTitle('');
   };
 
-  const handleIssueInvoice = (quote: Quote) => {
+  const handleIssueInvoice = async (quote: Quote) => {
     const sentDate = new Date().toISOString().split('T')[0];
-    const client = clients.find(c => c.id === quote.clientId);
     const creditDays = 30;
     const dueDateObj = new Date();
     dueDateObj.setDate(dueDateObj.getDate() + creditDays);
     const dueDate = dueDateObj.toISOString().split('T')[0];
 
+    const nextSeq = 90 + sentInvoices.length;
+    const invoiceNumber = customInvoiceNum || `FAC-${new Date().getFullYear()}-${String(nextSeq).padStart(3, '0')}`;
+
     const newInv = {
       id: 'inv_' + Date.now(),
       quoteId: quote.id,
-      invoiceNum: customInvoiceNum,
+      invoiceNum: invoiceNumber,
       sentDate,
       dueDate
     };
     const updatedSent = [newInv, ...sentInvoices];
     setSentInvoices(updatedSent);
     saveToStorage('mvl_sent_invoices', updatedSent);
+    persistSentInvoiceToSupabase(newInv);
+    setCustomInvoiceNum(`FAC-${new Date().getFullYear()}-${String(nextSeq + 1).padStart(3, '0')}`);
 
-    // Update quote status
-    const updatedQuotes = quotes.map(q => q.id === quote.id ? { ...q, status: 'approved' as const } : q);
+    // Update quote status everywhere (local + Supabase quotes / quotes_ii)
+    const updatedQuote: Quote = { ...quote, status: 'approved' };
+    const updatedQuotes = quotes.map(q => q.id === quote.id ? updatedQuote : q);
     setQuotes(updatedQuotes);
-    saveToStorage('mvl_quotes', updatedQuotes);
+    await syncQuoteUpdateEverywhere(updatedQuote);
+    window.dispatchEvent(new CustomEvent('mvl:quotes-updated', { detail: { updatedQuote } }));
     setSelectedQuoteId(null);
   };
 
@@ -250,7 +328,7 @@ export default function AccountingDashboard({
             {quotes.map(q => {
               const client = clients.find(c => c.id === q.clientId);
               const sentInv = sentInvoices.find(si => si.quoteId === q.id);
-              const isApproved = q.status === 'approved' || !!q.preBillingRequest;
+              const isApproved = q.status === 'approved' || q.status === 'autorizada' || !!q.preBillingRequest;
 
               return (
                 <div key={q.id} className={`p-4 rounded-2xl border space-y-3 transition-all ${
@@ -264,7 +342,7 @@ export default function AccountingDashboard({
                         </span>
                         {isApproved && !sentInv && (
                           <span className="text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded animate-pulse">
-                            ⚡ Solicitud Previa Activa
+                            ⚡ Autorizada / Lista para Facturar
                           </span>
                         )}
                       </div>
@@ -272,15 +350,15 @@ export default function AccountingDashboard({
                       <p className="text-xs text-slate-600 font-medium">Cliente: <strong>{q.clientName}</strong></p>
                     </div>
                     <div className="text-right">
-                      <span className="text-sm font-black text-slate-800 block">${q.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} MXN</span>
-                      <span className="text-[9px] text-slate-400">IVA Inc. (Subtotal: ${q.subtotal.toLocaleString('es-MX')})</span>
+                      <span className="text-sm font-black text-slate-800 block">${(q.total || 0).toLocaleString('es-MX', { minimumFractionDigits: 2 })} {q.currency || 'MXN'}</span>
+                      <span className="text-[9px] text-slate-400">IVA Inc. (Subtotal: ${(q.subtotal || 0).toLocaleString('es-MX')})</span>
                     </div>
                   </div>
 
                   <div className="text-xs text-slate-600 bg-white p-2.5 rounded-xl border border-slate-200/70 grid grid-cols-2 gap-2">
                     <div>
                       <span className="block text-[9px] font-bold text-slate-400 uppercase">RFC Facturación:</span>
-                      <strong className="text-slate-800 font-mono">{client?.rfc || 'XAXX010101000'}</strong>
+                      <strong className="text-slate-800 font-mono">{q.clientRfc || client?.rfc || 'XAXX010101000'}</strong>
                     </div>
                     <div>
                       <span className="block text-[9px] font-bold text-slate-400 uppercase">Crédito Comercial:</span>

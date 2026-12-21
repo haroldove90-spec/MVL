@@ -18,7 +18,13 @@ import SalesQuoteModule from './SalesQuoteModule';
 import SalesQuoteIIModule from './SalesQuoteIIModule';
 import { SalesAgendaModule } from './SalesAgendaModule';
 import { getStoredNotifications, markNotificationAsRead, markAllNotificationsAsRead, addNotification } from '../lib/notificationStore';
-import { fetchQuotesFromSupabase, fetchQuotesIIFromSupabase } from '../lib/dataSyncService';
+import {
+  fetchQuotesFromSupabase,
+  fetchQuotesIIFromSupabase,
+  persistWorkOrderToSupabase,
+  persistInventoryItemToSupabase,
+  persistEquipmentToSupabase
+} from '../lib/dataSyncService';
 import { downloadQuoteAsPdf } from '../lib/quotePdfGenerator';
 import { buildQuoteWhatsAppUrl, resolveClientWhatsApp } from '../lib/whatsappShare';
 import { QuoteFullDetailModal, isQuoteAuthorizedStatus } from './QuoteFullDetailModal';
@@ -27,7 +33,13 @@ export type CoordinatorFilterType =
   | 'commercial_panel'
   | 'quotes' 
   | 'quotes_ii'
-  | 'all' 
+  | 'customer_kits'
+  | 'catalog'
+  | 'all'
+  | 'pending'
+  | 'in_progress'
+  | 'review'
+  | 'completed'
   | 'agenda' 
   | 'quote_authorizations'
   | 'notifications'
@@ -266,6 +278,11 @@ export default function CoordinatorDashboard({
     };
 
     setWorkOrders(prev => [newOT, ...prev]);
+    const matchedClient = clients.find(c => c.id === selectedEq.clientId);
+    persistWorkOrderToSupabase(newOT, {
+      clientName: matchedClient?.name || matchedClient?.companyName,
+      equipmentName: `${selectedEq.brand} ${selectedEq.model}`.trim() || selectedEq.name
+    });
     setShowCreateModal(false);
     setObservations('');
   };
@@ -275,45 +292,54 @@ export default function CoordinatorDashboard({
     const ot = workOrders.find(o => o.id === otId);
     if (!ot) return;
 
-    // Deduct stock from global inventory based on pieces used
+    // Deduct stock from global inventory based on pieces used & sync to Supabase
+    const updatedInventoryItems: InventoryItem[] = [];
     setInventory(prev => prev.map(inv => {
       const usedPart = ot.partsUsed.find(p => p.itemId === inv.id);
       if (usedPart) {
-        return {
+        const nextInv: InventoryItem = {
           ...inv,
           stock: Math.max(0, inv.stock - usedPart.quantity)
         };
+        updatedInventoryItems.push(nextInv);
+        return nextInv;
       }
       return inv;
     }));
+    updatedInventoryItems.forEach(item => persistInventoryItemToSupabase(item));
 
-    // Update OT state to completed & approved
-    setWorkOrders(prev => prev.map(o => {
-      if (o.id === otId) {
-        return {
-          ...o,
-          status: 'completed',
-          approvedByCoordinator: true
-        };
-      }
-      return o;
-    }));
+    // Update OT state to completed & approved & sync to Supabase
+    const completedOt: WorkOrder = {
+      ...ot,
+      status: 'completed',
+      approvedByCoordinator: true
+    };
+    setWorkOrders(prev => prev.map(o => (o.id === otId ? completedOt : o)));
+    const matchedClient = clients.find(c => c.id === ot.clientId);
+    const matchedEq = equipment.find(e => e.id === ot.equipmentId);
+    persistWorkOrderToSupabase(completedOt, {
+      clientName: matchedClient?.name || matchedClient?.companyName,
+      equipmentName: matchedEq ? `${matchedEq.brand} ${matchedEq.model}`.trim() || matchedEq.name : undefined
+    });
 
     // Update equipment technical profile (engine hours, last & next maintenance dates)
     if (setEquipment && ot.equipmentId) {
+      let updatedEq: Equipment | null = null;
       setEquipment(prev => prev.map(eq => {
         if (eq.id === ot.equipmentId) {
           const nowIso = new Date().toISOString().split('T')[0];
           const nextDate = new Date(Date.now() + 90 * 86400000).toISOString().split('T')[0];
-          return {
+          updatedEq = {
             ...eq,
             engineHours: ot.engineHours && ot.engineHours > 0 ? ot.engineHours : eq.engineHours,
             lastMaintenance: nowIso,
             nextMaintenance: nextDate
           };
+          return updatedEq;
         }
         return eq;
       }));
+      if (updatedEq) persistEquipmentToSupabase(updatedEq);
     }
   };
 
@@ -441,7 +467,7 @@ export default function CoordinatorDashboard({
   );
 
   if (statusFilter === 'commercial_panel') {
-    const quotes = loadFromStorage<Quote[]>('mvl_quotes', []);
+    const quotes = authQuotes;
     const openQuotes = quotes.filter(q => q.status === 'sent' || q.status === 'draft' || q.status === 'pendiente_revision');
     const closedSalesTotal = quotes.filter(q => q.status === 'approved' || q.status === 'autorizada').reduce((acc, q) => acc + q.total, 0);
 
@@ -964,7 +990,7 @@ export default function CoordinatorDashboard({
           </button>
         </div>
 
-        <SalesQuoteModule
+        <SalesQuoteIIModule
           clients={clients}
           setClients={setClients || (() => {})}
           equipment={equipment}

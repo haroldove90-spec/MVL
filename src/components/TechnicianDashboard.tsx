@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import SignatureCanvas from './SignatureCanvas';
 import { NotificationBellModal } from './NotificationBellModal';
+import { persistWorkOrderToSupabase } from '../lib/dataSyncService';
 
 interface TechnicianDashboardProps {
   workOrders: WorkOrder[];
@@ -75,8 +76,15 @@ export default function TechnicianDashboard({
     setSignature(ot.signature || '');
     setSignatureName(ot.signatureName || '');
     
-    // Change OT status to in_progress
-    setWorkOrders(prev => prev.map(o => o.id === ot.id ? { ...o, status: 'in_progress' } : o));
+    // Change OT status to in_progress & sync to Supabase
+    const inProgressOt: WorkOrder = { ...ot, status: 'in_progress' };
+    setWorkOrders(prev => prev.map(o => o.id === ot.id ? inProgressOt : o));
+    const cl = clients.find(c => c.id === ot.clientId);
+    const eq = equipment.find(e => e.id === ot.equipmentId);
+    persistWorkOrderToSupabase(inProgressOt, {
+      clientName: cl?.name || cl?.companyName,
+      equipmentName: eq ? `${eq.brand} ${eq.model}`.trim() || eq.name : undefined
+    });
     setActiveTab('reporte'); // Automatically shift to the active report view!
   };
 
@@ -146,9 +154,10 @@ export default function TechnicianDashboard({
       return;
     }
 
+    let submittedOt: WorkOrder | null = null;
     setWorkOrders(prev => prev.map(o => {
       if (o.id === activeOtId) {
-        return {
+        submittedOt = {
           ...o,
           status: 'review', // Sends to Coordinator review queue!
           engineHours: Number(engineHours),
@@ -161,9 +170,19 @@ export default function TechnicianDashboard({
           observations,
           dateCompleted: new Date().toISOString().split('T')[0]
         };
+        return submittedOt;
       }
       return o;
     }));
+    if (submittedOt) {
+      const otSnap: WorkOrder = submittedOt;
+      const cl = clients.find(c => c.id === otSnap.clientId);
+      const eq = equipment.find(e => e.id === otSnap.equipmentId);
+      persistWorkOrderToSupabase(otSnap, {
+        clientName: cl?.name || cl?.companyName,
+        equipmentName: eq ? `${eq.brand} ${eq.model}`.trim() || eq.name : undefined
+      });
+    }
 
     setActiveOtId(null);
     setActiveTab('agenda'); // Shift tab back to agenda upon completion!

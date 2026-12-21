@@ -117,27 +117,7 @@ async function persistNotificationToSupabase(notif: AppNotification) {
       { onConflict: 'id' }
     );
     if (error) {
-      // Fallback: extended `app_notifications` table if deployed
-      await supabase.from('app_notifications').upsert(
-        {
-          id: notif.id,
-          title: notif.title,
-          message: notif.message,
-          type: notif.type,
-          read: notif.read,
-          quote_fol_num: notif.quoteFolNum || null,
-          quote_id: notif.quoteId || null,
-          client_name: notif.clientName || null,
-          total: typeof notif.total === 'number' ? notif.total : null,
-          currency: notif.currency || null,
-          created_by_username: notif.createdByUsername || null,
-          created_by_name: notif.createdByName || null,
-          target_role: notif.targetRole || 'all',
-          target_username: notif.targetUsername || null,
-          created_at: notif.createdAtIso || new Date().toISOString()
-        },
-        { onConflict: 'id' }
-      );
+      console.warn('[notifications] Supabase upsert notice:', error.message);
     }
   } catch {
     // Broadcast + quote polling still deliver in real time
