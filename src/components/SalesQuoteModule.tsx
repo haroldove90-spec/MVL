@@ -5927,12 +5927,24 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
                           </button>
                         </>
                       ) : (
-                        <span
-                          className="px-2.5 py-1.5 bg-amber-50 text-amber-800 border border-amber-200 rounded-lg text-[10px] font-black flex items-center gap-1"
-                          title="Pendiente de autorización por Dirección para descargar PDF o compartir por WhatsApp"
-                        >
-                          <Lock className="w-3 h-3 text-amber-600" /> PDF / WhatsApp bloqueados (Sin autorizar)
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled
+                            title="Desactivado: La cotización debe ser autorizada por el Administrador antes de poder descargar el PDF"
+                            className="px-3 py-1.5 bg-slate-200 text-slate-400 rounded-lg text-[11px] font-black flex items-center gap-1.5 cursor-not-allowed opacity-60 border border-slate-300"
+                          >
+                            <Lock className="w-3.5 h-3.5 text-amber-600" /> Descargar PDF
+                          </button>
+                          <button
+                            type="button"
+                            disabled
+                            title="Desactivado: No se puede enviar por WhatsApp hasta que sea autorizada por el Administrador"
+                            className="px-2.5 py-1.5 bg-slate-200 text-slate-400 rounded-lg text-[11px] font-black flex items-center gap-1 cursor-not-allowed opacity-60 border border-slate-300"
+                          >
+                            <Lock className="w-3.5 h-3.5 text-amber-600" /> WhatsApp
+                          </button>
+                        </div>
                       )}
 
                       {/* Botón Ver Detalle Completo (todos los datos y partidas capturadas) */}

@@ -989,6 +989,7 @@ export default function CoordinatorDashboard({
           currentUser={currentUser}
           activeRole="coordinator"
           mode="full"
+          onGoToHistory={() => setStatusFilter('all')}
         />
       </div>
     );

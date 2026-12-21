@@ -39,7 +39,7 @@ import {
   FileCheck, Shield, DollarSign, Wrench, ChevronRight, Eye, Printer, X, Sparkles,
   Copy, Search, Filter, Check, RefreshCw, Cpu, Zap, ShoppingCart,
   Camera, FileDown, Layers, Award, BookmarkPlus, Hash, Edit3, Trash2,
-  SlidersHorizontal, Download, Settings, Box, Users, Lock, MessageSquare, MessageCircle
+  SlidersHorizontal, Download, Settings, Box, Users, Lock, MessageSquare, MessageCircle, LayoutGrid
 } from 'lucide-react';
 
 interface SalesQuoteIIModuleProps {
@@ -55,6 +55,7 @@ interface SalesQuoteIIModuleProps {
   currentUser?: UserAccount | null;
   activeRole?: string;
   mode?: 'form_only' | 'list_only' | 'full';
+  onGoToHistory?: () => void;
 }
 
 const DEFAULT_SCOPE_NOTES =
@@ -155,7 +156,8 @@ export default function SalesQuoteIIModule({
   setWorkOrders,
   currentUser,
   activeRole: propActiveRole,
-  mode = 'full'
+  mode = 'full',
+  onGoToHistory
 }: SalesQuoteIIModuleProps) {
   const activeLoggedUser = currentUser || getCurrentUser();
   const loggedUserName = activeLoggedUser?.name || 'Asesor MVL';
@@ -180,6 +182,15 @@ export default function SalesQuoteIIModule({
     window.setTimeout(() => {
       setInlineSaveToast(prev => (prev === message ? null : prev));
     }, 3500);
+  };
+
+  const handleDismissPendingModal = () => {
+    setSavedPendingModalQuote(null);
+    setActiveView('list');
+    if (onGoToHistory) {
+      onGoToHistory();
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   useEffect(() => {
@@ -2904,6 +2915,7 @@ export default function SalesQuoteIIModule({
                             onClick={() => handleDownloadPdf(q)}
                             disabled={isDownloadingPdf === q.id}
                             className="px-3 py-1.5 bg-[#0196C1] hover:bg-[#017fa4] text-white rounded-lg text-[11px] font-black flex items-center gap-1.5 cursor-pointer shadow-xs transition-all disabled:opacity-50"
+                            title="Descargar cotización autorizada en PDF"
                           >
                             <Download className="w-3.5 h-3.5" /> {isDownloadingPdf === q.id ? 'Generando...' : 'Descargar PDF'}
                           </button>
@@ -2911,17 +2923,32 @@ export default function SalesQuoteIIModule({
                             type="button"
                             onClick={() => handleShareWhatsApp(q)}
                             className="px-2.5 py-1.5 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg text-[11px] font-black flex items-center gap-1 cursor-pointer shadow-xs transition-all"
+                            title="Compartir cotización autorizada por WhatsApp"
                           >
                             <MessageSquare className="w-3.5 h-3.5" /> WhatsApp
                           </button>
                         </>
                       ) : (
-                        <span
-                          className="px-2.5 py-1.5 bg-amber-50 text-amber-800 border border-amber-200 rounded-lg text-[10px] font-black flex items-center gap-1"
-                          title="Pendiente de autorización por Dirección"
-                        >
-                          <Lock className="w-3 h-3 text-amber-600" /> PDF / WhatsApp bloqueados
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled
+                            onClick={() => showAuthorizationRequiredNotice(q.folNum)}
+                            title="Desactivado: La cotización debe ser autorizada por el Administrador antes de poder descargar el PDF"
+                            className="px-3 py-1.5 bg-slate-200 text-slate-400 rounded-lg text-[11px] font-black flex items-center gap-1.5 cursor-not-allowed opacity-60 border border-slate-300"
+                          >
+                            <Lock className="w-3.5 h-3.5 text-amber-600" /> Descargar PDF
+                          </button>
+                          <button
+                            type="button"
+                            disabled
+                            onClick={() => showAuthorizationRequiredNotice(q.folNum)}
+                            title="Desactivado: No se puede enviar por WhatsApp hasta que sea autorizada por el Administrador"
+                            className="px-2.5 py-1.5 bg-slate-200 text-slate-400 rounded-lg text-[11px] font-black flex items-center gap-1 cursor-not-allowed opacity-60 border border-slate-300"
+                          >
+                            <Lock className="w-3.5 h-3.5 text-amber-600" /> WhatsApp
+                          </button>
+                        </div>
                       )}
                     </div>
                   </div>
@@ -3303,7 +3330,7 @@ export default function SalesQuoteIIModule({
         </div>
       )}
 
-      {/* POP-UP MODAL: COTIZACIÓN GUARDADA EN ESPERA DE AUTORIZACIÓN (PORTALED TO BODY) */}
+      {/* POP-UP MODAL: COTIZACIÓN ENVIADA A AUTORIZACIÓN (PORTALED TO BODY) */}
       {savedPendingModalQuote && typeof document !== 'undefined' && createPortal(
         <div className="fixed inset-0 z-[9995] flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-xs animate-in fade-in duration-200">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-200">
@@ -3313,7 +3340,7 @@ export default function SalesQuoteIIModule({
                   <CheckCircle2 className="w-6 h-6 text-white" />
                 </div>
                 <div>
-                  <h3 className="font-black text-base leading-tight">¡Cotización Guardada Correctamente!</h3>
+                  <h3 className="font-black text-base leading-tight">¡Cotización Enviada a Autorización!</h3>
                   <p className="text-xs text-cyan-100 mt-0.5">
                     Folio: <span className="font-black text-white">{savedPendingModalQuote.folNum}</span>
                   </p>
@@ -3321,21 +3348,30 @@ export default function SalesQuoteIIModule({
               </div>
               <button
                 type="button"
-                onClick={() => setSavedPendingModalQuote(null)}
-                className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white cursor-pointer"
+                onClick={handleDismissPendingModal}
+                className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white cursor-pointer transition-colors"
+                title="Cerrar e ir al Historial"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="p-5 space-y-4">
-              <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl space-y-1.5">
+              <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl space-y-2">
                 <div className="flex items-center gap-2 text-amber-900 font-black text-xs">
                   <Clock className="w-4 h-4 text-amber-600 shrink-0" />
-                  <span>En espera de autorización del Administrador</span>
+                  <span>Pendiente de Autorización por Dirección</span>
                 </div>
-                <p className="text-xs text-amber-800 leading-relaxed">
-                  Tu cotización fue enviada a Dirección y ya se notificó al Administrador. Recibirás una alerta con sonido y los botones de <strong>Descargar PDF</strong> y <strong>Compartir por WhatsApp</strong> se activarán automáticamente en cuanto sea autorizada.
+                <p className="text-xs text-amber-900 leading-relaxed font-medium">
+                  Tu cotización fue enviada a Dirección y ya se notificó al Administrador.
+                </p>
+                <div className="p-2.5 bg-amber-100/80 border border-amber-300 rounded-lg text-[11px] text-amber-950 font-bold flex items-start gap-2">
+                  <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  <span>Los botones de WhatsApp y Descargar PDF permanecerán desactivados en el sistema hasta que el Administrador autorice la cotización.</span>
+                </div>
+                <p className="text-[11px] text-emerald-800 font-semibold flex items-center gap-1.5 pt-1">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  Recibirás una alerta con sonido en tiempo real en cuanto sea autorizada.
                 </p>
               </div>
 
@@ -3345,11 +3381,17 @@ export default function SalesQuoteIIModule({
                   <span className="font-bold text-slate-800">{savedPendingModalQuote.clientName}</span>
                 </div>
                 <div className="flex justify-between">
+                  <span className="text-slate-500 font-semibold">Concepto:</span>
+                  <span className="font-bold text-slate-800 truncate max-w-[220px]" title={savedPendingModalQuote.concept}>
+                    {savedPendingModalQuote.concept}
+                  </span>
+                </div>
+                <div className="flex justify-between">
                   <span className="text-slate-500 font-semibold">Partidas:</span>
                   <span className="font-bold text-slate-800">{savedPendingModalQuote.itemsTable?.length || 0}</span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500 font-semibold">Total Cotizado:</span>
+                <div className="flex justify-between pt-1 border-t border-slate-200">
+                  <span className="text-slate-700 font-bold">Total Cotizado (con IVA):</span>
                   <span className="font-black text-[#0196C1]">
                     ${savedPendingModalQuote.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} {savedPendingModalQuote.currency || 'MXN'}
                   </span>
@@ -3358,10 +3400,11 @@ export default function SalesQuoteIIModule({
 
               <button
                 type="button"
-                onClick={() => setSavedPendingModalQuote(null)}
-                className="w-full py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white text-xs font-black uppercase rounded-xl cursor-pointer shadow-sm transition-all"
+                onClick={handleDismissPendingModal}
+                className="w-full py-3 px-4 bg-[#0196C1] hover:bg-[#017fa4] active:scale-[0.99] text-white text-xs font-black uppercase tracking-wider rounded-xl cursor-pointer shadow-md shadow-[#0196C1]/20 transition-all flex items-center justify-center gap-2"
               >
-                Entendido
+                <LayoutGrid className="w-4 h-4" />
+                <span>Ir al Historial de Cotizaciones</span>
               </button>
             </div>
           </div>

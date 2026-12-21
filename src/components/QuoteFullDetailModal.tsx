@@ -246,9 +246,28 @@ export const QuoteFullDetailModal: React.FC<QuoteFullDetailModalProps> = ({
                 )}
               </>
             ) : (
-              <span className="px-3 py-1.5 bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[11px] font-bold rounded-lg flex items-center gap-1.5">
-                <Lock className="w-3.5 h-3.5" /> PDF y WhatsApp bloqueados hasta autorización
-              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled
+                  title="WhatsApp desactivado: Requiere que la cotización sea autorizada por el Administrador"
+                  className="px-3 py-1.5 bg-slate-700/60 text-slate-400 text-xs font-bold rounded-lg flex items-center gap-1.5 cursor-not-allowed border border-slate-600/50 opacity-60"
+                >
+                  <Lock className="w-3.5 h-3.5 text-amber-400" />
+                  <Share2 className="w-3.5 h-3.5" />
+                  WhatsApp
+                </button>
+                <button
+                  type="button"
+                  disabled
+                  title="Descargar PDF desactivado: Requiere que la cotización sea autorizada por el Administrador"
+                  className="px-3 py-1.5 bg-slate-700/60 text-slate-400 text-xs font-black rounded-lg flex items-center gap-1.5 cursor-not-allowed border border-slate-600/50 opacity-60"
+                >
+                  <Lock className="w-3.5 h-3.5 text-amber-400" />
+                  <Download className="w-3.5 h-3.5" />
+                  Descargar PDF
+                </button>
+              </div>
             )}
 
             <button
