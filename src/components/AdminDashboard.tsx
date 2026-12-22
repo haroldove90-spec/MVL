@@ -1289,27 +1289,27 @@ export default function AdminDashboard({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 w-full max-w-full overflow-x-hidden min-w-0">
       {/* MASTER PRODUCTION & USER HEADER */}
-      <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-        <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-[#0196C1] to-[#017fa4] text-white flex items-center justify-center font-black text-base shadow-sm shrink-0">
+      <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col md:flex-row justify-between items-start md:items-center gap-4 w-full max-w-full overflow-hidden">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-gradient-to-br from-[#0196C1] to-[#017fa4] text-white flex items-center justify-center font-black text-sm sm:text-base shadow-sm shrink-0">
             {currentUser?.name ? currentUser.name.substring(0, 2).toUpperCase() : 'HA'}
           </div>
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-base sm:text-lg font-black text-slate-900">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+              <h2 className="text-sm sm:text-lg font-black text-slate-900 truncate">
                 {currentUser?.name || 'Harold Anguiano Morales'}
               </h2>
-              <span className="text-xs font-mono font-bold text-[#0196C1] bg-[#0196C1]/10 px-2 py-0.5 rounded-md">
+              <span className="text-[10px] sm:text-xs font-mono font-bold text-[#0196C1] bg-[#0196C1]/10 px-1.5 py-0.5 rounded-md">
                 @{currentUser?.username || 'haroldo90'}
               </span>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
+              <span className="text-[9px] sm:text-[10px] font-bold px-1.5 sm:px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
                 👑 {currentUser?.customJobTitle || 'Administrador Maestro'}
               </span>
             </div>
-            <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-2 flex-wrap">
-              <span>✉️ {currentUser?.email || 'haroldo90@hotmail.com'}</span>
+            <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1.5 sm:gap-2 flex-wrap">
+              <span className="truncate max-w-[200px] sm:max-w-none">✉️ {currentUser?.email || 'haroldo90@hotmail.com'}</span>
               <span>•</span>
               <span>📱 {currentUser?.whatsapp || currentUser?.phone || '5624222449'}</span>
               <span>•</span>
@@ -1321,15 +1321,15 @@ export default function AdminDashboard({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 self-stretch md:self-auto flex-wrap">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full md:w-auto">
           {/* Botón Purgar Datos de Muestra */}
           <button
             type="button"
             onClick={() => setShowPurgeConfirm(true)}
-            className="flex-1 md:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition-all cursor-pointer shadow-xs active:scale-98"
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition-all cursor-pointer shadow-xs active:scale-98 w-full sm:w-auto"
             title="Borrar datos de demostración y activar modo producción limpio permanente"
           >
-            <Trash2 className="w-4 h-4 text-rose-600" />
+            <Trash2 className="w-4 h-4 text-rose-600 shrink-0" />
             <span>Limpiar Datos de Muestra</span>
           </button>
 
@@ -1337,10 +1337,10 @@ export default function AdminDashboard({
           <button
             type="button"
             onClick={() => setShowSqlModal(true)}
-            className="flex-1 md:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition-all cursor-pointer shadow-xs active:scale-98"
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition-all cursor-pointer shadow-xs active:scale-98 w-full sm:w-auto"
             title="Ver y copiar script SQL para Supabase"
           >
-            <Database className="w-4 h-4 text-emerald-400" />
+            <Database className="w-4 h-4 text-emerald-400 shrink-0" />
             <span>SQL Supabase</span>
           </button>
         </div>
@@ -1407,14 +1407,14 @@ export default function AdminDashboard({
 
       {/* EXCLUSIVE ADMIN ROLE NAVIGATION PANEL */}
       {onSwitchRole && (
-        <div className="bg-gradient-to-r from-slate-900 via-[#1e1e1f] to-[#282829] text-white p-4 sm:p-5 rounded-2xl border border-slate-700/70 shadow-lg">
+        <div className="bg-gradient-to-r from-slate-900 via-[#1e1e1f] to-[#282829] text-white p-3.5 sm:p-5 rounded-2xl border border-slate-700/70 shadow-lg w-full max-w-full overflow-hidden min-w-0">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3.5 pb-3 border-b border-slate-700/60">
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-8 h-8 rounded-lg bg-[#0196C1]/20 border border-[#0196C1]/40 flex items-center justify-center text-[#0196C1] shrink-0">
                 <Compass className="w-4 h-4" />
               </div>
-              <div>
-                <h3 className="text-xs sm:text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">
+              <div className="min-w-0">
+                <h3 className="text-xs sm:text-sm font-black text-white uppercase tracking-wider flex items-center gap-2 flex-wrap">
                   <span>Navegación Global Multi-Rol</span>
                   <span className="text-[9px] px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 border border-amber-400/40 font-bold normal-case">
                     Exclusivo Administrador
@@ -1430,7 +1430,7 @@ export default function AdminDashboard({
             </span>
           </div>
 
-          <div className="grid grid-cols-1 min-[440px]:grid-cols-2 md:grid-cols-4 gap-2.5">
+          <div className="grid grid-cols-1 min-[480px]:grid-cols-2 md:grid-cols-4 gap-2.5 w-full min-w-0">
             {/* 1. Coordinador / Ventas */}
             <button
               type="button"

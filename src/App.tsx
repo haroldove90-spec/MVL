@@ -372,8 +372,8 @@ export default function App() {
         <div className="w-full max-w-full overflow-x-hidden min-h-screen flex flex-col bg-[#F8FAFB]">
           
           {/* UNIVERSAL TOP HEADER (Visible on Mobile, Tablet, and Fullscreen Desktop) */}
-          <header className="w-full max-w-full overflow-x-hidden bg-[#282829] text-white px-2.5 sm:px-4 py-2 sm:py-3 shadow-md flex justify-between items-center sticky top-0 z-40 border-b-[3px] border-[#0196C1]">
-            <div className="flex items-center gap-1.5 sm:gap-3 shrink-0 min-w-0">
+          <header className="w-full max-w-full overflow-x-hidden bg-[#282829] text-white px-2 sm:px-4 py-2 sm:py-2.5 shadow-md flex justify-between items-center sticky top-0 z-40 border-b-[3px] border-[#0196C1]">
+            <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1 sm:flex-initial overflow-hidden">
               <button
                 onClick={() => setSidebarOpen(true)}
                 className="p-1.5 sm:p-2 bg-[#0196C1]/20 hover:bg-[#0196C1]/30 text-white rounded-xl flex items-center justify-center cursor-pointer transition-colors border border-[#0196C1]/40 shrink-0"
@@ -381,14 +381,14 @@ export default function App() {
               >
                 <Menu className="w-4 h-4 sm:w-5 sm:h-5 text-[#0196C1]" />
               </button>
-              <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
-                <img src="https://appdesignproyectos.com/mvl.png" alt="MVL Logo" className="h-6 sm:h-7 object-contain bg-white/5 p-1 rounded-lg shrink-0" />
+              <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 overflow-hidden">
+                <img src="https://appdesignproyectos.com/mvl.png" alt="MVL Logo" className="h-5 sm:h-7 object-contain bg-white/5 p-0.5 sm:p-1 rounded-lg shrink-0" />
                 <div className="min-w-0">
                   {isAdminAccount ? (
                     <select
                       value={effectiveRole}
                       onChange={(e) => handleSelectRole(e.target.value as UserRole)}
-                      className="text-[10px] sm:text-[11px] text-amber-300 font-bold bg-[#1e1e1f] border border-amber-400/50 rounded px-1 sm:px-1.5 py-0.5 leading-none focus:outline-hidden cursor-pointer max-w-[110px] sm:max-w-none truncate"
+                      className="text-[10px] sm:text-xs text-amber-300 font-bold bg-[#1e1e1f] border border-amber-400/50 rounded px-1 sm:px-1.5 py-0.5 leading-none focus:outline-hidden cursor-pointer max-w-[85px] min-[390px]:max-w-[115px] sm:max-w-none truncate shrink min-w-0"
                     >
                       <option value="admin">👑 Socios / Admin</option>
                       <option value="coordinator">💼 Ventas / Coord</option>
@@ -397,18 +397,18 @@ export default function App() {
                       <option value="client">🏢 Cliente</option>
                     </select>
                   ) : (
-                    <span className="text-[10px] sm:text-[11px] text-slate-300 font-bold block leading-none max-w-[120px] sm:max-w-none truncate">
-                      {effectiveRole === 'admin' ? '👑 Socios / Dirección' :
-                       effectiveRole === 'coordinator' ? '💼 Ventas / Coordinador' :
-                       effectiveRole === 'accounting' ? '📊 Contabilidad & SAT' :
-                       effectiveRole === 'technician' ? '🛠️ Técnico / Campo' : '🏢 Cliente Industrial'}
+                    <span className="text-[10px] sm:text-xs text-slate-300 font-bold block leading-none max-w-[90px] min-[390px]:max-w-[125px] sm:max-w-none truncate">
+                      {effectiveRole === 'admin' ? '👑 Socios / Admin' :
+                       effectiveRole === 'coordinator' ? '💼 Ventas' :
+                       effectiveRole === 'accounting' ? '📊 Contabilidad' :
+                       effectiveRole === 'technician' ? '🛠️ Técnico' : '🏢 Cliente'}
                     </span>
                   )}
-                  <span className="text-[8px] sm:text-[9px] text-[#0196C1] font-bold block mt-0.5">Panel Activo</span>
+                  <span className="text-[8px] sm:text-[9px] text-[#0196C1] font-bold hidden sm:block mt-0.5">Panel Activo</span>
                 </div>
               </div>
             </div>
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <div className="flex items-center gap-1 sm:gap-2 shrink-0">
               <NotificationBellModal
                 role={effectiveRole}
                 currentUser={currentUser}
@@ -433,23 +433,22 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setShowPresentationModal(true)}
-                className="inline-flex items-center gap-1 px-2 py-1.5 sm:px-2.5 sm:py-1.5 bg-[#0196C1] hover:bg-[#017fa4] text-white text-[10px] sm:text-[11px] font-bold rounded-lg shadow-sm cursor-pointer transition-colors"
+                className="inline-flex items-center justify-center p-1.5 sm:px-2.5 sm:py-1.5 bg-[#0196C1] hover:bg-[#017fa4] text-white text-[10px] sm:text-[11px] font-bold rounded-lg shadow-sm cursor-pointer transition-colors shrink-0"
                 title="Ver Presentación Ejecutiva y Descargar Manual en PDF"
               >
-                <FileText className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Manual PDF</span>
-                <span className="sm:hidden">PDF</span>
+                <FileText className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                <span className="hidden sm:inline ml-1">Manual PDF</span>
               </button>
               <span className="text-[10px] text-[#0196C1] font-mono font-bold bg-[#0196C1]/10 px-2 py-1 rounded hidden md:inline-block">
                 @{currentUser?.username || 'admin'}
               </span>
               <button
                 onClick={handleLogout}
-                className="inline-flex items-center gap-1 px-2 py-1.5 sm:px-2.5 sm:py-1.5 bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30 text-[10px] sm:text-[11px] font-bold rounded-lg shadow-sm cursor-pointer"
+                className="inline-flex items-center justify-center p-1.5 sm:px-2.5 sm:py-1.5 bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30 text-[10px] sm:text-[11px] font-bold rounded-lg shadow-sm cursor-pointer shrink-0"
                 title="Cerrar Sesión"
               >
-                <LogOut className="w-3.5 h-3.5" />
-                <span className="hidden min-[380px]:inline">Salir</span>
+                <LogOut className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                <span className="hidden sm:inline ml-1">Salir</span>
               </button>
             </div>
           </header>
@@ -866,7 +865,7 @@ export default function App() {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -10 }}
                 transition={{ duration: 0.15 }}
-                className="w-full max-w-7xl mx-auto"
+                className="w-full max-w-7xl mx-auto min-w-0 overflow-x-hidden"
               >
                 {isAdminAccount && effectiveRole === 'admin' && (
                   <AdminDashboard

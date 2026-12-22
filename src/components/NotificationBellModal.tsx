@@ -559,17 +559,17 @@ export function NotificationBellModal({
               setNotifications(cloudNotifs.filter(isNotificationForMe));
             });
           }}
-          className={`relative px-2.5 py-1.5 rounded-xl border transition-all cursor-pointer flex items-center gap-1.5 shadow-sm ${
+          className={`relative p-1.5 sm:px-2.5 sm:py-1.5 rounded-xl border transition-all cursor-pointer flex items-center justify-center gap-1 shadow-sm shrink-0 ${
             unreadCount > 0
               ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border-amber-400/60 ring-2 ring-amber-400/30'
               : 'bg-white/10 hover:bg-white/20 text-white border-white/15'
           }`}
           title={unreadCount > 0 ? `Tienes ${unreadCount} notificación(es) sin leer` : 'Notificaciones del Sistema'}
         >
-          <Bell className={`w-4 h-4 ${unreadCount > 0 ? 'text-amber-300 animate-bounce' : 'text-amber-300'}`} />
-          <span className="hidden lg:inline text-[11px] font-bold">Notificaciones</span>
+          <Bell className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${unreadCount > 0 ? 'text-amber-300 animate-bounce' : 'text-amber-300'}`} />
+          <span className="hidden lg:inline text-[11px] font-bold ml-1">Notificaciones</span>
           {unreadCount > 0 && (
-            <span className="bg-rose-600 text-white font-black text-[10px] min-w-[20px] h-5 px-1.5 rounded-full flex items-center justify-center border border-white/70 shadow-md animate-pulse">
+            <span className="absolute -top-1.5 -right-1.5 bg-rose-600 text-white font-black text-[9px] min-w-[16px] h-4 px-1 rounded-full flex items-center justify-center border border-white/80 shadow-md animate-pulse">
               {unreadCount > 99 ? '99+' : unreadCount}
             </span>
           )}
