@@ -5,7 +5,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { Client, CompanyTaxDoc, Quote, WorkOrder } from '../types';
-import { INITIAL_COMPANY_TAX_DOCS, INITIAL_QUOTES, loadFromStorage, saveToStorage } from '../mockData';
+import { INITIAL_COMPANY_TAX_DOCS, loadFromStorage, saveToStorage, getDeletedRecordIds } from '../mockData';
 import {
   fetchQuotesFromSupabase,
   fetchQuotesIIFromSupabase,
@@ -47,8 +47,11 @@ export default function AccountingDashboard({
 
   // Quotes / OCs to Invoice State (merges both Cotizaciones I & Cotizaciones II)
   const [quotes, setQuotes] = useState<Quote[]>(() => {
-    const q1 = loadFromStorage<Quote[]>('mvl_quotes', INITIAL_QUOTES);
-    const q2 = loadFromStorage<Quote[]>('mvl_quotes_ii', []);
+    const deletedIds = getDeletedRecordIds();
+    const isClean = (q: Quote) =>
+      q && q.id && !deletedIds.has(q.id) && (!q.folNum || (!deletedIds.has(q.folNum) && !deletedIds.has('fol_' + q.folNum)));
+    const q1 = loadFromStorage<Quote[]>('mvl_quotes', []).filter(isClean);
+    const q2 = loadFromStorage<Quote[]>('mvl_quotes_ii', []).filter(isClean);
     const map = new Map<string, Quote>();
     [...q1, ...q2].forEach(q => { if (q && q.id) map.set(q.id, q); });
     return Array.from(map.values()).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
@@ -64,6 +67,10 @@ export default function AccountingDashboard({
   // Cloud sync for Quotes (I + II), Tax Docs, and Sent Invoices
   const syncAccountingDataFromCloud = useCallback(async () => {
     try {
+      const deletedIds = getDeletedRecordIds();
+      const isClean = (q: Quote) =>
+        q && q.id && !deletedIds.has(q.id) && (!q.folNum || (!deletedIds.has(q.folNum) && !deletedIds.has('fol_' + q.folNum)));
+
       const [cloudQ1, cloudQ2, cloudTaxDocs, cloudInvoices] = await Promise.all([
         fetchQuotesFromSupabase().catch(() => [] as Quote[]),
         fetchQuotesIIFromSupabase().catch(() => [] as Quote[]),
@@ -71,16 +78,17 @@ export default function AccountingDashboard({
         fetchSentInvoicesFromSupabase().catch(() => [])
       ]);
 
-      if (cloudQ1.length > 0 || cloudQ2.length > 0) {
-        setQuotes(prev => {
-          const map = new Map<string, Quote>();
-          prev.forEach(q => map.set(q.id, q));
-          [...cloudQ1, ...cloudQ2].forEach(cq => {
-            if (cq && cq.id) map.set(cq.id, cq);
-          });
-          return Array.from(map.values()).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+      const filteredQ1 = cloudQ1.filter(isClean);
+      const filteredQ2 = cloudQ2.filter(isClean);
+
+      setQuotes(prev => {
+        const map = new Map<string, Quote>();
+        prev.filter(isClean).forEach(q => map.set(q.id, q));
+        [...filteredQ1, ...filteredQ2].forEach(cq => {
+          if (cq && cq.id && isClean(cq)) map.set(cq.id, cq);
         });
-      }
+        return Array.from(map.values()).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+      });
 
       if (cloudTaxDocs.length > 0) {
         setTaxDocs(prev => {

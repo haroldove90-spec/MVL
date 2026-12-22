@@ -5,7 +5,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { WorkOrder, Staff, Client, Equipment, InventoryItem, Quote, UserAccount } from '../types';
-import { loadFromStorage } from '../mockData';
+import { loadFromStorage, getDeletedRecordIds } from '../mockData';
 import { getCurrentUser } from '../lib/authService';
 import { 
   Calendar, Plus, Clock, FileCheck, CheckCircle2, 
@@ -100,8 +100,11 @@ export default function CoordinatorDashboard({
 
   // Live reactive state for Quote Authorizations & Notifications (zero refresh needed)
   const mergeQuoteSources = useCallback((primary: Quote[], secondary: Quote[]): Quote[] => {
+    const deletedIds = getDeletedRecordIds();
+    const isClean = (q: Quote) =>
+      q && q.id && !deletedIds.has(q.id) && (!q.folNum || (!deletedIds.has(q.folNum) && !deletedIds.has('fol_' + q.folNum)));
     const map = new Map<string, Quote>();
-    [...secondary, ...primary].forEach(q => {
+    [...secondary, ...primary].filter(isClean).forEach(q => {
       if (!q || !q.id) return;
       map.set(q.id, q);
     });
@@ -187,9 +190,13 @@ export default function CoordinatorDashboard({
 
   useEffect(() => {
     const handleQuotesUpdated = (e: Event) => {
-      const custom = e as CustomEvent<{ updatedQuote?: Quote; source?: string }>;
+      const custom = e as CustomEvent<{ updatedQuote?: Quote; deletedQuoteIds?: string[]; deletedFolios?: string[]; source?: string }>;
       if (custom?.detail?.source === 'cloud_sync') {
         return;
+      }
+      if (custom?.detail?.deletedQuoteIds && Array.isArray(custom.detail.deletedQuoteIds)) {
+        const delIds = custom.detail.deletedQuoteIds;
+        setAuthQuotes(prev => prev.filter(item => !delIds.includes(item.id)));
       }
       if (custom?.detail?.updatedQuote) {
         const uq = custom.detail.updatedQuote;

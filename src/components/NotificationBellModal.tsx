@@ -28,7 +28,7 @@ import { fetchQuotesFromSupabase, fetchQuotesIIFromSupabase } from '../lib/dataS
 import { supabase } from '../lib/supabase';
 import { downloadQuoteAsPdf } from '../lib/quotePdfGenerator';
 import { buildQuoteWhatsAppUrl, resolveClientWhatsApp } from '../lib/whatsappShare';
-import { loadFromStorage, saveToStorage } from '../mockData';
+import { loadFromStorage, saveToStorage, getDeletedRecordIds } from '../mockData';
 import { Client, Quote, UserAccount } from '../types';
 import { formatQuoteAuthorizationDateTime } from './QuoteFullDetailModal';
 
@@ -170,10 +170,16 @@ export function NotificationBellModal({
       if (isSyncingRef.current) return;
       isSyncingRef.current = true;
       try {
-        const [q1, q2] = await Promise.all([
+        const deletedIds = getDeletedRecordIds();
+        const isClean = (q: Quote) =>
+          q && q.id && !deletedIds.has(q.id) && (!q.folNum || (!deletedIds.has(q.folNum) && !deletedIds.has('fol_' + q.folNum)));
+
+        const [rawQ1, rawQ2] = await Promise.all([
           fetchQuotesFromSupabase().catch(() => [] as Quote[]),
           fetchQuotesIIFromSupabase().catch(() => [] as Quote[])
         ]);
+        const q1 = rawQ1.filter(isClean);
+        const q2 = rawQ2.filter(isClean);
 
         // Deduplicate by quote ID (prefer quotes_ii when present)
         const combinedMap = new Map<string, Quote>();
@@ -190,7 +196,7 @@ export function NotificationBellModal({
         let anyQuoteCacheChanged = false;
 
         if (q1.length > 0) {
-          const localQ1 = loadFromStorage<Quote[]>('mvl_quotes', []);
+          const localQ1 = loadFromStorage<Quote[]>('mvl_quotes', []).filter(isClean);
           const localMap = new Map(localQ1.map(item => [item.id, item]));
           let changed1 = false;
           q1.forEach(item => {
@@ -200,11 +206,11 @@ export function NotificationBellModal({
           });
           if (changed1) {
             anyQuoteCacheChanged = true;
-            saveToStorage('mvl_quotes', Array.from(localMap.values()));
+            saveToStorage('mvl_quotes', Array.from(localMap.values()).filter(isClean));
           }
         }
         if (q2.length > 0) {
-          const localQ2 = loadFromStorage<Quote[]>('mvl_quotes_ii', []);
+          const localQ2 = loadFromStorage<Quote[]>('mvl_quotes_ii', []).filter(isClean);
           const localMap = new Map(localQ2.map(item => [item.id, item]));
           let changed2 = false;
           q2.forEach(item => {
@@ -214,7 +220,7 @@ export function NotificationBellModal({
           });
           if (changed2) {
             anyQuoteCacheChanged = true;
-            saveToStorage('mvl_quotes_ii', Array.from(localMap.values()));
+            saveToStorage('mvl_quotes_ii', Array.from(localMap.values()).filter(isClean));
           }
         }
 

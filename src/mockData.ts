@@ -2133,11 +2133,23 @@ export const purgeDemoDataAndCleanSystem = (reload: boolean = true): void => {
     localStorage.setItem('mvl_inventory', JSON.stringify([]));
     localStorage.setItem('mvl_expense_control', JSON.stringify([]));
     localStorage.setItem('mvl_quotes', JSON.stringify([]));
+    localStorage.setItem('mvl_quotes_ii', JSON.stringify([]));
     localStorage.setItem('mvl_staff', JSON.stringify(REAL_ADMIN_STAFF));
+
+    // Tombstone all sample quote IDs and folios permanently
+    const demoQuoteIds = ['q1', 'q2', 'q_poliza_sample', 'q_suministro_sample', 'q_ii_1', 'q_ii_2', 'q_ii_3'];
+    const demoFolios = ['COT-2026-001', 'COT-2026-002', '040326GNG', 'M2-1326-GNG', '1325-CKA', 'N-0226-CIK', '1009PQA'];
+    const tombstoneSet = getDeletedRecordIds();
+    demoQuoteIds.forEach(id => tombstoneSet.add(id));
+    demoFolios.forEach(fol => {
+      tombstoneSet.add(fol);
+      tombstoneSet.add('fol_' + fol);
+    });
+    localStorage.setItem('mvl_deleted_record_ids', JSON.stringify(Array.from(tombstoneSet)));
 
     // Remove other sample keys
     const toRemove = [
-      'mvl_deleted_record_ids', 'mvl_historical_expenses', 
+      'mvl_historical_expenses', 
       'mvl_customer_kits', 'mvl_admin_tab', 'mvl_coord_filter'
     ];
     toRemove.forEach(k => localStorage.removeItem(k));
@@ -2182,7 +2194,7 @@ export const loadFromStorage = <T>(key: string, defaultValue: T): T => {
       if (key === 'mvl_staff') {
         return REAL_ADMIN_STAFF as unknown as T;
       }
-      if (['mvl_clients', 'mvl_equipment', 'mvl_work_orders', 'mvl_purchase_orders', 'mvl_inventory', 'mvl_expense_control', 'mvl_quotes'].includes(key)) {
+      if (['mvl_clients', 'mvl_equipment', 'mvl_work_orders', 'mvl_purchase_orders', 'mvl_inventory', 'mvl_expense_control', 'mvl_quotes', 'mvl_quotes_ii'].includes(key)) {
         return [] as unknown as T;
       }
     }
@@ -2191,6 +2203,7 @@ export const loadFromStorage = <T>(key: string, defaultValue: T): T => {
   const isItemActive = (item: any): boolean => {
     if (!item) return false;
     if (item.id && deletedIds.has(item.id)) return false;
+    if (item.folNum && (deletedIds.has(item.folNum) || deletedIds.has('fol_' + item.folNum))) return false;
     if (item.username && (deletedIds.has(item.username) || deletedIds.has('user_' + item.username))) return false;
     if (item.email && deletedIds.has(item.email)) return false;
     if (item.itemCode && (deletedIds.has(item.itemCode) || deletedIds.has('code_' + item.itemCode))) return false;

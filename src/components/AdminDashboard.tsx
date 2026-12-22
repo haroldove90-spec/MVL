@@ -7,7 +7,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Staff, InventoryItem, Client, Equipment, WorkOrder, PurchaseOrder, ExpenseControl, UserAccount, UserRole } from '../types';
 import { supabase } from '../lib/supabase';
 import { 
-  INITIAL_EXPENSE_CONTROL, loadFromStorage, saveToStorage, markRecordAsDeleted, 
+  INITIAL_EXPENSE_CONTROL, loadFromStorage, saveToStorage, markRecordAsDeleted, getDeletedRecordIds,
   clearSystemCache, purgeDemoDataAndCleanSystem, isCleanProductionMode 
 } from '../mockData';
 import {
@@ -132,14 +132,18 @@ export default function AdminDashboard({
   const refreshAuthQuotes = async (silent = false) => {
     if (!silent) setIsLoadingAuthQuotes(true);
     try {
+      const deletedIds = getDeletedRecordIds();
+      const isClean = (q: Quote) =>
+        q && q.id && !deletedIds.has(q.id) && (!q.folNum || (!deletedIds.has(q.folNum) && !deletedIds.has('fol_' + q.folNum)));
+
       const [c1, c2] = await Promise.all([
         fetchQuotesFromSupabase().catch(() => [] as Quote[]),
         fetchQuotesIIFromSupabase().catch(() => [] as Quote[])
       ]);
-      const local1 = loadFromStorage<Quote[]>('mvl_quotes', []);
-      const local2 = loadFromStorage<Quote[]>('mvl_quotes_ii', []);
+      const local1 = loadFromStorage<Quote[]>('mvl_quotes', []).filter(isClean);
+      const local2 = loadFromStorage<Quote[]>('mvl_quotes_ii', []).filter(isClean);
       const combined = new Map<string, Quote>();
-      [...local1, ...local2, ...c1, ...c2].forEach(q => {
+      [...local1, ...local2, ...c1, ...c2].filter(isClean).forEach(q => {
         if (q && q.id) combined.set(q.id, q);
       });
       setCloudAuthQuotes(Array.from(combined.values()));
@@ -1348,12 +1352,15 @@ export default function AdminDashboard({
 
       {/* LIVE PENDING QUOTE AUTHORIZATIONS BANNER (Visible across Admin tabs so Admin never misses a new quote from Sales) */}
       {(() => {
-        const localQ1 = loadFromStorage<Quote[]>('mvl_quotes', []);
-        const localQ2 = loadFromStorage<Quote[]>('mvl_quotes_ii', []);
+        const deletedIds = getDeletedRecordIds();
+        const isClean = (q: Quote) =>
+          q && q.id && !deletedIds.has(q.id) && (!q.folNum || (!deletedIds.has(q.folNum) && !deletedIds.has('fol_' + q.folNum)));
+        const localQ1 = loadFromStorage<Quote[]>('mvl_quotes', []).filter(isClean);
+        const localQ2 = loadFromStorage<Quote[]>('mvl_quotes_ii', []).filter(isClean);
         const mergedMap = new Map<string, Quote>();
         localQ1.forEach(q => q?.id && mergedMap.set(q.id, q));
         localQ2.forEach(q => q?.id && mergedMap.set(q.id, q));
-        cloudAuthQuotes.forEach(cq => {
+        cloudAuthQuotes.filter(isClean).forEach(cq => {
           if (!cq?.id) return;
           const existing = mergedMap.get(cq.id);
           mergedMap.set(cq.id, existing ? { ...existing, ...cq } : cq);
@@ -1405,106 +1412,7 @@ export default function AdminDashboard({
         );
       })()}
 
-      {/* EXCLUSIVE ADMIN ROLE NAVIGATION PANEL */}
-      {onSwitchRole && (
-        <div className="bg-gradient-to-r from-slate-900 via-[#1e1e1f] to-[#282829] text-white p-3.5 sm:p-5 rounded-2xl border border-slate-700/70 shadow-lg w-full max-w-full overflow-hidden min-w-0">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3.5 pb-3 border-b border-slate-700/60">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-lg bg-[#0196C1]/20 border border-[#0196C1]/40 flex items-center justify-center text-[#0196C1] shrink-0">
-                <Compass className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <h3 className="text-xs sm:text-sm font-black text-white uppercase tracking-wider flex items-center gap-2 flex-wrap">
-                  <span>Navegación Global Multi-Rol</span>
-                  <span className="text-[9px] px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 border border-amber-400/40 font-bold normal-case">
-                    Exclusivo Administrador
-                  </span>
-                </h3>
-                <p className="text-[11px] text-slate-400">
-                  Como administrador tienes permiso total para ingresar y operar como cualquier rol del sistema:
-                </p>
-              </div>
-            </div>
-            <span className="text-[10px] font-mono text-slate-400 hidden sm:block">
-              Rol actual: <strong className="text-[#0196C1]">Administrador / Socios</strong>
-            </span>
-          </div>
 
-          <div className="grid grid-cols-1 min-[480px]:grid-cols-2 md:grid-cols-4 gap-2.5 w-full min-w-0">
-            {/* 1. Coordinador / Ventas */}
-            <button
-              type="button"
-              onClick={() => onSwitchRole('coordinator')}
-              className="flex items-start gap-2.5 p-3 rounded-xl bg-white/5 hover:bg-sky-500/15 border border-white/10 hover:border-sky-400/40 transition-all text-left cursor-pointer group hover:scale-[1.01]"
-            >
-              <div className="w-8 h-8 rounded-lg bg-sky-500/20 text-sky-400 flex items-center justify-center shrink-0 group-hover:bg-sky-500 group-hover:text-white transition-colors">
-                <UserCheck className="w-4 h-4" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-white group-hover:text-sky-300 truncate">Ventas / Coordinación</span>
-                  <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-sky-300 group-hover:translate-x-0.5 transition-transform" />
-                </div>
-                <p className="text-[10px] text-slate-400 leading-tight mt-0.5">Cotizaciones, OTs y Kits</p>
-              </div>
-            </button>
-
-            {/* 2. Contabilidad & SAT */}
-            <button
-              type="button"
-              onClick={() => onSwitchRole('accounting')}
-              className="flex items-start gap-2.5 p-3 rounded-xl bg-white/5 hover:bg-emerald-500/15 border border-white/10 hover:border-emerald-400/40 transition-all text-left cursor-pointer group hover:scale-[1.01]"
-            >
-              <div className="w-8 h-8 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0 group-hover:bg-emerald-500 group-hover:text-white transition-colors">
-                <FileCheck className="w-4 h-4" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-white group-hover:text-emerald-300 truncate">Contabilidad & SAT</span>
-                  <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-emerald-300 group-hover:translate-x-0.5 transition-transform" />
-                </div>
-                <p className="text-[10px] text-slate-400 leading-tight mt-0.5">Facturación, CSF y Crédito</p>
-              </div>
-            </button>
-
-            {/* 3. Técnico / Campo */}
-            <button
-              type="button"
-              onClick={() => onSwitchRole('technician')}
-              className="flex items-start gap-2.5 p-3 rounded-xl bg-white/5 hover:bg-amber-500/15 border border-white/10 hover:border-amber-400/40 transition-all text-left cursor-pointer group hover:scale-[1.01]"
-            >
-              <div className="w-8 h-8 rounded-lg bg-amber-500/20 text-amber-400 flex items-center justify-center shrink-0 group-hover:bg-amber-500 group-hover:text-white transition-colors">
-                <Wrench className="w-4 h-4" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-white group-hover:text-amber-300 truncate">Técnico / Campo</span>
-                  <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-amber-300 group-hover:translate-x-0.5 transition-transform" />
-                </div>
-                <p className="text-[10px] text-slate-400 leading-tight mt-0.5">Agenda, Checklist y Reporte</p>
-              </div>
-            </button>
-
-            {/* 4. Portal Cliente Industrial */}
-            <button
-              type="button"
-              onClick={() => onSwitchRole('client')}
-              className="flex items-start gap-2.5 p-3 rounded-xl bg-white/5 hover:bg-violet-500/15 border border-white/10 hover:border-violet-400/40 transition-all text-left cursor-pointer group hover:scale-[1.01]"
-            >
-              <div className="w-8 h-8 rounded-lg bg-violet-500/20 text-violet-400 flex items-center justify-center shrink-0 group-hover:bg-violet-500 group-hover:text-white transition-colors">
-                <Building2 className="w-4 h-4" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-white group-hover:text-violet-300 truncate">Cliente Industrial</span>
-                  <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-violet-300 group-hover:translate-x-0.5 transition-transform" />
-                </div>
-                <p className="text-[10px] text-slate-400 leading-tight mt-0.5">Mis Equipos, IoT y Fallas</p>
-              </div>
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* --- Tab: Autorización de Cotizaciones --- */}
       {activeTab === 'quote_authorizations' && (

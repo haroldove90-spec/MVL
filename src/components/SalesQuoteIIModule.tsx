@@ -6,7 +6,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Client, Equipment, InventoryItem, Quote, QuoteItem, Staff, WorkOrder, IssuerPartner, UserAccount, CustomerKitItem } from '../types';
-import { INITIAL_ISSUER_PARTNERS, INITIAL_CUSTOMER_KITS, loadFromStorage, saveToStorage } from '../mockData';
+import { INITIAL_ISSUER_PARTNERS, INITIAL_CUSTOMER_KITS, loadFromStorage, saveToStorage, getDeletedRecordIds } from '../mockData';
 import {
   persistQuoteIIToSupabase,
   fetchQuotesFromSupabase,
@@ -285,117 +285,13 @@ export default function SalesQuoteIIModule({
 
   // Quotes state (merges quotes_ii + legacy quotes in list_only Historial mode)
   const [quotes, setQuotes] = useState<Quote[]>(() => {
-    const storedII = loadFromStorage<Quote[]>('mvl_quotes_ii', [
-      {
-        id: 'q_ii_1',
-        folNum: '1325-CKA',
-        clientId: clients[0]?.id || 'c1',
-        clientName: clients[0]?.name || 'CIKAUTXO DE MEXICO SA DE CV',
-        date: '2025-02-13',
-        validUntil: '2025-03-13',
-        concept: 'Servicio preventivo de 6000 horas compresor GA75 FF API 624537',
-        subtotal: 16911.58,
-        tax: 2705.85,
-        total: 19617.43,
-        currency: 'MXN',
-        status: 'autorizada',
-        quoteCategory: 'standard',
-        agentName: 'Ing. Víctor Ramírez',
-        plantName: 'Aldama',
-        clientRfc: 'CIK010101XXX',
-        contactName: 'Ricardo Escalera',
-        contactEmail: 'rescaler@cikautxo.com',
-        deliveryLeadTime: 'De 3 semanas puestas en León Gto',
-        commercialConditions: '30 días de crédito. Vigencia de 30 días.',
-        scopeNotes: '• Servicios de 6,000 horas de trabajo para compresor ATLAS COPCO\n• Los servicios incluyen las refacciones en esta cotización\n• Las refacciones se encontrarán disponibles antes de la realización del servicio.',
-        itemsTable: [
-          { partida: 1, description: 'KIT DE FILTROS OIL/AIR', brand: 'Atlas Copco', quantity: 1, unit: 'KIT', partNumber: '1837028972', catalogPrice: 11815.58, total: 11815.58, deliveryTime: '3 semanas' },
-          { partida: 2, description: 'SERVICIO DE MANTENIMIENTO PREVENTIVO 6K', brand: 'MVL', quantity: 1, unit: 'MDO', partNumber: 'MDO_6K', catalogPrice: 5096.00, total: 5096.00, deliveryTime: 'Inmediata' }
-        ]
-      },
-      {
-        id: 'q_ii_2',
-        folNum: 'N-0226-CIK',
-        clientId: clients[0]?.id || 'c1',
-        clientName: clients[0]?.name || 'CIKAUTXO ALDAMA',
-        date: '2026-11-02',
-        validUntil: '2026-12-02',
-        concept: 'Mantenimiento preventivo a compresor GA75 API 624537 (4000 Horas)',
-        subtotal: 44320.00,
-        tax: 7091.20,
-        total: 51411.20,
-        currency: 'MXN',
-        status: 'pendiente_revision',
-        quoteCategory: 'standard',
-        agentName: 'Ing. Víctor Ramírez',
-        plantName: 'Blvd Hermanos Aldama',
-        clientRfc: 'CIK010101XXX',
-        contactName: 'Ricardo Escalera',
-        deliveryLeadTime: '4 a 6 semanas',
-        commercialConditions: '50% anticipo para iniciar y 50% al término de la instalación y puesta en marcha.',
-        scopeNotes: '• Mantenimiento preventivo 4,000 horas con termostato, filtros y separador.\n• Instalación de ducto cuadrado con suministro de material.',
-        itemsTable: [
-          { partida: 1, description: 'THERMOSTAT KIT 40 DEGREE', brand: 'Atlas Copco', quantity: 1, unit: 'pza', partNumber: '2901161600', catalogPrice: 2220.00, total: 2220.00, deliveryTime: '4 semanas' },
-          { partida: 2, description: 'OIL FILTERS KIT', brand: 'Atlas Copco', quantity: 1, unit: 'pza', partNumber: '1837028972', catalogPrice: 5500.00, total: 5500.00, deliveryTime: '4 semanas' },
-          { partida: 3, description: 'AIR FILTERS KIT', brand: 'Atlas Copco', quantity: 1, unit: 'pza', partNumber: '1837028955', catalogPrice: 6620.00, total: 6620.00, deliveryTime: '4 semanas' },
-          { partida: 4, description: 'OIL SEPARATOR KIT', brand: 'Atlas Copco', quantity: 1, unit: 'pza', partNumber: '1837028964', catalogPrice: 19780.00, total: 19780.00, deliveryTime: '4 semanas' },
-          { partida: 5, description: 'MANO DE OBRA CALIFICADA', brand: 'MVL', quantity: 1, unit: 'servicio', partNumber: 'MDO_8', catalogPrice: 10200.00, total: 10200.00, deliveryTime: '4 semanas' }
-        ]
-      },
-      {
-        id: 'q_ii_3',
-        folNum: '1009PQA',
-        clientId: clients[1]?.id || clients[0]?.id || 'c2',
-        clientName: 'PIQUA (Sergio Pacheco)',
-        date: '2026-09-10',
-        validUntil: '2026-10-10',
-        concept: 'COTIZACION DE MANTENIMIENTO DE EMERGENCIA PARA MOTOR GARDNER DENVER DE 50 HP230/460V 60HZ',
-        subtotal: 23970.00,
-        tax: 3835.20,
-        total: 27805.20,
-        currency: 'MXN',
-        status: 'autorizada',
-        quoteCategory: 'personalizado',
-        agentName: 'Ing. Víctor Ramírez',
-        plantName: 'Silao, Gto (Cto San Roque Pte 265)',
-        clientRfc: 'PIQ020202XXX',
-        contactName: 'Sergio Pacheco',
-        contactEmail: 'sergiop@industryproductsco.com',
-        deliveryLeadTime: '1 SEMANA (DDP León, Gto)',
-        commercialConditions: '15 días de crédito a partir de la fecha de Orden de compra.',
-        scopeNotes: '• Recoger y entregar equipo en planta\n• Desensamble y diagnóstico electromecánico\n• Ajuste a estátor con dieléctrico a alta presión (ss-25), horneado y barnizado\n• Suministro y colocación de 2 rodamientos por medio inductivo\n• Pruebas finales y pintura anticorrosiva',
-        itemsTable: [
-          { partida: 1, description: 'MANTENIMIENTO DE EMERGENCIA PARA MOTOR GARDNER DENVER DE 50 HP230/460V 60HZ', brand: 'Gardner Denver / MVL', quantity: 1, unit: 'servicio', partNumber: 'GD-50HP', catalogPrice: 23970.00, total: 23970.00, deliveryTime: '1 semana' }
-        ]
-      },
-      {
-        id: 'q_ii_4',
-        folNum: '2807PQA',
-        clientId: clients[1]?.id || clients[0]?.id || 'c2',
-        clientName: 'PIQUA (Sergio Pacheco)',
-        date: '2026-07-28',
-        validUntil: '2026-08-28',
-        concept: 'Cotización de Remplazo de pantalla LCD para modulo DELCOS XL-L',
-        subtotal: 13500.00,
-        tax: 2160.00,
-        total: 15660.00,
-        currency: 'MXN',
-        status: 'autorizada',
-        quoteCategory: 'personalizado',
-        agentName: 'Ing. Víctor Ramírez',
-        plantName: 'Silao, Gto',
-        clientRfc: 'PIQ020202XXX',
-        contactName: 'Sergio Pacheco',
-        deliveryLeadTime: 'De 2-3 semanas contando el dia 1 a partir de la Orden de Compra',
-        commercialConditions: '30 días de crédito a partir de la fecha de Orden de compra.',
-        scopeNotes: '• Desarme con equipo antiestático\n• Retiro y desconexión de pantalla LCD dañada\n• Limpieza de panel y rearme\n• Pruebas de funcionamiento de pantalla y tablero eléctrico',
-        itemsTable: [
-          { partida: 1, description: 'Remplazo de pantalla LCD para modulo DELCOS XL-L', brand: 'Atlas Copco / Delcos', quantity: 1, unit: 'pza', partNumber: 'DELCOS-LCD', catalogPrice: 13500.00, total: 13500.00, deliveryTime: '2-3 semanas' }
-        ]
-      }
-    ]);
+    const deletedIds = getDeletedRecordIds();
+    const isClean = (q: Quote) =>
+      q && q.id && !deletedIds.has(q.id) && (!q.folNum || (!deletedIds.has(q.folNum) && !deletedIds.has('fol_' + q.folNum)));
+
+    const storedII = loadFromStorage<Quote[]>('mvl_quotes_ii', []).filter(isClean);
     if (mode === 'list_only') {
-      const storedLegacy = loadFromStorage<Quote[]>('mvl_quotes', []);
+      const storedLegacy = loadFromStorage<Quote[]>('mvl_quotes', []).filter(isClean);
       const map = new Map<string, Quote>();
       storedLegacy.forEach(q => q?.id && map.set(q.id, q));
       storedII.forEach(q => q?.id && map.set(q.id, q));
@@ -413,21 +309,25 @@ export default function SalesQuoteIIModule({
   const handleRefreshQuotesFromCloud = async () => {
     setIsRefreshingQuotes(true);
     try {
+      const deletedIds = getDeletedRecordIds();
+      const isClean = (q: Quote) =>
+        q && q.id && !deletedIds.has(q.id) && (!q.folNum || (!deletedIds.has(q.folNum) && !deletedIds.has('fol_' + q.folNum)));
+
       const [cloudQuotesII, cloudQuotesLegacy] = await Promise.all([
         fetchQuotesIIFromSupabase().catch(() => [] as Quote[]),
         mode === 'list_only' ? fetchQuotesFromSupabase().catch(() => [] as Quote[]) : Promise.resolve([] as Quote[])
       ]);
-      const localII = loadFromStorage<Quote[]>('mvl_quotes_ii', []);
-      const localLegacy = mode === 'list_only' ? loadFromStorage<Quote[]>('mvl_quotes', []) : [];
-      const combinedCloud = [...cloudQuotesLegacy, ...cloudQuotesII];
+      const localII = loadFromStorage<Quote[]>('mvl_quotes_ii', []).filter(isClean);
+      const localLegacy = mode === 'list_only' ? loadFromStorage<Quote[]>('mvl_quotes', []).filter(isClean) : [];
+      const combinedCloud = [...cloudQuotesLegacy, ...cloudQuotesII].filter(isClean);
 
       setQuotes(prev => {
         const map = new Map<string, Quote>();
-        [...localLegacy, ...localII, ...prev].forEach(q => {
+        [...localLegacy, ...localII, ...prev].filter(isClean).forEach(q => {
           if (q && q.id) map.set(q.id, q);
         });
         for (const cq of combinedCloud) {
-          if (!cq || !cq.id) continue;
+          if (!cq || !cq.id || !isClean(cq)) continue;
           const existing = map.get(cq.id);
           map.set(cq.id, existing ? {
             ...existing,
@@ -437,7 +337,7 @@ export default function SalesQuoteIIModule({
             corporateSignature: cq.corporateSignature || existing.corporateSignature
           } : cq);
         }
-        const merged = sortQuotesNewestFirst(Array.from(map.values()));
+        const merged = sortQuotesNewestFirst(Array.from(map.values()).filter(isClean));
         if (mode !== 'list_only') {
           saveToStorage('mvl_quotes_ii', merged);
         } else {

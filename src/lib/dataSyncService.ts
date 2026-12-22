@@ -736,6 +736,7 @@ function packCorporateSignatureWithMeta(q: Quote): any {
 
 export async function fetchQuotesFromSupabase(): Promise<Quote[]> {
   try {
+    const deletedIds = getDeletedRecordIds();
     const { data, error } = await supabase
       .from('quotes')
       .select('*')
@@ -743,11 +744,16 @@ export async function fetchQuotesFromSupabase(): Promise<Quote[]> {
 
     if (error) {
       console.warn('[dataSync] Error fetching quotes:', error.message);
-      return loadFromStorage<Quote[]>('mvl_quotes', INITIAL_QUOTES);
+      return loadFromStorage<Quote[]>('mvl_quotes', []).filter(
+        q => !deletedIds.has(q.id) && (!q.folNum || (!deletedIds.has(q.folNum) && !deletedIds.has('fol_' + q.folNum)))
+      );
     }
 
     if (data && data.length > 0) {
-      const mapped: Quote[] = data.map(row => {
+      const activeRows = data.filter(
+        row => !deletedIds.has(row.id) && (!row.fol_num || (!deletedIds.has(row.fol_num) && !deletedIds.has('fol_' + row.fol_num)))
+      );
+      const mapped: Quote[] = activeRows.map(row => {
         const parsedItems = Array.isArray(row.items_table) && row.items_table.length > 0
           ? row.items_table
           : (Array.isArray(row.items) ? row.items : []);
@@ -804,15 +810,21 @@ export async function fetchQuotesFromSupabase(): Promise<Quote[]> {
       return mapped;
     }
 
-    return loadFromStorage<Quote[]>('mvl_quotes', INITIAL_QUOTES);
+    return loadFromStorage<Quote[]>('mvl_quotes', []).filter(
+      q => !deletedIds.has(q.id) && (!q.folNum || (!deletedIds.has(q.folNum) && !deletedIds.has('fol_' + q.folNum)))
+    );
   } catch (err) {
     console.warn('[dataSync] Exception syncing quotes:', err);
-    return loadFromStorage<Quote[]>('mvl_quotes', INITIAL_QUOTES);
+    const deletedIds = getDeletedRecordIds();
+    return loadFromStorage<Quote[]>('mvl_quotes', []).filter(
+      q => !deletedIds.has(q.id) && (!q.folNum || (!deletedIds.has(q.folNum) && !deletedIds.has('fol_' + q.folNum)))
+    );
   }
 }
 
 export async function fetchQuotesIIFromSupabase(): Promise<Quote[]> {
   try {
+    const deletedIds = getDeletedRecordIds();
     const { data, error } = await supabase
       .from('quotes_ii')
       .select('*')
@@ -820,11 +832,16 @@ export async function fetchQuotesIIFromSupabase(): Promise<Quote[]> {
 
     if (error) {
       console.warn('[dataSync] Error fetching quotes_ii:', error.message);
-      return loadFromStorage<Quote[]>('mvl_quotes_ii', []);
+      return loadFromStorage<Quote[]>('mvl_quotes_ii', []).filter(
+        q => !deletedIds.has(q.id) && (!q.folNum || (!deletedIds.has(q.folNum) && !deletedIds.has('fol_' + q.folNum)))
+      );
     }
 
     if (data && data.length > 0) {
-      return data.map(row => {
+      const activeRows = data.filter(
+        row => !deletedIds.has(row.id) && (!row.fol_num || (!deletedIds.has(row.fol_num) && !deletedIds.has('fol_' + row.fol_num)))
+      );
+      return activeRows.map(row => {
         const parsedItems = Array.isArray(row.items_table) ? row.items_table : [];
         const { signature, meta } = unpackCorporateSignatureAndMeta(row.corporate_signature);
         const resolvedAddress = row.plant_address || meta?.clientAddress || '';
@@ -877,10 +894,15 @@ export async function fetchQuotesIIFromSupabase(): Promise<Quote[]> {
       });
     }
 
-    return loadFromStorage<Quote[]>('mvl_quotes_ii', []);
+    return loadFromStorage<Quote[]>('mvl_quotes_ii', []).filter(
+      q => !deletedIds.has(q.id) && (!q.folNum || (!deletedIds.has(q.folNum) && !deletedIds.has('fol_' + q.folNum)))
+    );
   } catch (err) {
     console.warn('[dataSync] Exception syncing quotes_ii:', err);
-    return loadFromStorage<Quote[]>('mvl_quotes_ii', []);
+    const deletedIds = getDeletedRecordIds();
+    return loadFromStorage<Quote[]>('mvl_quotes_ii', []).filter(
+      q => !deletedIds.has(q.id) && (!q.folNum || (!deletedIds.has(q.folNum) && !deletedIds.has('fol_' + q.folNum)))
+    );
   }
 }
 
@@ -961,6 +983,14 @@ export async function deleteQuotesFromSupabase(
       }
     }
 
+    // 2b. Delete associated notifications from Supabase
+    if (ids.length > 0) {
+      await supabase.from('notifications').delete().in('quote_id', ids);
+    }
+    if (folNums.length > 0) {
+      await supabase.from('notifications').delete().in('quote_fol_num', folNums);
+    }
+
     // 3. Clean up localStorage for both tables
     const filterOutQuotes = (list: Quote[]) =>
       list.filter(q => !ids.includes(q.id) && (!q.folNum || !folNums.includes(q.folNum)));
@@ -971,8 +1001,12 @@ export async function deleteQuotesFromSupabase(
     const currentQ2 = loadFromStorage<Quote[]>('mvl_quotes_ii', []);
     saveToStorage('mvl_quotes_ii', filterOutQuotes(currentQ2));
 
-    // Register deleted IDs to prevent reviving from cache
+    // Register deleted IDs and folios to prevent reviving from cache or other tabs
     ids.forEach(id => markRecordAsDeleted(id));
+    folNums.forEach(f => {
+      markRecordAsDeleted(f);
+      markRecordAsDeleted('fol_' + f);
+    });
 
     // 4. Notify all listening components and open tabs
     window.dispatchEvent(
@@ -1393,14 +1427,27 @@ export async function fetchSupabaseQuotesCount(): Promise<{ quotesCount: number;
  */
 export async function syncAllQuotesToSupabase(): Promise<{ totalLocal: number; synced: number; errorCount: number }> {
   try {
-    const q1 = loadFromStorage<Quote[]>('mvl_quotes', INITIAL_QUOTES);
+    const deletedIds = getDeletedRecordIds();
+    const q1 = loadFromStorage<Quote[]>('mvl_quotes', []);
     const q2 = loadFromStorage<Quote[]>('mvl_quotes_ii', []);
     const map = new Map<string, Quote>();
-    INITIAL_QUOTES.forEach(q => q?.id && map.set(q.id, q));
-    q1.forEach(q => q?.id && map.set(q.id, q));
-    q2.forEach(q => q?.id && map.set(q.id, q));
+
+    q1.forEach(q => {
+      if (q?.id && !deletedIds.has(q.id) && (!q.folNum || (!deletedIds.has(q.folNum) && !deletedIds.has('fol_' + q.folNum)))) {
+        map.set(q.id, q);
+      }
+    });
+    q2.forEach(q => {
+      if (q?.id && !deletedIds.has(q.id) && (!q.folNum || (!deletedIds.has(q.folNum) && !deletedIds.has('fol_' + q.folNum)))) {
+        map.set(q.id, q);
+      }
+    });
 
     const allQuotes = Array.from(map.values());
+    if (allQuotes.length === 0) {
+      return { totalLocal: 0, synced: 0, errorCount: 0 };
+    }
+
     let synced = 0;
     let errorCount = 0;
 

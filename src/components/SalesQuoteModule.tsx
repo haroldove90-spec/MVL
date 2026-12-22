@@ -5,7 +5,7 @@
 
 import React, { useState, useMemo, useEffect } from 'react';
 import { Client, Equipment, InventoryItem, Quote, QuoteItem, Staff, WorkOrder, IssuerPartner, CustomerKitItem, UserAccount } from '../types';
-import { INITIAL_QUOTES, INITIAL_ISSUER_PARTNERS, INITIAL_CUSTOMER_KITS, loadFromStorage, saveToStorage } from '../mockData';
+import { INITIAL_ISSUER_PARTNERS, INITIAL_CUSTOMER_KITS, loadFromStorage, saveToStorage, getDeletedRecordIds } from '../mockData';
 import {
   persistClientToSupabase,
   persistEquipmentToSupabase,
@@ -320,9 +320,12 @@ export default function SalesQuoteModule({
     ? normalizeUserRole(propActiveRole || loadFromStorage<string>('mvl_active_role', 'admin'))
     : normalizeUserRole(activeLoggedUser?.role);
   const isAdminUser = isLoggedAccountAdmin && effectivePanelRole === 'admin';
-  const [quotes, setQuotes] = useState<Quote[]>(() =>
-    loadFromStorage<Quote[]>('mvl_quotes', INITIAL_QUOTES)
-  );
+  const [quotes, setQuotes] = useState<Quote[]>(() => {
+    const deletedIds = getDeletedRecordIds();
+    return loadFromStorage<Quote[]>('mvl_quotes', []).filter(
+      q => q && q.id && !deletedIds.has(q.id) && (!q.folNum || (!deletedIds.has(q.folNum) && !deletedIds.has('fol_' + q.folNum)))
+    );
+  });
   const [isRefreshingQuotes, setIsRefreshingQuotes] = useState(false);
   const [inlineSaveToast, setInlineSaveToast] = useState<string | null>(null);
   const [customCatalogOptions, setCustomCatalogOptions] = useState<CustomCatalogOption[]>(() =>

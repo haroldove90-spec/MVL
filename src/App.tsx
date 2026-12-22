@@ -258,16 +258,8 @@ export default function App() {
             setPurchaseOrders(cloudPurchaseOrders);
           }
 
-          // Initial check and synchronization of quotes with Supabase
-          fetchSupabaseQuotesCount().then(({ total }) => {
-            if (total === 0) {
-              syncAllQuotesToSupabase().then(res => {
-                if (res.synced > 0) {
-                  window.dispatchEvent(new CustomEvent('mvl:quotes-updated', { detail: { source: 'initial_sync' } }));
-                }
-              });
-            }
-          }).catch(() => {});
+          // Quotes count verification (no auto-reseeding so deleted quotes remain permanently deleted)
+          fetchSupabaseQuotesCount().catch(() => {});
         }
       } catch (e) {
         console.warn('Initial cloud sync notice:', e);
