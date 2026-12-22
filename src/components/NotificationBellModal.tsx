@@ -7,7 +7,8 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Bell, Check, CheckCheck, X, FileText, ShieldCheck, Clock,
-  Sparkles, Download, MessageSquare, ArrowRight, Volume2, Phone
+  Sparkles, Download, MessageSquare, ArrowRight, Volume2, Phone,
+  CheckCircle2, FileCheck
 } from 'lucide-react';
 import {
   AppNotification,
@@ -584,6 +585,8 @@ export function NotificationBellModal({
               className={`p-5 text-white flex items-start justify-between gap-3 ${
                 activePopup.type === 'quote_authorized'
                   ? 'bg-gradient-to-r from-emerald-600 to-teal-600'
+                  : activePopup.type === 'quote_saved'
+                  ? 'bg-gradient-to-r from-[#0196C1] to-teal-600'
                   : activePopup.type === 'quote_pending'
                   ? 'bg-gradient-to-r from-amber-500 to-orange-600'
                   : 'bg-gradient-to-r from-[#0196C1] to-[#017fa4]'
@@ -593,6 +596,8 @@ export function NotificationBellModal({
                 <div className="w-11 h-11 rounded-2xl bg-white/20 flex items-center justify-center shrink-0 shadow-inner">
                   {activePopup.type === 'quote_authorized' ? (
                     <ShieldCheck className="w-6 h-6 text-white" />
+                  ) : activePopup.type === 'quote_saved' ? (
+                    <FileCheck className="w-6 h-6 text-white" />
                   ) : activePopup.type === 'quote_pending' ? (
                     <Clock className="w-6 h-6 text-white" />
                   ) : (
@@ -604,6 +609,8 @@ export function NotificationBellModal({
                     <Volume2 className="w-3 h-3" />
                     {activePopup.type === 'quote_authorized'
                       ? 'Autorización Aprobada'
+                      : activePopup.type === 'quote_saved'
+                      ? 'Cotización Registrada'
                       : activePopup.type === 'quote_pending'
                       ? 'Autorización Requerida'
                       : 'Notificación del Sistema'}
@@ -795,12 +802,20 @@ export function NotificationBellModal({
                       className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
                         n.type === 'quote_authorized'
                           ? 'bg-emerald-100 text-emerald-700'
+                          : n.type === 'quote_saved'
+                          ? 'bg-sky-100 text-[#0196C1]'
                           : n.type === 'quote_pending'
                           ? 'bg-amber-100 text-amber-700'
-                          : 'bg-sky-100 text-[#0196C1]'
+                          : 'bg-slate-100 text-slate-700'
                       }`}
                     >
-                      <FileText className="w-4 h-4" />
+                      {n.type === 'quote_authorized' ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                      ) : n.type === 'quote_saved' ? (
+                        <FileCheck className="w-4 h-4 text-[#0196C1]" />
+                      ) : (
+                        <FileText className="w-4 h-4" />
+                      )}
                     </div>
 
                     <div className="min-w-0 flex-1 space-y-1">

@@ -10,6 +10,13 @@
   --color-accent-glow: rgba(1, 150, 193, 0.1);
 }
 
+html, body, #root {
+  width: 100%;
+  max-width: 100vw;
+  overflow-x: hidden;
+  box-sizing: border-box;
+}
+
 body {
   background-color: #F8FAFB;
   font-family: var(--font-sans);

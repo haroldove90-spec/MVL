@@ -167,13 +167,12 @@ export default function CoordinatorDashboard({
       const localQ1 = loadFromStorage<Quote[]>('mvl_quotes', []);
       const localQ2 = loadFromStorage<Quote[]>('mvl_quotes_ii', []);
       const [cloudQ1, cloudQ2] = await Promise.all([
-        fetchQuotesFromSupabase().catch(() => null),
-        fetchQuotesIIFromSupabase().catch(() => null),
+        fetchQuotesFromSupabase().catch(() => [] as Quote[]),
+        fetchQuotesIIFromSupabase().catch(() => [] as Quote[]),
       ]);
-      const combined = mergeQuoteSources(
-        [...(cloudQ2 || localQ2)],
-        [...(cloudQ1 || localQ1)]
-      );
+      const allCloud = [...(cloudQ2 || []), ...(cloudQ1 || [])];
+      const allLocal = [...localQ2, ...localQ1];
+      const combined = mergeQuoteSources(allCloud, allLocal);
       setAuthQuotes(prev => (areQuotesEqual(prev, combined) ? prev : combined));
       setInspectingAuthQuote(prev => {
         if (!prev) return null;
@@ -730,18 +729,18 @@ export default function CoordinatorDashboard({
     };
 
     return (
-      <div className="bg-white p-6 rounded-2xl border border-slate-200/90 shadow-xs space-y-5 text-left">
+      <div className="bg-white p-3.5 sm:p-6 rounded-2xl border border-slate-200/90 shadow-xs space-y-5 text-left w-full max-w-full overflow-x-hidden">
         {/* Module Header */}
         <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 pb-4 border-b border-slate-100">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <span className="text-[10px] font-black uppercase text-amber-600 tracking-wider">Módulo de Seguimiento y Autorizaciones</span>
               <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                 En tiempo real
               </span>
             </div>
-            <h2 className="text-xl font-black text-slate-800 mt-0.5">Estatus de Cotizaciones y Notificaciones</h2>
+            <h2 className="text-lg sm:text-xl font-black text-slate-800 mt-0.5">Estatus de Cotizaciones y Notificaciones</h2>
             <p className="text-xs text-slate-500">
               Monitorea tus cotizaciones autorizadas y pendientes por Dirección, descarga PDFs oficiales, envía por WhatsApp y consulta directamente el historial de notificaciones.
             </p>
@@ -773,7 +772,7 @@ export default function CoordinatorDashboard({
         </div>
 
         {/* Primary View Switcher Tabs: Cotizaciones vs Notificaciones */}
-        <div className="flex border-b border-slate-200 gap-2">
+        <div className="flex border-b border-slate-200 gap-2 overflow-x-auto no-scrollbar w-full max-w-full pb-1">
           <button
             type="button"
             onClick={() => {
@@ -1129,12 +1128,16 @@ export default function CoordinatorDashboard({
                       <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
                         isAuthNotif
                           ? 'bg-emerald-100 text-emerald-700'
+                          : n.type === 'quote_saved'
+                          ? 'bg-sky-100 text-[#0196C1]'
                           : n.type === 'quote_pending'
                           ? 'bg-amber-100 text-amber-700'
-                          : 'bg-sky-100 text-[#0196C1]'
+                          : 'bg-slate-100 text-slate-700'
                       }`}>
                         {isAuthNotif ? (
                           <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+                        ) : n.type === 'quote_saved' ? (
+                          <FileCheck className="w-5 h-5 text-[#0196C1]" />
                         ) : (
                           <FileText className="w-5 h-5" />
                         )}

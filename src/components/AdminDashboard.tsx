@@ -136,8 +136,10 @@ export default function AdminDashboard({
         fetchQuotesFromSupabase().catch(() => [] as Quote[]),
         fetchQuotesIIFromSupabase().catch(() => [] as Quote[])
       ]);
+      const local1 = loadFromStorage<Quote[]>('mvl_quotes', []);
+      const local2 = loadFromStorage<Quote[]>('mvl_quotes_ii', []);
       const combined = new Map<string, Quote>();
-      [...c1, ...c2].forEach(q => {
+      [...local1, ...local2, ...c1, ...c2].forEach(q => {
         if (q && q.id) combined.set(q.id, q);
       });
       setCloudAuthQuotes(Array.from(combined.values()));
@@ -1428,7 +1430,7 @@ export default function AdminDashboard({
             </span>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-4 gap-2.5">
+          <div className="grid grid-cols-1 min-[440px]:grid-cols-2 md:grid-cols-4 gap-2.5">
             {/* 1. Coordinador / Ventas */}
             <button
               type="button"

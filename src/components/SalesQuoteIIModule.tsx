@@ -1917,6 +1917,13 @@ export default function SalesQuoteIIModule({
         setEditingQuoteId(null);
       }
 
+      // Also sync into mvl_quotes storage so Coordinator and Admin views stay 100% in sync
+      const existingStoredQ1 = loadFromStorage<Quote[]>('mvl_quotes', []);
+      const baseMapQ1 = new Map<string, Quote>();
+      existingStoredQ1.forEach(item => item?.id && baseMapQ1.set(item.id, item));
+      baseMapQ1.set(quotePayload.id, quotePayload);
+      saveToStorage('mvl_quotes', sortQuotesNewestFirst(Array.from(baseMapQ1.values())));
+
       // 1. Await Supabase cloud persistence (with automatic 1x retry if transient blip)
       let cloudSaved = await persistQuoteIIToSupabase(quotePayload);
       if (!cloudSaved) {
@@ -1939,6 +1946,24 @@ export default function SalesQuoteIIModule({
           createdByUsername: activeLoggedUser?.username,
           createdByName: loggedUserName || agentName,
           targetRole: 'admin'
+        },
+        { playSound: false, showLocalPopup: false }
+      );
+
+      // Notification for Coordinator: confirms registration & pending authorization
+      await addNotificationAsync(
+        {
+          title: wasEditing ? 'Cotización II Actualizada y Registrada' : 'Cotización II Registrada Exitosamente',
+          message: `La cotización ${quotePayload.folNum} (${resolvedClientName}) por $${calculatedTotal.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${quoteCurrency} fue registrada y enviada a Dirección para su autorización.`,
+          type: 'quote_saved',
+          quoteFolNum: quotePayload.folNum,
+          quoteId: quotePayload.id,
+          clientName: resolvedClientName,
+          total: calculatedTotal,
+          currency: quoteCurrency,
+          createdByUsername: activeLoggedUser?.username,
+          createdByName: loggedUserName || agentName,
+          targetRole: 'coordinator'
         },
         { playSound: false, showLocalPopup: false }
       );
@@ -2034,10 +2059,10 @@ export default function SalesQuoteIIModule({
   });
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 w-full max-w-full overflow-x-hidden">
       
       {/* Module Header Bar */}
-      <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+      <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 w-full max-w-full">
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="bg-[#0196C1]/10 text-[#0196C1] text-[10px] font-black px-2.5 py-1 rounded-lg uppercase tracking-wider">
@@ -2135,7 +2160,7 @@ export default function SalesQuoteIIModule({
 
       {/* VIEW: FORM */}
       {activeView === 'form' && (
-        <form noValidate onSubmit={handleSaveAndEmit} className="bg-white p-6 rounded-2xl border border-slate-200/90 shadow-sm space-y-6">
+        <form noValidate onSubmit={handleSaveAndEmit} className="bg-white p-3.5 sm:p-6 rounded-2xl border border-slate-200/90 shadow-sm space-y-6 w-full max-w-full overflow-x-hidden">
           
           {/* Template Selector Banner */}
           <div className="p-4 bg-sky-50/70 border border-sky-100 rounded-2xl space-y-2.5">

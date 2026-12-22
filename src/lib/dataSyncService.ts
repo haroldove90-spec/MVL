@@ -1033,10 +1033,68 @@ export function getNextUniqueQuoteFolio(
   return `${prefix}${String(next).padStart(padDigits, '0')}`;
 }
 
+export function formatSafeIsoDate(val: any, defaultDaysOffset = 30, baseDateStr?: string): string {
+  const getBaseDate = (): Date => {
+    if (baseDateStr) {
+      const d = new Date(baseDateStr);
+      if (!Number.isNaN(d.getTime())) return d;
+    }
+    return new Date();
+  };
+
+  if (!val) {
+    const base = getBaseDate();
+    base.setDate(base.getDate() + defaultDaysOffset);
+    return base.toISOString().split('T')[0];
+  }
+
+  const str = String(val).trim();
+  if (!str) {
+    const base = getBaseDate();
+    base.setDate(base.getDate() + defaultDaysOffset);
+    return base.toISOString().split('T')[0];
+  }
+
+  // Check if already YYYY-MM-DD
+  const isoMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoMatch) {
+    return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+  }
+
+  // Check DD/MM/YYYY or DD-MM-YYYY
+  const ddmmyyyy = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+  if (ddmmyyyy) {
+    const day = ddmmyyyy[1].padStart(2, '0');
+    const month = ddmmyyyy[2].padStart(2, '0');
+    const year = ddmmyyyy[3];
+    return `${year}-${month}-${day}`;
+  }
+
+  // Check phrases like "30 días", "15 días", "30 dias", "30", "15"
+  const daysMatch = str.match(/(\d+)\s*(?:d[ií]as?)?/i);
+  if (daysMatch && daysMatch[1]) {
+    const parsedDays = parseInt(daysMatch[1], 10);
+    if (!Number.isNaN(parsedDays) && parsedDays > 0 && parsedDays < 3650) {
+      const base = getBaseDate();
+      base.setDate(base.getDate() + parsedDays);
+      return base.toISOString().split('T')[0];
+    }
+  }
+
+  // Try standard JS Date parsing
+  const parsed = new Date(str);
+  if (!Number.isNaN(parsed.getTime())) {
+    return parsed.toISOString().split('T')[0];
+  }
+
+  // Fallback: base + defaultDaysOffset
+  const base = getBaseDate();
+  base.setDate(base.getDate() + defaultDaysOffset);
+  return base.toISOString().split('T')[0];
+}
+
 function computeDefaultValidUntil(dateStr?: string): string {
-  const base = dateStr ? new Date(dateStr) : new Date();
-  const validBase = Number.isNaN(base.getTime()) ? new Date() : base;
-  return new Date(validBase.getTime() + 30 * 86400000).toISOString().split('T')[0];
+  return formatSafeIsoDate(undefined, 30, dateStr);
 }
 
 function sanitizeQuoteClientId(clientId?: string | null): string | null {
@@ -1057,8 +1115,8 @@ function makeUniqueFolioFallback(folNum: string): string {
 export async function persistQuoteToSupabase(q: Quote): Promise<boolean> {
   try {
     const itemsList = q.itemsTable || (q as any).items || [];
-    const safeDate = q.date || new Date().toISOString().split('T')[0];
-    const safeValidUntil = q.validUntil && q.validUntil.trim() ? q.validUntil.trim() : computeDefaultValidUntil(safeDate);
+    const safeDate = formatSafeIsoDate(q.date, 0);
+    const safeValidUntil = formatSafeIsoDate(q.validUntil, 30, safeDate);
     const safeClientId = sanitizeQuoteClientId(q.clientId);
 
     let currentClientId = safeClientId;
@@ -1080,7 +1138,7 @@ export async function persistQuoteToSupabase(q: Quote): Promise<boolean> {
         contact_email: q.contactEmail || q.clientEmail || null,
         whatsapp: q.whatsapp || null,
         valid_until: safeValidUntil,
-        concept: q.concept || 'Cotización de Servicio y Refacciones',
+        concept: (q.concept || '').trim() || 'Cotización de Servicio y Refacciones',
         items: itemsList,
         items_table: itemsList,
         subtotal: Number(q.subtotal) || 0,
@@ -1155,7 +1213,7 @@ export async function persistQuoteToSupabase(q: Quote): Promise<boolean> {
       client_id: null,
       client_name: q.clientName || 'Cliente Industrial',
       valid_until: safeValidUntil,
-      concept: q.concept || 'Cotización de Servicio y Refacciones',
+      concept: (q.concept || '').trim() || 'Cotización de Servicio y Refacciones',
       items: itemsList,
       items_table: itemsList,
       subtotal: Number(q.subtotal) || 0,
@@ -1186,10 +1244,8 @@ export async function persistQuoteToSupabase(q: Quote): Promise<boolean> {
 
 export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
   try {
-    const nowLocal = new Date();
-    const localToday = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}-${String(nowLocal.getDate()).padStart(2, '0')}`;
-    const safeDate = q.date || localToday;
-    const safeValidUntil = q.validUntil && q.validUntil.trim() ? q.validUntil.trim() : computeDefaultValidUntil(safeDate);
+    const safeDate = formatSafeIsoDate(q.date, 0);
+    const safeValidUntil = formatSafeIsoDate(q.validUntil, 30, safeDate);
     const safeNum = (v: any) => {
       const n = Number(v);
       return Number.isFinite(n) ? Number(n.toFixed(2)) : 0;
@@ -1198,7 +1254,7 @@ export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
       ? q.itemsTable
       : (Array.isArray(q.items) ? q.items : []);
 
-    let currentClientId: string | null = (q.clientId || '').trim() || 'manual_client';
+    let currentClientId: string | null = sanitizeQuoteClientId(q.clientId);
     let currentIssuerPartnerId: string | null = q.issuerPartnerId || 'partner_mvl';
     let currentFolNum = (q.folNum || '').trim() || `COT-${Date.now().toString().slice(-6)}`;
     let savedToQuotesII = false;
@@ -1214,7 +1270,7 @@ export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
       contact_email: q.contactEmail || q.clientEmail || null,
       date: safeDate,
       valid_until: safeValidUntil,
-      concept: q.concept || 'Cotización Industrial',
+      concept: (q.concept || '').trim() || 'Cotización Industrial',
       subtotal: safeNum(q.subtotal),
       tax: safeNum(q.tax),
       total: safeNum(q.total),
@@ -1259,8 +1315,8 @@ export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
         }
         continue;
       }
-      if ((error.code === '23503' || msg.includes('foreign key') || msg.includes('client_id')) && currentClientId !== 'manual_client') {
-        currentClientId = 'manual_client';
+      if ((error.code === '23503' || msg.includes('foreign key') || msg.includes('client_id')) && currentClientId !== null) {
+        currentClientId = null;
         continue;
       }
       if (error.code === '23505' || msg.includes('fol_num') || msg.includes('unique')) {
@@ -1276,11 +1332,11 @@ export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
         {
           id: q.id,
           fol_num: currentFolNum,
-          client_id: currentClientId || 'manual_client',
+          client_id: currentClientId,
           client_name: q.clientName || 'Cliente Industrial',
           date: safeDate,
           valid_until: safeValidUntil,
-          concept: q.concept || 'Cotización Industrial',
+          concept: (q.concept || '').trim() || 'Cotización Industrial',
           subtotal: safeNum(q.subtotal),
           tax: safeNum(q.tax),
           total: safeNum(q.total),
