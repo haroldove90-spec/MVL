@@ -13,7 +13,8 @@ import {
   saveToStorage,
   loadFromStorage,
   getDeletedRecordIds,
-  markRecordAsDeleted
+  markRecordAsDeleted,
+  unmarkRecordsAsDeleted
 } from '../mockData';
 import { deleteUserAccount } from './authService';
 
@@ -1063,6 +1064,18 @@ export function getNextUniqueQuoteFolio(
     }
   });
 
+  // Also scan deleted folio tombstones so we never regenerate a previously deleted folio
+  getDeletedRecordIds().forEach(rawKey => {
+    const clean = String(rawKey || '').replace(/^fol_/i, '').trim();
+    const m = clean.match(regex);
+    if (m && m[1]) {
+      const n = parseInt(m[1], 10);
+      if (!Number.isNaN(n) && n > maxNum) {
+        maxNum = n;
+      }
+    }
+  });
+
   const next = maxNum + 1;
   return `${prefix}${String(next).padStart(padDigits, '0')}`;
 }
@@ -1157,6 +1170,7 @@ export async function persistQuoteToSupabase(q: Quote): Promise<boolean> {
     let currentIssuerPartnerId: string | null = q.issuerPartnerId || 'partner_mvl';
     let currentFolNum = q.folNum || `COT-${Date.now().toString().slice(-6)}`;
     let useDateCol = false;
+    unmarkRecordsAsDeleted([q.id, currentFolNum, 'fol_' + currentFolNum]);
 
     const buildFullPayload = (opts: { clientId: string | null; folNum: string; issuerPartnerId: string | null; useDateCol?: boolean }) => {
       const payload: Record<string, any> = {
@@ -1291,7 +1305,7 @@ export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
     let currentClientId: string | null = sanitizeQuoteClientId(q.clientId);
     let currentIssuerPartnerId: string | null = q.issuerPartnerId || 'partner_mvl';
     let currentFolNum = (q.folNum || '').trim() || `COT-${Date.now().toString().slice(-6)}`;
-    let savedToQuotesII = false;
+    unmarkRecordsAsDeleted([q.id, currentFolNum, 'fol_' + currentFolNum]);
 
     const buildPayload = (opts: { clientId: string | null; folNum: string; issuerPartnerId: string | null }) => ({
       id: q.id,
@@ -1328,75 +1342,88 @@ export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
       items_table: itemsList
     });
 
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const { error } = await supabase
-        .from('quotes_ii')
-        .upsert(buildPayload({ clientId: currentClientId, folNum: currentFolNum, issuerPartnerId: currentIssuerPartnerId }), { onConflict: 'id' });
+    const saveQuotesII = async (): Promise<boolean> => {
+      let saved = false;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const { error } = await supabase
+          .from('quotes_ii')
+          .upsert(
+            buildPayload({ clientId: currentClientId, folNum: currentFolNum, issuerPartnerId: currentIssuerPartnerId }),
+            { onConflict: 'id' }
+          );
 
-      if (!error) {
-        savedToQuotesII = true;
+        if (!error) {
+          saved = true;
+          break;
+        }
+
+        const msg = (error.message || '').toLowerCase();
+        console.warn(`[dataSync] quotes_ii upsert attempt ${attempt + 1} failed:`, error.code, error.message);
+
+        if ((error.code === '23503' || msg.includes('foreign key')) && msg.includes('client') && currentClientId !== null) {
+          currentClientId = null;
+          continue;
+        }
+        if ((error.code === '23503' || msg.includes('foreign key')) && msg.includes('issuer') && currentIssuerPartnerId !== null) {
+          currentIssuerPartnerId = currentIssuerPartnerId !== 'partner_mvl' ? 'partner_mvl' : null;
+          continue;
+        }
+        if ((error.code === '23503' || msg.includes('foreign key')) && currentClientId !== null) {
+          currentClientId = null;
+          continue;
+        }
+        if ((error.code === '23503' || msg.includes('foreign key')) && currentIssuerPartnerId !== null) {
+          currentIssuerPartnerId = null;
+          continue;
+        }
+        if (error.code === '23505' || msg.includes('fol_num') || msg.includes('unique')) {
+          currentFolNum = makeUniqueFolioFallback(q.folNum || currentFolNum);
+          continue;
+        }
         break;
       }
 
-      const msg = (error.message || '').toLowerCase();
-      console.warn(`[dataSync] quotes_ii upsert attempt ${attempt + 1} failed:`, error.code, error.message);
-
-      if ((error.code === '23503' || msg.includes('foreign key')) && (msg.includes('issuer_partner') || currentIssuerPartnerId !== null)) {
-        if (currentIssuerPartnerId !== 'partner_mvl') {
-          currentIssuerPartnerId = 'partner_mvl';
+      if (!saved) {
+        const { error: coreErr } = await supabase.from('quotes_ii').upsert(
+          {
+            id: q.id,
+            fol_num: currentFolNum,
+            client_id: null,
+            client_name: q.clientName || 'Cliente Industrial',
+            date: safeDate,
+            valid_until: safeValidUntil,
+            concept: (q.concept || '').trim() || 'Cotización Industrial',
+            subtotal: safeNum(q.subtotal),
+            tax: safeNum(q.tax),
+            total: safeNum(q.total),
+            currency: q.currency || 'MXN',
+            status: q.status || 'pendiente_revision',
+            agent_name: q.agentName || null,
+            corporate_signature: packCorporateSignatureWithMeta(q),
+            equipment_details: q.equipmentDetails || null,
+            items_table: itemsList
+          },
+          { onConflict: 'id' }
+        );
+        if (!coreErr) {
+          saved = true;
         } else {
-          currentIssuerPartnerId = null;
+          console.warn('[dataSync] quotes_ii core fallback failed:', coreErr.code, coreErr.message);
         }
-        continue;
       }
-      if ((error.code === '23503' || msg.includes('foreign key') || msg.includes('client_id')) && currentClientId !== null) {
-        currentClientId = null;
-        continue;
-      }
-      if (error.code === '23505' || msg.includes('fol_num') || msg.includes('unique')) {
-        currentFolNum = makeUniqueFolioFallback(q.folNum || currentFolNum);
-        continue;
-      }
-      break;
-    }
+      return saved;
+    };
 
-    if (!savedToQuotesII) {
-      // Core fallback on quotes_ii
-      const { error: coreErr } = await supabase.from('quotes_ii').upsert(
-        {
-          id: q.id,
-          fol_num: currentFolNum,
-          client_id: currentClientId,
-          client_name: q.clientName || 'Cliente Industrial',
-          date: safeDate,
-          valid_until: safeValidUntil,
-          concept: (q.concept || '').trim() || 'Cotización Industrial',
-          subtotal: safeNum(q.subtotal),
-          tax: safeNum(q.tax),
-          total: safeNum(q.total),
-          currency: q.currency || 'MXN',
-          status: q.status || 'pendiente_revision',
-          agent_name: q.agentName || null,
-          corporate_signature: packCorporateSignatureWithMeta(q),
-          equipment_details: q.equipmentDetails || null,
-          items_table: itemsList
-        },
-        { onConflict: 'id' }
-      );
-      if (!coreErr) {
-        savedToQuotesII = true;
-      } else {
-        console.warn('[dataSync] quotes_ii core fallback failed:', coreErr.code, coreErr.message);
-      }
-    }
-
-    // Also mirror into public.quotes so both tables in Supabase Dashboard stay synchronized
-    const mirroredToQuotes = await persistQuoteToSupabase({
-      ...q,
-      folNum: currentFolNum,
-      date: safeDate,
-      validUntil: safeValidUntil
-    }).catch(() => false);
+    // Persist to BOTH public.quotes_ii and public.quotes in parallel so both Supabase tables stay synchronized immediately
+    const [savedToQuotesII, mirroredToQuotes] = await Promise.all([
+      saveQuotesII().catch(() => false),
+      persistQuoteToSupabase({
+        ...q,
+        folNum: currentFolNum,
+        date: safeDate,
+        validUntil: safeValidUntil
+      }).catch(() => false)
+    ]);
 
     return savedToQuotesII || mirroredToQuotes;
   } catch (err) {

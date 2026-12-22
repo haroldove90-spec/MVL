@@ -3,10 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Client, Equipment, InventoryItem, Quote, QuoteItem, Staff, WorkOrder, IssuerPartner, UserAccount, CustomerKitItem } from '../types';
-import { INITIAL_ISSUER_PARTNERS, INITIAL_CUSTOMER_KITS, loadFromStorage, saveToStorage, getDeletedRecordIds } from '../mockData';
+import { INITIAL_ISSUER_PARTNERS, INITIAL_CUSTOMER_KITS, loadFromStorage, saveToStorage, getDeletedRecordIds, unmarkRecordsAsDeleted } from '../mockData';
 import {
   persistQuoteIIToSupabase,
   fetchQuotesFromSupabase,
@@ -172,6 +172,9 @@ export default function SalesQuoteIIModule({
   const [activeView, setActiveView] = useState<'form' | 'list'>(mode === 'list_only' ? 'list' : 'form');
   const [selectedQuoteForPreview, setSelectedQuoteForPreview] = useState<Quote | null>(null);
   const [savedPendingModalQuote, setSavedPendingModalQuote] = useState<Quote | null>(null);
+  const [savedPendingCloudStatus, setSavedPendingCloudStatus] = useState<'saving' | 'saved' | 'local_only'>('saving');
+  const clientSectionRef = useRef<HTMLDivElement>(null);
+  const itemsSectionRef = useRef<HTMLDivElement>(null);
   const [isRefreshingQuotes, setIsRefreshingQuotes] = useState(false);
   const [isSubmittingQuote, setIsSubmittingQuote] = useState(false);
   const [authLockNotice, setAuthLockNotice] = useState<string | null>(null);
@@ -632,8 +635,20 @@ export default function SalesQuoteIIModule({
     saveToStorage('mvl_quote_template_custom_presets', templatePresets);
   }, [templatePresets]);
 
-  // Items Table State (100% clean by default — user adds items manually or clicks a template)
-  const [items, setItems] = useState<QuoteItem[]>([]);
+  const createBlankQuoteItem = (partida = 1): QuoteItem => ({
+    partida,
+    description: '',
+    brand: '',
+    quantity: 1,
+    unit: 'pza',
+    partNumber: '',
+    catalogPrice: 0,
+    total: 0,
+    deliveryTime: ''
+  });
+
+  // Items Table State (starts with 1 ready-to-fill row so users can capture immediately or pick a template)
+  const [items, setItems] = useState<QuoteItem[]>(() => [createBlankQuoteItem(1)]);
 
   const resetNewQuoteForm = (latestList?: Quote[]) => {
     setEditingQuoteId(null);
@@ -656,7 +671,7 @@ export default function SalesQuoteIIModule({
     setDeliveryTimeInput('');
     setCommercialTermsInput(DEFAULT_COMMERCIAL_TERMS);
     setScopeNotesInput(DEFAULT_SCOPE_NOTES);
-    setItems([]);
+    setItems([createBlankQuoteItem(1)]);
     setQuoteCurrency('MXN');
     setAgentName(loggedUserName || 'Asesor MVL');
     setCorporateSignature(loadLocalUserSignature(usernameKey, activeLoggedUser));
@@ -1552,22 +1567,9 @@ export default function SalesQuoteIIModule({
   const calculatedTax = useMemo(() => Number((calculatedSubtotal * 0.16).toFixed(2)), [calculatedSubtotal]);
   const calculatedTotal = useMemo(() => Number((calculatedSubtotal + calculatedTax).toFixed(2)), [calculatedSubtotal, calculatedTax]);
 
-  // Add Item (all fields start completely blank until user types or selects from catalog)
+  // Add Item (defaults to qty 1 so typing a unit price computes the total immediately)
   const handleAddItem = () => {
-    setItems(prev => [
-      ...prev,
-      {
-        partida: prev.length + 1,
-        description: '',
-        brand: '',
-        quantity: 0,
-        unit: '',
-        partNumber: '',
-        catalogPrice: 0,
-        total: 0,
-        deliveryTime: ''
-      }
-    ]);
+    setItems(prev => [...prev, createBlankQuoteItem(prev.length + 1)]);
   };
 
   const handleUpdateItem = (index: number, field: keyof QuoteItem, value: any) => {
@@ -1690,18 +1692,55 @@ export default function SalesQuoteIIModule({
     const resolvedClientName = (clientNameInput.trim() || selectedClient?.name || '').trim();
     if (!resolvedClientName) {
       setAuthLockNotice('⚠️ Por favor selecciona o escribe el nombre del cliente antes de registrar la cotización.');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      clientSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
-    if (items.length === 0) {
-      setAuthLockNotice('⚠️ Por favor agrega al menos una partida (botón "+ Agregar Partida" o selecciona una plantilla) antes de registrar la cotización.');
+
+    const filledItems = items
+      .filter(it =>
+        Boolean(
+          (it.description || '').trim() ||
+          (it.partNumber || '').trim() ||
+          (it.brand || '').trim() ||
+          Number(it.catalogPrice) > 0 ||
+          Number(it.total) > 0
+        )
+      )
+      .map((it, idx) => {
+        const qty = Number(it.quantity) > 0 ? Number(it.quantity) : 1;
+        const unitPrice = Number(it.catalogPrice) || 0;
+        const lineTotal = Number((qty * unitPrice).toFixed(2));
+        return {
+          ...it,
+          partida: idx + 1,
+          description: (it.description || '').trim() || (it.partNumber || '').trim() || `Partida ${idx + 1}`,
+          quantity: qty,
+          unit: (it.unit || '').trim() || 'pza',
+          catalogPrice: unitPrice,
+          total: lineTotal
+        };
+      });
+
+    if (filledItems.length === 0) {
+      setAuthLockNotice('⚠️ Por favor captura al menos una partida (descripción o precio) o selecciona una plantilla antes de registrar la cotización.');
+      itemsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
 
     const resolvedConcept =
       quoteConcept.trim() ||
-      items.find(it => (it.description || '').trim())?.description?.trim() ||
+      filledItems.find(it => (it.description || '').trim())?.description?.trim() ||
       'Cotización Industrial de Servicio y Refacciones';
+
+    const finalRawSubtotal = Number(filledItems.reduce((acc, it) => acc + (it.total || 0), 0).toFixed(2));
+    const discVal = Math.max(0, Number(discountValue) || 0);
+    const finalDiscountAmount =
+      discountType === 'amount'
+        ? Number(Math.min(finalRawSubtotal, discVal).toFixed(2))
+        : Number(((finalRawSubtotal * Math.min(100, discVal)) / 100).toFixed(2));
+    const finalSubtotal = Number(Math.max(0, finalRawSubtotal - finalDiscountAmount).toFixed(2));
+    const finalTax = Number((finalSubtotal * 0.16).toFixed(2));
+    const finalTotal = Number((finalSubtotal + finalTax).toFixed(2));
 
     setIsSubmittingQuote(true);
     setAuthLockNotice(null);
@@ -1711,6 +1750,7 @@ export default function SalesQuoteIIModule({
       const localToday = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}-${String(nowLocal.getDate()).padStart(2, '0')}`;
       const validUntilDate = new Date(nowLocal.getTime() + 30 * 86400000);
       const localValidUntil = `${validUntilDate.getFullYear()}-${String(validUntilDate.getMonth() + 1).padStart(2, '0')}-${String(validUntilDate.getDate()).padStart(2, '0')}`;
+      const activePartner = selectedPartner || INITIAL_ISSUER_PARTNERS[0];
 
       const quotePayload: Quote = {
         id: editingQuoteId || ('q_ii_' + Date.now()),
@@ -1720,16 +1760,16 @@ export default function SalesQuoteIIModule({
         date: localToday,
         validUntil: localValidUntil,
         concept: resolvedConcept,
-        subtotal: calculatedSubtotal,
-        tax: calculatedTax,
-        total: calculatedTotal,
+        subtotal: finalSubtotal,
+        tax: finalTax,
+        total: finalTotal,
         currency: quoteCurrency,
-        discountType: calculatedDiscountAmount > 0 ? discountType : undefined,
-        discountRequested: discountType === 'percent' && discountValue > 0 ? Math.min(100, discountValue) : undefined,
-        discountAmount: calculatedDiscountAmount > 0 ? calculatedDiscountAmount : undefined,
+        discountType: finalDiscountAmount > 0 ? discountType : undefined,
+        discountRequested: discountType === 'percent' && discVal > 0 ? Math.min(100, discVal) : undefined,
+        discountAmount: finalDiscountAmount > 0 ? finalDiscountAmount : undefined,
         status: 'pendiente_revision', // Every quote created/updated in Ventas MUST be authorized by Admin
         quoteCategory: 'personalizado',
-        agentName: agentName || selectedPartner?.name || loggedUserName,
+        agentName: agentName || activePartner?.name || loggedUserName,
         plantName: plantName.trim() || undefined,
         plantAddress: clientAddressInput.trim() || undefined,
         clientAddress: clientAddressInput.trim() || selectedClient?.address || undefined,
@@ -1760,12 +1800,12 @@ export default function SalesQuoteIIModule({
         deliveryLeadTime: deliveryTimeInput.trim() || undefined,
         commercialConditions: commercialTermsInput.trim() || undefined,
         scopeNotes: scopeNotesInput.trim() || undefined,
-        issuerPartnerId: selectedPartner.id,
-        issuerPartnerName: selectedPartner.name,
-        issuerPartnerRfc: selectedPartner.rfc,
-        issuerPartnerBusinessName: selectedPartner.businessName,
-        issuerPartnerAddress: selectedPartner.address,
-        issuerPartnerPhone: selectedPartner.phone,
+        issuerPartnerId: activePartner?.id || 'partner_mvl',
+        issuerPartnerName: activePartner?.name || 'MVL',
+        issuerPartnerRfc: activePartner?.rfc || '',
+        issuerPartnerBusinessName: activePartner?.businessName || '',
+        issuerPartnerAddress: activePartner?.address || '',
+        issuerPartnerPhone: activePartner?.phone || '',
         corporateSignature: corporateSignature || loadLocalUserSignature(usernameKey, activeLoggedUser),
         equipmentDetails: (() => {
           const manualSerial = equipmentSerialInput.trim();
@@ -1793,11 +1833,15 @@ export default function SalesQuoteIIModule({
           }
           return undefined;
         })(),
-        itemsTable: items
+        itemsTable: filledItems
       };
 
       const wasEditing = Boolean(editingQuoteId);
-      // Persist SYNCHRONOUSLY to localStorage first so switching to Historial immediately NEVER loses the quote
+
+      // Ensure this quote's ID & folio are NEVER blocked by a previous delete tombstone
+      unmarkRecordsAsDeleted([quotePayload.id, quotePayload.folNum, 'fol_' + quotePayload.folNum]);
+
+      // Persist SYNCHRONOUSLY to localStorage first so switching views immediately NEVER loses the quote
       const existingStoredII = loadFromStorage<Quote[]>('mvl_quotes_ii', []);
       const baseMapII = new Map<string, Quote>();
       existingStoredII.forEach(item => item?.id && baseMapII.set(item.id, item));
@@ -1805,7 +1849,6 @@ export default function SalesQuoteIIModule({
       const nextStoredII = sortQuotesNewestFirst(Array.from(baseMapII.values()));
       saveToStorage('mvl_quotes_ii', nextStoredII);
 
-      // Also update in-memory quotes list immediately (preserving legacy rows if currently in list_only mode)
       setQuotes(prev => {
         const viewMap = new Map<string, Quote>();
         prev.forEach(item => item?.id && viewMap.set(item.id, item));
@@ -1824,74 +1867,80 @@ export default function SalesQuoteIIModule({
       baseMapQ1.set(quotePayload.id, quotePayload);
       saveToStorage('mvl_quotes', sortQuotesNewestFirst(Array.from(baseMapQ1.values())));
 
-      // 1. Await Supabase cloud persistence (with automatic 1x retry if transient blip)
-      let cloudSaved = await persistQuoteIIToSupabase(quotePayload);
-      if (!cloudSaved) {
-        await new Promise(resolve => setTimeout(resolve, 450));
-        cloudSaved = await persistQuoteIIToSupabase(quotePayload);
-      }
+      // Show immediate Pop-Up with Sound to Sales user confirming saved & awaiting Admin authorization
+      playBeepSound('saved');
+      setSavedPendingCloudStatus('saving');
+      setSavedPendingModalQuote(quotePayload);
+
+      // Reset form cleanly for next quote
+      resetNewQuoteForm(nextStoredII);
+      setSearchQuery('');
+      setStatusFilter('all');
+
+      // Run Supabase persistence (both quotes_ii and quotes in parallel) + Admin/Coordinator notifications concurrently
+      const persistWithRetry = async (): Promise<boolean> => {
+        let saved = await persistQuoteIIToSupabase(quotePayload);
+        if (!saved) {
+          await new Promise(resolve => setTimeout(resolve, 400));
+          saved = await persistQuoteIIToSupabase(quotePayload);
+        }
+        return saved;
+      };
+
+      const [cloudSaved, adminNotifRes] = await Promise.all([
+        persistWithRetry().catch(() => false),
+        addNotificationAsync(
+          {
+            title: wasEditing ? 'Cotización II Actualizada (Pendiente de Autorización)' : 'Nueva Cotización Pendiente de Autorización',
+            message: `${loggedUserName || agentName} ${wasEditing ? 'actualizó' : 'creó'} la cotización ${quotePayload.folNum} (${resolvedClientName}) por $${finalTotal.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${quoteCurrency}. Requiere tu autorización.`,
+            type: 'quote_pending',
+            quoteFolNum: quotePayload.folNum,
+            quoteId: quotePayload.id,
+            clientName: resolvedClientName,
+            total: finalTotal,
+            currency: quoteCurrency,
+            createdByUsername: activeLoggedUser?.username,
+            createdByName: loggedUserName || agentName,
+            targetRole: 'admin'
+          },
+          { playSound: false, showLocalPopup: false }
+        ).catch(() => ({ cloudSaved: false })),
+        addNotificationAsync(
+          {
+            title: wasEditing ? 'Cotización II Actualizada y Registrada' : 'Cotización II Registrada Exitosamente',
+            message: `La cotización ${quotePayload.folNum} (${resolvedClientName}) por $${finalTotal.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${quoteCurrency} fue registrada y enviada a Dirección para su autorización.`,
+            type: 'quote_saved',
+            quoteFolNum: quotePayload.folNum,
+            quoteId: quotePayload.id,
+            clientName: resolvedClientName,
+            total: finalTotal,
+            currency: quoteCurrency,
+            createdByUsername: activeLoggedUser?.username,
+            createdByName: loggedUserName || agentName,
+            targetRole: 'coordinator'
+          },
+          { playSound: false, showLocalPopup: false }
+        ).catch(() => ({ cloudSaved: false }))
+      ]);
+
       persistUserSignatureToSupabase(usernameKey, corporateSignature).catch(() => {});
-
-      // 2. Await real-time notification persistence + broadcast to Admin (zero-refresh delivery!)
-      const { cloudSaved: notifSaved } = await addNotificationAsync(
-        {
-          title: wasEditing ? 'Cotización II Actualizada (Pendiente de Autorización)' : 'Nueva Cotización Pendiente de Autorización',
-          message: `${loggedUserName || agentName} ${wasEditing ? 'actualizó' : 'creó'} la cotización ${quotePayload.folNum} (${resolvedClientName}) por $${calculatedTotal.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${quoteCurrency}. Requiere tu autorización.`,
-          type: 'quote_pending',
-          quoteFolNum: quotePayload.folNum,
-          quoteId: quotePayload.id,
-          clientName: resolvedClientName,
-          total: calculatedTotal,
-          currency: quoteCurrency,
-          createdByUsername: activeLoggedUser?.username,
-          createdByName: loggedUserName || agentName,
-          targetRole: 'admin'
-        },
-        { playSound: false, showLocalPopup: false }
-      );
-
-      // Notification for Coordinator: confirms registration & pending authorization
-      await addNotificationAsync(
-        {
-          title: wasEditing ? 'Cotización II Actualizada y Registrada' : 'Cotización II Registrada Exitosamente',
-          message: `La cotización ${quotePayload.folNum} (${resolvedClientName}) por $${calculatedTotal.toLocaleString('es-MX', { minimumFractionDigits: 2 })} ${quoteCurrency} fue registrada y enviada a Dirección para su autorización.`,
-          type: 'quote_saved',
-          quoteFolNum: quotePayload.folNum,
-          quoteId: quotePayload.id,
-          clientName: resolvedClientName,
-          total: calculatedTotal,
-          currency: quoteCurrency,
-          createdByUsername: activeLoggedUser?.username,
-          createdByName: loggedUserName || agentName,
-          targetRole: 'coordinator'
-        },
-        { playSound: false, showLocalPopup: false }
-      );
-
-      // 3. Broadcast instant quote sync event so Admin Dashboard updates live without refreshing
-      await broadcastQuoteSyncEvent({ quote: quotePayload, action: wasEditing ? 'updated' : 'created' });
+      broadcastQuoteSyncEvent({ quote: quotePayload, action: wasEditing ? 'updated' : 'created' }).catch(() => {});
       window.dispatchEvent(new CustomEvent('mvl:quotes-updated', { detail: { updatedQuote: quotePayload } }));
+
+      setSavedPendingCloudStatus(cloudSaved ? 'saved' : 'local_only');
+      checkCloudQuotesCount();
 
       if (cloudSaved) {
         setSuccessNotice(
           wasEditing
             ? `✅ Cotización II ${quotePayload.folNum} actualizada, guardada en Supabase y notificada a Dirección.`
-            : `✅ Cotización II ${quotePayload.folNum} guardada en Supabase y enviada a Dirección${notifSaved ? ' (notificación entregada en tiempo real)' : ''}. El PDF y WhatsApp se activarán al ser autorizada.`
+            : `✅ Cotización II ${quotePayload.folNum} guardada en Supabase y enviada a Dirección${adminNotifRes?.cloudSaved ? ' (notificación entregada en tiempo real)' : ''}. El PDF y WhatsApp se activarán al ser autorizada.`
         );
       } else {
         setAuthLockNotice(
-          `⚠️ La cotización ${quotePayload.folNum} se guardó localmente, pero hubo un problema de conexión con Supabase. Verifica tu internet y presiona "Actualizar Estatus" o vuelve a guardar.`
+          `⚠️ La cotización ${quotePayload.folNum} se guardó localmente, pero hubo un problema de conexión con Supabase. Verifica tu internet y presiona "Sincronizar Supabase".`
         );
       }
-
-      // Show immediate Pop-Up with Sound to Sales user confirming saved & awaiting Admin authorization
-      playBeepSound('saved');
-      setSavedPendingModalQuote(quotePayload);
-
-      resetNewQuoteForm(nextStoredII);
-      setSearchQuery('');
-      setStatusFilter('all');
-      setActiveView('list');
     } catch (err: any) {
       console.error('Error saving Quote II:', err);
       setAuthLockNotice(`⚠️ Error al guardar la cotización: ${err?.message || 'Error inesperado. Intenta de nuevo.'}`);
@@ -2128,7 +2177,7 @@ export default function SalesQuoteIIModule({
           </div>
 
           {/* Section 1: Client (Smart Search + Manual), Folio & Currency */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 p-4 bg-slate-50/80 rounded-xl border border-slate-200/70">
+          <div ref={clientSectionRef} className="grid grid-cols-1 sm:grid-cols-3 gap-4 p-4 bg-slate-50/80 rounded-xl border border-slate-200/70">
             <div>
               <label className="block text-[10px] font-black text-slate-600 uppercase mb-1 flex items-center justify-between">
                 <span>Cliente / Empresa:</span>
@@ -2433,7 +2482,7 @@ export default function SalesQuoteIIModule({
           </div>
 
           {/* Section 3: Itemized Table with Smart Searchable Catalog + Manual Entry */}
-          <div className="space-y-3">
+          <div ref={itemsSectionRef} className="space-y-3">
             <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2">
               <div>
                 <label className="text-xs font-black text-slate-800 uppercase flex items-center gap-1.5">
@@ -3604,6 +3653,23 @@ export default function SalesQuoteIIModule({
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                   Recibirás una alerta con sonido en tiempo real en cuanto sea autorizada.
                 </p>
+                <div className="pt-1">
+                  {savedPendingCloudStatus === 'saving' && (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-100 text-sky-900 text-[11px] font-bold">
+                      <RefreshCw className="w-3 h-3 animate-spin" /> Guardando en Supabase...
+                    </span>
+                  )}
+                  {savedPendingCloudStatus === 'saved' && (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 text-[11px] font-bold">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" /> Registrada correctamente en Supabase
+                    </span>
+                  )}
+                  {savedPendingCloudStatus === 'local_only' && (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-100 text-rose-900 text-[11px] font-bold">
+                      <AlertTriangle className="w-3.5 h-3.5 text-rose-700" /> Guardada localmente (revisa conexión a Supabase)
+                    </span>
+                  )}
+                </div>
               </div>
 
               <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-1.5">

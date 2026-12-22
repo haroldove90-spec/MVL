@@ -361,10 +361,9 @@ export async function addNotificationAsync(
   options?: { playSound?: boolean; showLocalPopup?: boolean }
 ): Promise<{ notification: AppNotification; cloudSaved: boolean }> {
   const newNotif = buildAndStoreNotification(notif, options);
-  const [cloudSaved] = await Promise.all([
-    persistNotificationToSupabase(newNotif),
-    broadcastLiveNotification(newNotif)
-  ]);
+  // Fire live broadcast concurrently without blocking form submission/popups on websocket timeout
+  broadcastLiveNotification(newNotif).catch(() => {});
+  const cloudSaved = await persistNotificationToSupabase(newNotif);
   return { notification: newNotif, cloudSaved };
 }
 
