@@ -1701,11 +1701,16 @@ export default function SalesQuoteIIModule({
     e.preventDefault();
     if (isSubmittingQuote) return;
 
-    const resolvedClientName = (clientNameInput.trim() || selectedClient?.name || '').trim();
+    let resolvedClientName = (clientNameInput.trim() || selectedClient?.name || '').trim();
     if (!resolvedClientName) {
-      setAuthLockNotice('⚠️ Por favor selecciona o escribe el nombre del cliente antes de registrar la cotización.');
-      clientSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      return;
+      if (contactName.trim()) {
+        resolvedClientName = `Cliente ${contactName.trim()}`;
+      } else if (plantName.trim()) {
+        resolvedClientName = `Cliente ${plantName.trim()}`;
+      } else {
+        resolvedClientName = 'Cliente General / Mostrador';
+      }
+      setClientNameInput(resolvedClientName);
     }
 
     const filledItems = items
@@ -1902,7 +1907,6 @@ export default function SalesQuoteIIModule({
       setSearchQuery('');
       setStatusFilter('all');
 
-      // Run Supabase persistence (both quotes_ii and quotes in parallel) + Admin/Coordinator notifications concurrently
       const persistWithRetry = async (): Promise<boolean> => {
         let saved = await persistQuoteIIToSupabase(quotePayload);
         if (!saved) {
@@ -1912,8 +1916,9 @@ export default function SalesQuoteIIModule({
         return saved;
       };
 
+      const cloudTimeout = new Promise<boolean>(resolve => setTimeout(() => resolve(false), 7000));
       const [cloudSaved, adminNotifRes] = await Promise.all([
-        persistWithRetry().catch(() => false),
+        Promise.race([persistWithRetry(), cloudTimeout]).catch(() => false),
         addNotificationAsync(
           {
             title: wasEditing ? 'Cotización II Actualizada (Pendiente de Autorización)' : 'Nueva Cotización Pendiente de Autorización',
@@ -2239,6 +2244,29 @@ export default function SalesQuoteIIModule({
                 dropdownMinWidth={300}
                 inputClassName="font-bold text-slate-800 py-2.5"
               />
+              <div className="flex items-center gap-1.5 mt-2 flex-wrap">
+                <span className="text-[10px] font-bold text-slate-500">Acceso rápido:</span>
+                {clients.slice(0, 3).map(c => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => applySelectedClientData(c)}
+                    className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-100 hover:bg-sky-50 hover:text-[#0196C1] hover:border-sky-300 text-slate-700 border border-slate-200 transition-colors cursor-pointer shadow-2xs"
+                  >
+                    🏢 {c.name}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setClientNameInput('Cliente General / Mostrador');
+                    setSelectedClientId('client_mostrador');
+                  }}
+                  className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-sky-50 hover:bg-sky-100 text-[#0196C1] border border-sky-200 transition-colors cursor-pointer shadow-2xs"
+                >
+                  ⚡ Cliente General
+                </button>
+              </div>
             </div>
 
             <div>
@@ -2850,7 +2878,6 @@ export default function SalesQuoteIIModule({
             <div className="flex justify-end gap-3">
               <button
                 type="submit"
-                onClick={handleSaveAndEmit}
                 disabled={isSubmittingQuote}
                 className="px-6 py-3 bg-[#0196C1] hover:bg-[#017fa4] text-white text-xs font-black uppercase tracking-wider rounded-xl shadow-sm cursor-pointer flex items-center gap-2 transition-all disabled:opacity-60 disabled:cursor-wait"
               >

@@ -5,6 +5,7 @@
 
 import { playBeepSound, AppNotification, NotificationSoundVariant } from './notificationService';
 import { supabase } from './supabase';
+import { getDeletedRecordIds } from '../mockData';
 export type { AppNotification };
 
 const NOTIF_STORAGE_KEY = 'mvl_app_notifications';
@@ -15,7 +16,14 @@ export function getStoredNotifications(): AppNotification[] {
     const raw = localStorage.getItem(NOTIF_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    const deletedIds = getDeletedRecordIds();
+    return (Array.isArray(parsed) ? parsed : []).filter(n => {
+      if (!n) return false;
+      if (n.id && deletedIds.has(n.id)) return false;
+      if (n.quoteFolNum && (deletedIds.has(n.quoteFolNum) || deletedIds.has('fol_' + n.quoteFolNum))) return false;
+      if (n.quoteId && deletedIds.has(n.quoteId)) return false;
+      return true;
+    });
   } catch {
     return [];
   }

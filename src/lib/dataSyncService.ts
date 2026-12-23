@@ -985,9 +985,6 @@ export async function deleteQuotesFromSupabase(
     }
 
     // 2b. Delete associated notifications from Supabase
-    if (ids.length > 0) {
-      await supabase.from('notifications').delete().in('quote_id', ids);
-    }
     if (folNums.length > 0) {
       await supabase.from('notifications').delete().in('quote_fol_num', folNums);
     }

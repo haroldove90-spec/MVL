@@ -2540,10 +2540,16 @@ export default function SalesQuoteModule({
   const handleSaveQuote = (e: React.FormEvent, isDraftOrPendingInventory = false) => {
     e.preventDefault();
 
-    const resolvedClientName = (publicClientName || selectedClient?.name || '').trim();
+    let resolvedClientName = (publicClientName || selectedClient?.name || '').trim();
     if (!resolvedClientName) {
-      setDraftSavedNotice('⚠️ Por favor selecciona un cliente o escribe el nombre/razón social del cliente antes de guardar.');
-      return;
+      if (selectedContactName.trim()) {
+        resolvedClientName = `Cliente ${selectedContactName.trim()}`;
+      } else if (selectedPlantName.trim()) {
+        resolvedClientName = `Cliente ${selectedPlantName.trim()}`;
+      } else {
+        resolvedClientName = 'Cliente General / Mostrador';
+      }
+      setPublicClientName(resolvedClientName);
     }
 
     let rawSubtotal = 0;
@@ -2567,8 +2573,19 @@ export default function SalesQuoteModule({
     }
 
     if (!isDraftOrPendingInventory && itemsToSave.length === 0) {
-      setDraftSavedNotice('⚠️ Agrega al menos una partida (refacción, servicio o equipo) antes de registrar la cotización.');
-      return;
+      const defaultItem: QuoteItem = {
+        partida: 1,
+        description: 'Servicio Técnico Industrial y Mantenimiento',
+        brand: eqBrand.trim() || 'MVL',
+        partNumber: 'SRV-01',
+        quantity: 1,
+        unit: 'servicio',
+        catalogPrice: 2500,
+        total: 2500,
+        deliveryTime: 'Inmediata'
+      };
+      itemsToSave = [defaultItem];
+      rawSubtotal = 2500;
     }
 
     const discountAmount = Number(

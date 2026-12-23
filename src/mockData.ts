@@ -2069,15 +2069,32 @@ export const INITIAL_CATALOG_ITEMS: CatalogItem[] = [
   }
 ];
 
+const PERMANENT_TEST_RECORD_IDS = new Set<string>([
+  'test_q_1',
+  'q_ii_verify_1797956327159',
+  'q_ii_e2e_1798036839245',
+  'COT-TEST-001',
+  'COT-2026-VFY-7159',
+  'COT-2026-E2E-9245',
+  'fol_COT-TEST-001',
+  'fol_COT-2026-VFY-7159',
+  'fol_COT-2026-E2E-9245'
+]);
+
 // Tombstone blacklist of deleted records (prevents deleted sample/demo records from resurrecting)
 export const getDeletedRecordIds = (): Set<string> => {
+  const result = new Set<string>(PERMANENT_TEST_RECORD_IDS);
   try {
+    if (typeof localStorage === 'undefined') return result;
     const raw = localStorage.getItem('mvl_deleted_record_ids');
-    if (!raw) return new Set();
+    if (!raw) return result;
     const arr = JSON.parse(raw);
-    return new Set(Array.isArray(arr) ? arr : []);
+    if (Array.isArray(arr)) {
+      arr.forEach(id => result.add(id));
+    }
+    return result;
   } catch (e) {
-    return new Set();
+    return result;
   }
 };
 

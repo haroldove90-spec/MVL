@@ -106,12 +106,15 @@ export default function CoordinatorDashboard({
     const map = new Map<string, Quote>();
     [...secondary, ...primary].filter(isClean).forEach(q => {
       if (!q || !q.id) return;
-      map.set(q.id, q);
+      const existing = map.get(q.id);
+      map.set(q.id, existing ? { ...existing, ...q } : q);
     });
     return Array.from(map.values()).sort((a, b) => {
-      const dateA = a.date || '';
-      const dateB = b.date || '';
-      if (dateB !== dateA) return dateB.localeCompare(dateA);
+      const mA = String(a.id || '').match(/(\d{10,})/);
+      const mB = String(b.id || '').match(/(\d{10,})/);
+      const tA = mA ? Number(mA[1]) : (a.date ? Date.parse(a.date) || 0 : 0);
+      const tB = mB ? Number(mB[1]) : (b.date ? Date.parse(b.date) || 0 : 0);
+      if (tB !== tA) return tB - tA;
       return (b.folNum || b.id).localeCompare(a.folNum || a.id);
     });
   }, []);
