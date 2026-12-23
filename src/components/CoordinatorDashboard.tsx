@@ -159,6 +159,7 @@ export default function CoordinatorDashboard({
   const [downloadingAuthQuoteId, setDownloadingAuthQuoteId] = useState<string | null>(null);
   const [inspectingAuthQuote, setInspectingAuthQuote] = useState<Quote | null>(null);
   const [authActionToast, setAuthActionToast] = useState<{ type: 'success' | 'info' | 'warning'; text: string } | null>(null);
+  const [recentlyCreatedQuoteId, setRecentlyCreatedQuoteId] = useState<string | null>(null);
   const [sentForAuthModalQuote, setSentForAuthModalQuote] = useState<Quote | null>(() => {
     const cached = loadFromStorage<Quote | null>('mvl_recent_quote_authorization_modal', null);
     if (cached) {
@@ -238,6 +239,7 @@ export default function CoordinatorDashboard({
       if (custom?.detail?.quote) {
         const q = custom.detail.quote;
         setSentForAuthModalQuote(q);
+        setRecentlyCreatedQuoteId(q.id);
         setStatusFilter('quote_authorizations');
         setAuthSubFilter('all');
         setAuthQuotes(prev => {
@@ -1062,11 +1064,15 @@ export default function CoordinatorDashboard({
                   const waInfo = resolveClientWhatsApp(q, clients);
                   const isThisDownloading = downloadingAuthQuoteId === q.id;
 
+                  const isRecent = recentlyCreatedQuoteId === q.id;
+
                   return (
                     <div
                       key={q.id}
                       className={`p-4 rounded-xl border transition-all flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 ${
-                        isAuthorized
+                        isRecent
+                          ? 'bg-amber-50/95 border-[#0196C1] ring-2 ring-[#0196C1]/40 shadow-md'
+                          : isAuthorized
                           ? 'bg-emerald-50/35 border-emerald-200/90 hover:border-emerald-300 shadow-xs'
                           : isPending
                           ? 'bg-amber-50/60 border-amber-200'
@@ -1077,6 +1083,11 @@ export default function CoordinatorDashboard({
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-xs font-black text-[#0196C1] uppercase bg-sky-100 px-2 py-0.5 rounded">{q.folNum}</span>
                           <span className="text-xs font-bold text-slate-800">{q.clientName}</span>
+                          {isRecent && (
+                            <span className="text-[9px] font-black uppercase bg-emerald-600 text-white px-2 py-0.5 rounded shadow-xs flex items-center gap-1 animate-pulse">
+                              ✨ Recién Registrada
+                            </span>
+                          )}
                           {isPending ? (
                             <span className="text-[9px] font-black uppercase bg-amber-100 text-amber-800 px-2 py-0.5 rounded">⏳ Pendiente de autorización Admin</span>
                           ) : isAuthorized ? (
