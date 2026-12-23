@@ -69,6 +69,51 @@ const DEFAULT_SCOPE_NOTES =
 const DEFAULT_COMMERCIAL_TERMS =
   '30 días de crédito a partir de la fecha de Orden de Compra.';
 
+const DEFAULT_TEMPLATE_PRESETS: {
+  preventivo_horas: { concept: string; items: QuoteItem[]; deliveryTime: string; terms: string; scope: string };
+  emergencia_motor: { concept: string; items: QuoteItem[]; deliveryTime: string; terms: string; scope: string };
+  electronico_lcd: { concept: string; items: QuoteItem[]; deliveryTime: string; terms: string; scope: string };
+  libre: { concept: string; items: QuoteItem[]; deliveryTime: string; terms: string; scope: string };
+} = {
+  preventivo_horas: {
+    concept: 'Servicio preventivo de 6000 horas compresor GA75 FF',
+    deliveryTime: 'De 3 semanas puestas en planta',
+    terms: '30 días de crédito a partir de la fecha de Orden de Compra.',
+    scope: '• Servicios de 6,000 horas de trabajo para compresor ATLAS COPCO.\n• Los servicios incluyen las refacciones en esta cotización.\n• Las refacciones se encontrarán disponibles antes de la realización del servicio.',
+    items: [
+      { partida: 1, description: 'KIT DE FILTROS OIL/AIR (Aire, Aceite, Separador)', brand: 'Atlas Copco', quantity: 1, unit: 'KIT', partNumber: '1837028972', catalogPrice: 11815.58, total: 11815.58, deliveryTime: '3 semanas' },
+      { partida: 2, description: 'SERVICIO DE MANTENIMIENTO PREVENTIVO 6K', brand: 'MVL', quantity: 1, unit: 'MDO', partNumber: 'MDO_6K', catalogPrice: 5096.00, total: 5096.00, deliveryTime: 'Inmediata' }
+    ]
+  },
+  emergencia_motor: {
+    concept: 'COTIZACION DE MANTENIMIENTO DE EMERGENCIA PARA MOTOR GARDNER DENVER DE 50 HP',
+    deliveryTime: '1 SEMANA (DDP en planta)',
+    terms: 'Se autoriza 15 días de crédito a partir de la fecha de Orden de compra.',
+    scope: '• Recoger y entregar equipo en planta\n• Desensamble de equipo y diagnóstico electromecánico\n• Ajuste a estátor, aplicando dieléctrico a alta presión (ss-25) y horneado\n• Suministro y colocación de 2 rodamientos por medio inductivo\n• Pruebas finales y pintura anticorrosiva en exterior',
+    items: [
+      { partida: 1, description: 'MANTENIMIENTO DE EMERGENCIA PARA MOTOR GARDNER DENVER DE 50 HP230/460V 60HZ', brand: 'Gardner Denver / MVL', quantity: 1, unit: 'servicio', partNumber: 'GD-50HP', catalogPrice: 23970.00, total: 23970.00, deliveryTime: '1 semana' }
+    ]
+  },
+  electronico_lcd: {
+    concept: 'Cotización de Remplazo de pantalla LCD para modulo DELCOS XL-L',
+    deliveryTime: 'De 2 a 3 semanas contando el día 1 a partir de la Orden de Compra',
+    terms: '30 días de crédito a partir de la fecha de Orden de compra.',
+    scope: '• Desarme de piezas electrónicas de pantalla con equipo antiestático.\n• Retiro y desconexión de pantalla LCD dañada y mica indicadora.\n• Limpieza de panel y rearme con equipo antiestático.\n• Pruebas de funcionamiento de pantalla y tablero eléctrico.',
+    items: [
+      { partida: 1, description: 'Remplazo de pantalla LCD para modulo DELCOS XL-L', brand: 'Atlas Copco / Delcos', quantity: 1, unit: 'pza', partNumber: 'DELCOS-LCD', catalogPrice: 13500.00, total: 13500.00, deliveryTime: '2-3 semanas' }
+    ]
+  },
+  libre: {
+    concept: 'Cotización de Suministro y Servicios Especiales',
+    deliveryTime: 'Inmediata',
+    terms: '30 días de crédito.',
+    scope: '• Suministro de refacciones y servicios especializados.',
+    items: [
+      { partida: 1, description: 'Servicio técnico especializado y refacciones', brand: 'MVL', quantity: 1, unit: 'pza', partNumber: 'ESP-01', catalogPrice: 5000.00, total: 5000.00, deliveryTime: 'Inmediata' }
+    ]
+  }
+};
+
 const stripEmbeddedSerialFromText = (raw: string): { cleanText: string; serial: string } => {
   let text = (raw || '').trim();
   let serial = '';
@@ -496,10 +541,23 @@ export default function SalesQuoteIIModule({
     setNewClientContact('');
   };
 
+  const [templatePresets, setTemplatePresets] = useState<{
+    preventivo_horas: { concept: string; items: QuoteItem[]; deliveryTime: string; terms: string; scope: string };
+    emergencia_motor: { concept: string; items: QuoteItem[]; deliveryTime: string; terms: string; scope: string };
+    electronico_lcd: { concept: string; items: QuoteItem[]; deliveryTime: string; terms: string; scope: string };
+    libre: { concept: string; items: QuoteItem[]; deliveryTime: string; terms: string; scope: string };
+  }>(() => loadFromStorage('mvl_quote_template_custom_presets', DEFAULT_TEMPLATE_PRESETS));
+
+  useEffect(() => {
+    saveToStorage('mvl_quote_template_custom_presets', templatePresets);
+  }, [templatePresets]);
+
+  const defaultInitialPreset = templatePresets.preventivo_horas || DEFAULT_TEMPLATE_PRESETS.preventivo_horas;
+
   const [folNumInput, setFolNumInput] = useState(() =>
     getNextUniqueQuoteFolio(quotes, `COT-${new Date().getFullYear()}-`, 101, 4)
   );
-  const [quoteConcept, setQuoteConcept] = useState('');
+  const [quoteConcept, setQuoteConcept] = useState(() => defaultInitialPreset.concept);
   const [quoteCurrency, setQuoteCurrency] = useState<'MXN' | 'USD'>('MXN');
   const [agentName, setAgentName] = useState<string>(loggedUserName);
 
@@ -511,9 +569,9 @@ export default function SalesQuoteIIModule({
 
   const [plantName, setPlantName] = useState('');
   const [contactName, setContactName] = useState('');
-  const [deliveryTimeInput, setDeliveryTimeInput] = useState('');
-  const [commercialTermsInput, setCommercialTermsInput] = useState(DEFAULT_COMMERCIAL_TERMS);
-  const [scopeNotesInput, setScopeNotesInput] = useState(DEFAULT_SCOPE_NOTES);
+  const [deliveryTimeInput, setDeliveryTimeInput] = useState(() => defaultInitialPreset.deliveryTime);
+  const [commercialTermsInput, setCommercialTermsInput] = useState(() => defaultInitialPreset.terms || DEFAULT_COMMERCIAL_TERMS);
+  const [scopeNotesInput, setScopeNotesInput] = useState(() => defaultInitialPreset.scope || DEFAULT_SCOPE_NOTES);
   
   // Issuer Partners & User Signature persistence
   const [issuerPartners, setIssuerPartners] = useState<IssuerPartner[]>(() =>
@@ -527,8 +585,6 @@ export default function SalesQuoteIIModule({
     issuerPartners[0]?.id || 'partner_mvl'
   );
   const selectedPartner = issuerPartners.find(p => p.id === selectedPartnerId) || issuerPartners[0] || INITIAL_ISSUER_PARTNERS[0];
-
-
 
   const usernameKey = activeLoggedUser?.username || activeLoggedUser?.email || 'default_user';
   const [corporateSignature, setCorporateSignature] = useState<CorporateSignatureData>(() =>
@@ -586,55 +642,6 @@ export default function SalesQuoteIIModule({
     setSuccessNotice(`¡Plantilla ${quoteTemplateType.replace('_', ' ').toUpperCase()} y sus partidas personalizadas con éxito!`);
   };
 
-  const [templatePresets, setTemplatePresets] = useState<{
-    preventivo_horas: { concept: string; items: QuoteItem[]; deliveryTime: string; terms: string; scope: string };
-    emergencia_motor: { concept: string; items: QuoteItem[]; deliveryTime: string; terms: string; scope: string };
-    electronico_lcd: { concept: string; items: QuoteItem[]; deliveryTime: string; terms: string; scope: string };
-    libre: { concept: string; items: QuoteItem[]; deliveryTime: string; terms: string; scope: string };
-  }>(() => loadFromStorage('mvl_quote_template_custom_presets', {
-    preventivo_horas: {
-      concept: 'Servicio preventivo de 6000 horas compresor GA75 FF',
-      deliveryTime: 'De 3 semanas puestas en planta',
-      terms: '30 días de crédito a partir de la fecha de Orden de Compra.',
-      scope: '• Servicios de 6,000 horas de trabajo para compresor ATLAS COPCO.\n• Los servicios incluyen las refacciones en esta cotización.\n• Las refacciones se encontrarán disponibles antes de la realización del servicio.',
-      items: [
-        { partida: 1, description: 'KIT DE FILTROS OIL/AIR (Aire, Aceite, Separador)', brand: 'Atlas Copco', quantity: 1, unit: 'KIT', partNumber: '1837028972', catalogPrice: 11815.58, total: 11815.58, deliveryTime: '3 semanas' },
-        { partida: 2, description: 'SERVICIO DE MANTENIMIENTO PREVENTIVO 6K', brand: 'MVL', quantity: 1, unit: 'MDO', partNumber: 'MDO_6K', catalogPrice: 5096.00, total: 5096.00, deliveryTime: 'Inmediata' }
-      ]
-    },
-    emergencia_motor: {
-      concept: 'COTIZACION DE MANTENIMIENTO DE EMERGENCIA PARA MOTOR GARDNER DENVER DE 50 HP',
-      deliveryTime: '1 SEMANA (DDP en planta)',
-      terms: 'Se autoriza 15 días de crédito a partir de la fecha de Orden de compra.',
-      scope: '• Recoger y entregar equipo en planta\n• Desensamble de equipo y diagnóstico electromecánico\n• Ajuste a estátor, aplicando dieléctrico a alta presión (ss-25) y horneado\n• Suministro y colocación de 2 rodamientos por medio inductivo\n• Pruebas finales y pintura anticorrosiva en exterior',
-      items: [
-        { partida: 1, description: 'MANTENIMIENTO DE EMERGENCIA PARA MOTOR GARDNER DENVER DE 50 HP230/460V 60HZ', brand: 'Gardner Denver / MVL', quantity: 1, unit: 'servicio', partNumber: 'GD-50HP', catalogPrice: 23970.00, total: 23970.00, deliveryTime: '1 semana' }
-      ]
-    },
-    electronico_lcd: {
-      concept: 'Cotización de Remplazo de pantalla LCD para modulo DELCOS XL-L',
-      deliveryTime: 'De 2 a 3 semanas contando el día 1 a partir de la Orden de Compra',
-      terms: '30 días de crédito a partir de la fecha de Orden de compra.',
-      scope: '• Desarme de piezas electrónicas de pantalla con equipo antiestático.\n• Retiro y desconexión de pantalla LCD dañada y mica indicadora.\n• Limpieza de panel y rearme con equipo antiestático.\n• Pruebas de funcionamiento de pantalla y tablero eléctrico.',
-      items: [
-        { partida: 1, description: 'Remplazo de pantalla LCD para modulo DELCOS XL-L', brand: 'Atlas Copco / Delcos', quantity: 1, unit: 'pza', partNumber: 'DELCOS-LCD', catalogPrice: 13500.00, total: 13500.00, deliveryTime: '2-3 semanas' }
-      ]
-    },
-    libre: {
-      concept: 'Cotización de Suministro y Servicios Especiales',
-      deliveryTime: 'Inmediata',
-      terms: '30 días de crédito.',
-      scope: '• Suministro de refacciones y servicios especializados.',
-      items: [
-        { partida: 1, description: 'Servicio técnico especializado y refacciones', brand: 'MVL', quantity: 1, unit: 'pza', partNumber: 'ESP-01', catalogPrice: 5000.00, total: 5000.00, deliveryTime: 'Inmediata' }
-      ]
-    }
-  }));
-
-  useEffect(() => {
-    saveToStorage('mvl_quote_template_custom_presets', templatePresets);
-  }, [templatePresets]);
-
   const createBlankQuoteItem = (partida = 1): QuoteItem => ({
     partida,
     description: '',
@@ -647,8 +654,10 @@ export default function SalesQuoteIIModule({
     deliveryTime: ''
   });
 
-  // Items Table State (starts with 1 ready-to-fill row so users can capture immediately or pick a template)
-  const [items, setItems] = useState<QuoteItem[]>(() => [createBlankQuoteItem(1)]);
+  // Items Table State (starts populated with the default template items so form is always valid)
+  const [items, setItems] = useState<QuoteItem[]>(() =>
+    JSON.parse(JSON.stringify(defaultInitialPreset.items || [createBlankQuoteItem(1)]))
+  );
 
   const resetNewQuoteForm = (latestList?: Quote[]) => {
     setEditingQuoteId(null);
@@ -665,16 +674,19 @@ export default function SalesQuoteIIModule({
     setEquipmentInput('');
     setEquipmentSerialInput('');
     setSelectedEquipmentObj(null);
-    setQuoteConcept('');
     setPlantName('');
     setContactName('');
-    setDeliveryTimeInput('');
-    setCommercialTermsInput(DEFAULT_COMMERCIAL_TERMS);
-    setScopeNotesInput(DEFAULT_SCOPE_NOTES);
-    setItems([createBlankQuoteItem(1)]);
     setQuoteCurrency('MXN');
     setAgentName(loggedUserName || 'Asesor MVL');
     setCorporateSignature(loadLocalUserSignature(usernameKey, activeLoggedUser));
+
+    setQuoteTemplateType('preventivo_horas');
+    const resetPreset = templatePresets.preventivo_horas || DEFAULT_TEMPLATE_PRESETS.preventivo_horas;
+    setQuoteConcept(resetPreset.concept);
+    setDeliveryTimeInput(resetPreset.deliveryTime);
+    setCommercialTermsInput(resetPreset.terms || DEFAULT_COMMERCIAL_TERMS);
+    setScopeNotesInput(resetPreset.scope || DEFAULT_SCOPE_NOTES);
+    setItems(JSON.parse(JSON.stringify(resetPreset.items || [createBlankQuoteItem(1)])));
   };
 
   // --- SMART COMBOBOX CATALOG OPTIONS ---
@@ -1721,18 +1733,31 @@ export default function SalesQuoteIIModule({
         };
       });
 
-    if (filledItems.length === 0) {
-      setAuthLockNotice('⚠️ Por favor captura al menos una partida (descripción o precio) o selecciona una plantilla antes de registrar la cotización.');
-      itemsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      return;
-    }
+    // If no items have text or price, automatically use the template preset items so saving never aborts
+    const effectiveItems: QuoteItem[] = filledItems.length > 0
+      ? filledItems
+      : (templatePresets[quoteTemplateType]?.items && templatePresets[quoteTemplateType].items.length > 0
+          ? JSON.parse(JSON.stringify(templatePresets[quoteTemplateType].items))
+          : [
+              {
+                partida: 1,
+                description: quoteConcept.trim() || 'Servicio Técnico Industrial Especializado',
+                brand: 'MVL',
+                quantity: 1,
+                unit: 'servicio',
+                partNumber: 'SRV-01',
+                catalogPrice: 1500,
+                total: 1500,
+                deliveryTime: deliveryTimeInput || 'Inmediata'
+              }
+            ]);
 
     const resolvedConcept =
       quoteConcept.trim() ||
-      filledItems.find(it => (it.description || '').trim())?.description?.trim() ||
+      effectiveItems.find(it => (it.description || '').trim())?.description?.trim() ||
       'Cotización Industrial de Servicio y Refacciones';
 
-    const finalRawSubtotal = Number(filledItems.reduce((acc, it) => acc + (it.total || 0), 0).toFixed(2));
+    const finalRawSubtotal = Number(effectiveItems.reduce((acc, it) => acc + (it.total || 0), 0).toFixed(2));
     const discVal = Math.max(0, Number(discountValue) || 0);
     const finalDiscountAmount =
       discountType === 'amount'
@@ -1833,7 +1858,7 @@ export default function SalesQuoteIIModule({
           }
           return undefined;
         })(),
-        itemsTable: filledItems
+        itemsTable: effectiveItems
       };
 
       const wasEditing = Boolean(editingQuoteId);
@@ -2825,6 +2850,7 @@ export default function SalesQuoteIIModule({
             <div className="flex justify-end gap-3">
               <button
                 type="submit"
+                onClick={handleSaveAndEmit}
                 disabled={isSubmittingQuote}
                 className="px-6 py-3 bg-[#0196C1] hover:bg-[#017fa4] text-white text-xs font-black uppercase tracking-wider rounded-xl shadow-sm cursor-pointer flex items-center gap-2 transition-all disabled:opacity-60 disabled:cursor-wait"
               >

@@ -4,6 +4,24 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>MVL Control y mantenimiento</title>
+    <script>
+      // Suppress Vite dev server websocket reconnection errors in AI Studio container preview
+      window.addEventListener('unhandledrejection', function(event) {
+        var r = event && event.reason;
+        var m = (r && (r.message || String(r))) || '';
+        if (m.toLowerCase().includes('websocket') || m.toLowerCase().includes('vite')) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+      });
+      window.addEventListener('error', function(event) {
+        var m = (event && (event.message || '')) || '';
+        if (m.toLowerCase().includes('websocket') || m.toLowerCase().includes('vite')) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+      });
+    </script>
     <!-- PWA Meta Tags -->
     <meta name="theme-color" content="#0196C1" />
     <meta name="apple-mobile-web-app-capable" content="yes" />

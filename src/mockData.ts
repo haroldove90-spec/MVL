@@ -2082,6 +2082,7 @@ export const getDeletedRecordIds = (): Set<string> => {
 };
 
 export const markRecordAsDeleted = (id: string): void => {
+  if (typeof window === 'undefined' || typeof localStorage === 'undefined') return;
   try {
     const set = getDeletedRecordIds();
     set.add(id);
@@ -2092,6 +2093,7 @@ export const markRecordAsDeleted = (id: string): void => {
 };
 
 export const unmarkRecordsAsDeleted = (ids: string[]): void => {
+  if (typeof window === 'undefined' || typeof localStorage === 'undefined') return;
   try {
     const set = getDeletedRecordIds();
     ids.forEach(id => set.delete(id));
