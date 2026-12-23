@@ -1697,85 +1697,86 @@ export default function SalesQuoteIIModule({
     setTimeout(() => setAuthLockNotice(null), 6000);
   };
 
-  const handleSaveAndEmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (isSubmittingQuote) return;
-
-    let resolvedClientName = (clientNameInput.trim() || selectedClient?.name || '').trim();
-    if (!resolvedClientName) {
-      if (contactName.trim()) {
-        resolvedClientName = `Cliente ${contactName.trim()}`;
-      } else if (plantName.trim()) {
-        resolvedClientName = `Cliente ${plantName.trim()}`;
-      } else {
-        resolvedClientName = 'Cliente General / Mostrador';
-      }
-      setClientNameInput(resolvedClientName);
+  const handleSaveAndEmit = async (e?: React.FormEvent | React.MouseEvent) => {
+    if (e && typeof e.preventDefault === 'function') {
+      e.preventDefault();
     }
-
-    const filledItems = items
-      .filter(it =>
-        Boolean(
-          (it.description || '').trim() ||
-          (it.partNumber || '').trim() ||
-          (it.brand || '').trim() ||
-          Number(it.catalogPrice) > 0 ||
-          Number(it.total) > 0
-        )
-      )
-      .map((it, idx) => {
-        const qty = Number(it.quantity) > 0 ? Number(it.quantity) : 1;
-        const unitPrice = Number(it.catalogPrice) || 0;
-        const lineTotal = Number((qty * unitPrice).toFixed(2));
-        return {
-          ...it,
-          partida: idx + 1,
-          description: (it.description || '').trim() || (it.partNumber || '').trim() || `Partida ${idx + 1}`,
-          quantity: qty,
-          unit: (it.unit || '').trim() || 'pza',
-          catalogPrice: unitPrice,
-          total: lineTotal
-        };
-      });
-
-    // If no items have text or price, automatically use the template preset items so saving never aborts
-    const effectiveItems: QuoteItem[] = filledItems.length > 0
-      ? filledItems
-      : (templatePresets[quoteTemplateType]?.items && templatePresets[quoteTemplateType].items.length > 0
-          ? JSON.parse(JSON.stringify(templatePresets[quoteTemplateType].items))
-          : [
-              {
-                partida: 1,
-                description: quoteConcept.trim() || 'Servicio Técnico Industrial Especializado',
-                brand: 'MVL',
-                quantity: 1,
-                unit: 'servicio',
-                partNumber: 'SRV-01',
-                catalogPrice: 1500,
-                total: 1500,
-                deliveryTime: deliveryTimeInput || 'Inmediata'
-              }
-            ]);
-
-    const resolvedConcept =
-      quoteConcept.trim() ||
-      effectiveItems.find(it => (it.description || '').trim())?.description?.trim() ||
-      'Cotización Industrial de Servicio y Refacciones';
-
-    const finalRawSubtotal = Number(effectiveItems.reduce((acc, it) => acc + (it.total || 0), 0).toFixed(2));
-    const discVal = Math.max(0, Number(discountValue) || 0);
-    const finalDiscountAmount =
-      discountType === 'amount'
-        ? Number(Math.min(finalRawSubtotal, discVal).toFixed(2))
-        : Number(((finalRawSubtotal * Math.min(100, discVal)) / 100).toFixed(2));
-    const finalSubtotal = Number(Math.max(0, finalRawSubtotal - finalDiscountAmount).toFixed(2));
-    const finalTax = Number((finalSubtotal * 0.16).toFixed(2));
-    const finalTotal = Number((finalSubtotal + finalTax).toFixed(2));
+    if (isSubmittingQuote) return;
 
     setIsSubmittingQuote(true);
     setAuthLockNotice(null);
 
     try {
+      let resolvedClientName = (clientNameInput.trim() || selectedClient?.name || '').trim();
+      if (!resolvedClientName) {
+        if (contactName.trim()) {
+          resolvedClientName = `Cliente ${contactName.trim()}`;
+        } else if (plantName.trim()) {
+          resolvedClientName = `Cliente ${plantName.trim()}`;
+        } else {
+          resolvedClientName = 'Cliente General / Mostrador';
+        }
+        setClientNameInput(resolvedClientName);
+      }
+
+      const filledItems = (items || [])
+        .filter(it =>
+          Boolean(
+            (it?.description || '').trim() ||
+            (it?.partNumber || '').trim() ||
+            (it?.brand || '').trim() ||
+            Number(it?.catalogPrice) > 0 ||
+            Number(it?.total) > 0
+          )
+        )
+        .map((it, idx) => {
+          const qty = Number(it.quantity) > 0 ? Number(it.quantity) : 1;
+          const unitPrice = Number(it.catalogPrice) || 0;
+          const lineTotal = Number((qty * unitPrice).toFixed(2));
+          return {
+            ...it,
+            partida: idx + 1,
+            description: (it.description || '').trim() || (it.partNumber || '').trim() || `Partida ${idx + 1}`,
+            quantity: qty,
+            unit: (it.unit || '').trim() || 'pza',
+            catalogPrice: unitPrice,
+            total: lineTotal
+          };
+        });
+
+      // If no items have text or price, automatically use the template preset items so saving never aborts
+      const effectiveItems: QuoteItem[] = filledItems.length > 0
+        ? filledItems
+        : (templatePresets?.[quoteTemplateType]?.items && templatePresets[quoteTemplateType].items.length > 0
+            ? JSON.parse(JSON.stringify(templatePresets[quoteTemplateType].items))
+            : [
+                {
+                  partida: 1,
+                  description: quoteConcept.trim() || 'Servicio Técnico Industrial Especializado',
+                  brand: 'MVL',
+                  quantity: 1,
+                  unit: 'servicio',
+                  partNumber: 'SRV-01',
+                  catalogPrice: 1500,
+                  total: 1500,
+                  deliveryTime: deliveryTimeInput || 'Inmediata'
+                }
+              ]);
+
+      const resolvedConcept =
+        quoteConcept.trim() ||
+        effectiveItems.find(it => (it.description || '').trim())?.description?.trim() ||
+        'Cotización Industrial de Servicio y Refacciones';
+
+      const finalRawSubtotal = Number(effectiveItems.reduce((acc, it) => acc + (it.total || 0), 0).toFixed(2));
+      const discVal = Math.max(0, Number(discountValue) || 0);
+      const finalDiscountAmount =
+        discountType === 'amount'
+          ? Number(Math.min(finalRawSubtotal, discVal).toFixed(2))
+          : Number(((finalRawSubtotal * Math.min(100, discVal)) / 100).toFixed(2));
+      const finalSubtotal = Number(Math.max(0, finalRawSubtotal - finalDiscountAmount).toFixed(2));
+      const finalTax = Number((finalSubtotal * 0.16).toFixed(2));
+      const finalTotal = Number((finalSubtotal + finalTax).toFixed(2));
       const nowLocal = new Date();
       const localToday = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}-${String(nowLocal.getDate()).padStart(2, '0')}`;
       const validUntilDate = new Date(nowLocal.getTime() + 30 * 86400000);
@@ -2891,6 +2892,10 @@ export default function SalesQuoteIIModule({
             <div className="flex justify-end gap-3">
               <button
                 type="submit"
+                onClick={(e) => {
+                  e.preventDefault();
+                  void handleSaveAndEmit(e);
+                }}
                 disabled={isSubmittingQuote}
                 className="px-6 py-3 bg-[#0196C1] hover:bg-[#017fa4] text-white text-xs font-black uppercase tracking-wider rounded-xl shadow-sm cursor-pointer flex items-center gap-2 transition-all disabled:opacity-60 disabled:cursor-wait"
               >

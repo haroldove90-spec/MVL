@@ -261,12 +261,17 @@ export default function CoordinatorDashboard({
         .catch(() => {});
     };
 
+    const handleAuthModalDismissed = () => {
+      setSentForAuthModalQuote(null);
+    };
+
     syncAuthQuotesFromCloud(false);
     fetchNotificationsFromSupabase()
       .then(() => setNotifTick(t => t + 1))
       .catch(() => {});
     window.addEventListener('mvl:quotes-updated', handleQuotesUpdated);
     window.addEventListener('mvl:quote-sent-for-authorization', handleQuoteSentForAuth);
+    window.addEventListener('mvl:quote-sent-for-authorization-dismissed', handleAuthModalDismissed);
     window.addEventListener('mvl_notifications_updated', handleNotificationsUpdated);
     window.addEventListener('focus', handleFocus);
 
@@ -284,6 +289,7 @@ export default function CoordinatorDashboard({
     return () => {
       window.removeEventListener('mvl:quotes-updated', handleQuotesUpdated);
       window.removeEventListener('mvl:quote-sent-for-authorization', handleQuoteSentForAuth);
+      window.removeEventListener('mvl:quote-sent-for-authorization-dismissed', handleAuthModalDismissed);
       window.removeEventListener('mvl_notifications_updated', handleNotificationsUpdated);
       window.removeEventListener('focus', handleFocus);
       unsubscribeQuoteSync();
@@ -441,6 +447,7 @@ export default function CoordinatorDashboard({
   // Render Pop-Up modal indicating that the quotation has been sent for authorization
   const renderSentForAuthModal = () => {
     if (!sentForAuthModalQuote || typeof document === 'undefined') return null;
+    if (document.getElementById('global-quote-sent-for-auth-modal')) return null;
     return createPortal(
       <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs animate-in fade-in duration-200">
         <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-200 text-left">

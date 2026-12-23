@@ -4,6 +4,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   UserCog, CalendarCheck2, Hammer, Building2, 
@@ -146,6 +147,17 @@ export default function App() {
   const [clientTab, setClientTab] = useState<'equipos' | 'historial' | 'falla' | 'tutorial'>(() =>
     loadFromStorage<'equipos' | 'historial' | 'falla' | 'tutorial'>('mvl_client_tab', 'equipos')
   );
+
+  const [quoteSentForAuthModal, setQuoteSentForAuthModal] = useState<Quote | null>(() => {
+    const cached = loadFromStorage<Quote | null>('mvl_recent_quote_authorization_modal', null);
+    if (cached) {
+      try {
+        localStorage.removeItem('mvl_recent_quote_authorization_modal');
+      } catch {}
+      return cached;
+    }
+    return null;
+  });
 
   // Enforce strict role lock whenever currentUser or activeRole changes
   useEffect(() => {
@@ -295,6 +307,7 @@ export default function App() {
     const handleQuoteSentForAuth = (e: Event) => {
       const custom = e as CustomEvent<{ quote?: Quote }>;
       if (custom?.detail?.quote) {
+        setQuoteSentForAuthModal(custom.detail.quote);
         setCoordFilter('quote_authorizations');
         setAdminTab('quote_authorizations');
       }
@@ -958,6 +971,99 @@ export default function App() {
 
 
           </div>
+        )}
+
+        {/* Global Modal: Quote Sent For Authorization */}
+        {quoteSentForAuthModal && typeof document !== 'undefined' && createPortal(
+          <div id="global-quote-sent-for-auth-modal" className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs animate-in fade-in duration-200">
+            <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-200 text-left">
+              <div className="p-5 bg-gradient-to-r from-[#0196C1] to-[#017fa4] text-white flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center shrink-0 shadow-xs">
+                    <Check className="w-6 h-6 text-white" />
+                  </div>
+                  <div>
+                    <h3 className="font-black text-base leading-tight">¡Cotización Enviada para su Autorización!</h3>
+                    <p className="text-xs text-cyan-100 mt-0.5 font-medium">
+                      Folio: <span className="font-black text-white">{quoteSentForAuthModal.folNum}</span>
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuoteSentForAuthModal(null);
+                    window.dispatchEvent(new CustomEvent('mvl:quote-sent-for-authorization-dismissed'));
+                  }}
+                  className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white cursor-pointer transition-colors"
+                  title="Cerrar"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4">
+                <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl space-y-2">
+                  <div className="flex items-center gap-2 text-amber-900 font-black text-xs">
+                    <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>Pendiente de Autorización por Dirección</span>
+                  </div>
+                  <p className="text-xs text-amber-900 leading-relaxed font-medium">
+                    Tu cotización ha sido registrada con éxito y enviada a Dirección para su revisión y autorización oficial.
+                  </p>
+                  <div className="p-2.5 bg-amber-100/80 border border-amber-300 rounded-lg text-[11px] text-amber-950 font-bold flex items-start gap-2">
+                    <ShieldCheck className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                    <span>Los botones de WhatsApp y Descargar PDF se habilitarán automáticamente en cuanto el Administrador autorice la cotización.</span>
+                  </div>
+                  <p className="text-[11px] text-emerald-800 font-semibold flex items-center gap-1.5 pt-1">
+                    <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    Recibirás una notificación y alerta sonora en tiempo real en cuanto sea autorizada.
+                  </p>
+                  <div className="pt-1">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 text-[11px] font-bold">
+                      <Check className="w-3.5 h-3.5 text-emerald-700" /> Registrada correctamente en la nube (Supabase)
+                    </span>
+                  </div>
+                </div>
+
+                <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-1.5">
+                  <div className="flex justify-between">
+                    <span className="text-slate-500 font-semibold">Cliente:</span>
+                    <span className="font-bold text-slate-800">{quoteSentForAuthModal.clientName}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500 font-semibold">Concepto:</span>
+                    <span className="font-bold text-slate-800 truncate max-w-[220px]" title={quoteSentForAuthModal.concept}>
+                      {quoteSentForAuthModal.concept}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500 font-semibold">Partidas:</span>
+                    <span className="font-bold text-slate-800">{quoteSentForAuthModal.itemsTable?.length || (quoteSentForAuthModal as any).items?.length || 0}</span>
+                  </div>
+                  <div className="flex justify-between pt-1 border-t border-slate-200">
+                    <span className="text-slate-700 font-bold">Total Cotizado (con IVA):</span>
+                    <span className="font-black text-[#0196C1]">
+                      ${quoteSentForAuthModal.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} {quoteSentForAuthModal.currency || 'MXN'}
+                    </span>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuoteSentForAuthModal(null);
+                    window.dispatchEvent(new CustomEvent('mvl:quote-sent-for-authorization-dismissed'));
+                  }}
+                  className="w-full py-3 px-4 bg-[#0196C1] hover:bg-[#017fa4] active:scale-[0.99] text-white text-xs font-black uppercase tracking-wider rounded-xl cursor-pointer shadow-md shadow-[#0196C1]/20 transition-all flex items-center justify-center gap-2"
+                >
+                  <Award className="w-4 h-4 text-amber-300" />
+                  <span>Entendido / Ver en Estatus de Cotizaciones</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
         )}
       </div>
   );
