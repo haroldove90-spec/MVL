@@ -27,6 +27,9 @@ export interface SyncStatus {
   lastSyncTime?: Date;
 }
 
+// Cache of confirmed client IDs existing in the Supabase 'clients' table
+const KNOWN_SUPABASE_CLIENT_IDS = new Set<string>(['c1', 'c2', 'c_andrea', 'c_metso', 'manual_client', 'publico']);
+
 // ==========================================
 // 1. CLIENTES, PLANTAS Y CONTACTOS
 // ==========================================
@@ -43,6 +46,9 @@ export async function fetchClientsFromSupabase(): Promise<Client[]> {
     }
 
     if (data && data.length > 0) {
+      data.forEach(row => {
+        if (row.id) KNOWN_SUPABASE_CLIENT_IDS.add(String(row.id));
+      });
       const mapped: Client[] = data.map(row => ({
         id: row.id,
         name: row.name || row.company_name,
@@ -96,7 +102,10 @@ export async function persistClientToSupabase(client: Client): Promise<boolean> 
       .from('clients')
       .upsert(fullPayload, { onConflict: 'id' });
 
-    if (!error) return true;
+    if (!error) {
+      if (client.id) KNOWN_SUPABASE_CLIENT_IDS.add(String(client.id));
+      return true;
+    }
 
     // Schema-safe fallback if extended columns (whatsapp/address/city/plants/contacts) haven't been added yet
     console.warn('[dataSync] Full clients upsert notice, retrying base columns:', error.message);
@@ -1145,10 +1154,53 @@ function sanitizeQuoteClientId(clientId?: string | null): string | null {
   const clean = (clientId || '').trim();
   if (!clean) return null;
   const lower = clean.toLowerCase();
-  if (lower === 'manual_client' || lower === 'publico' || lower === 'public' || lower === 'general') {
+  if (
+    lower === 'manual_client' ||
+    lower === 'publico' ||
+    lower === 'public' ||
+    lower === 'general' ||
+    lower === 'general_catalog' ||
+    lower === 'client_mostrador' ||
+    lower.startsWith('client_manual') ||
+    lower.startsWith('manual_')
+  ) {
     return null;
   }
   return clean;
+}
+
+async function resolveSafeQuoteClientId(clientId?: string | null): Promise<string | null> {
+  const sanitized = sanitizeQuoteClientId(clientId);
+  if (!sanitized) return null;
+
+  if (KNOWN_SUPABASE_CLIENT_IDS.has(sanitized)) {
+    return sanitized;
+  }
+
+  // Check local clients list and persist if missing in Supabase
+  try {
+    const localClients = loadFromStorage<Client[]>('mvl_clients', []);
+    const matchingClient = localClients.find(c => c.id === sanitized);
+    if (matchingClient) {
+      const persisted = await persistClientToSupabase(matchingClient).catch(() => false);
+      if (persisted) {
+        KNOWN_SUPABASE_CLIENT_IDS.add(sanitized);
+        return sanitized;
+      }
+    }
+
+    // Verify existence directly in Supabase clients table
+    const { data } = await supabase.from('clients').select('id').eq('id', sanitized).maybeSingle();
+    if (data?.id) {
+      KNOWN_SUPABASE_CLIENT_IDS.add(data.id);
+      return data.id;
+    }
+  } catch {
+    // On any error checking, safely default to null to avoid FK error
+  }
+
+  // Not confirmed in Supabase clients table -> use null for quotes table
+  return null;
 }
 
 function makeUniqueFolioFallback(folNum: string): string {
@@ -1161,7 +1213,7 @@ export async function persistQuoteToSupabase(q: Quote): Promise<boolean> {
     const itemsList = q.itemsTable || (q as any).items || [];
     const safeDate = formatSafeIsoDate(q.date, 0);
     const safeValidUntil = formatSafeIsoDate(q.validUntil, 30, safeDate);
-    const safeClientId = sanitizeQuoteClientId(q.clientId);
+    const safeClientId = await resolveSafeQuoteClientId(q.clientId);
 
     let currentClientId = safeClientId;
     let currentIssuerPartnerId: string | null = q.issuerPartnerId || 'partner_mvl';
@@ -1226,7 +1278,6 @@ export async function persistQuoteToSupabase(q: Quote): Promise<boolean> {
       if (!error) return true;
 
       const msg = (error.message || '').toLowerCase();
-      console.warn(`[dataSync] quotes upsert attempt ${attempt + 1} failed:`, error.code, error.message);
 
       if ((error.code === '23503' || msg.includes('foreign key')) && (msg.includes('client') || currentClientId !== null)) {
         currentClientId = null;
@@ -1277,7 +1328,7 @@ export async function persistQuoteToSupabase(q: Quote): Promise<boolean> {
 
     const { error: fallbackError } = await supabase.from('quotes').upsert(basePayload, { onConflict: 'id' });
     if (fallbackError) {
-      console.warn('[dataSync] Error saving quote to Supabase fallback:', fallbackError.code, fallbackError.message);
+      console.warn('[dataSync] Final fallback saving quote to Supabase:', fallbackError.code, fallbackError.message);
       return false;
     }
     return true;
@@ -1299,7 +1350,8 @@ export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
       ? q.itemsTable
       : (Array.isArray(q.items) ? q.items : []);
 
-    let currentClientId: string | null = sanitizeQuoteClientId(q.clientId);
+    const safeClientId = await resolveSafeQuoteClientId(q.clientId);
+    let currentClientId: string | null = safeClientId;
     let currentIssuerPartnerId: string | null = q.issuerPartnerId || 'partner_mvl';
     let currentFolNum = (q.folNum || '').trim() || `COT-${Date.now().toString().slice(-6)}`;
     unmarkRecordsAsDeleted([q.id, currentFolNum, 'fol_' + currentFolNum]);
@@ -1355,22 +1407,13 @@ export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
         }
 
         const msg = (error.message || '').toLowerCase();
-        console.warn(`[dataSync] quotes_ii upsert attempt ${attempt + 1} failed:`, error.code, error.message);
 
-        if ((error.code === '23503' || msg.includes('foreign key')) && msg.includes('client') && currentClientId !== null) {
+        if ((error.code === '23503' || msg.includes('foreign key')) && (msg.includes('client') || currentClientId !== null)) {
           currentClientId = null;
           continue;
         }
-        if ((error.code === '23503' || msg.includes('foreign key')) && msg.includes('issuer') && currentIssuerPartnerId !== null) {
+        if ((error.code === '23503' || msg.includes('foreign key')) && (msg.includes('issuer') || currentIssuerPartnerId !== null)) {
           currentIssuerPartnerId = currentIssuerPartnerId !== 'partner_mvl' ? 'partner_mvl' : null;
-          continue;
-        }
-        if ((error.code === '23503' || msg.includes('foreign key')) && currentClientId !== null) {
-          currentClientId = null;
-          continue;
-        }
-        if ((error.code === '23503' || msg.includes('foreign key')) && currentIssuerPartnerId !== null) {
-          currentIssuerPartnerId = null;
           continue;
         }
         if (error.code === '23505' || msg.includes('fol_num') || msg.includes('unique')) {
@@ -1416,6 +1459,7 @@ export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
       saveQuotesII().catch(() => false),
       persistQuoteToSupabase({
         ...q,
+        clientId: currentClientId,
         folNum: currentFolNum,
         date: safeDate,
         validUntil: safeValidUntil

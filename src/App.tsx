@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 
 // Data models & Storage helpers
-import { Client, Equipment, InventoryItem, Staff, WorkOrder, UserRole, PurchaseOrder, UserAccount } from './types';
+import { Client, Equipment, InventoryItem, Staff, WorkOrder, UserRole, PurchaseOrder, UserAccount, Quote } from './types';
 import { 
   INITIAL_CLIENTS, INITIAL_EQUIPMENT, INITIAL_INVENTORY, 
   INITIAL_STAFF, INITIAL_WORK_ORDERS, INITIAL_PURCHASE_ORDERS, 
@@ -292,9 +292,19 @@ export default function App() {
       }
     });
 
+    const handleQuoteSentForAuth = (e: Event) => {
+      const custom = e as CustomEvent<{ quote?: Quote }>;
+      if (custom?.detail?.quote) {
+        setCoordFilter('quote_authorizations');
+        setAdminTab('quote_authorizations');
+      }
+    };
+    window.addEventListener('mvl:quote-sent-for-authorization', handleQuoteSentForAuth);
+
     return () => {
       isMounted = false;
       unsubscribe();
+      window.removeEventListener('mvl:quote-sent-for-authorization', handleQuoteSentForAuth);
     };
   }, []);
 

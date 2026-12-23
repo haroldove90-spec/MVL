@@ -2916,6 +2916,12 @@ export default function SalesQuoteModule({
         { playSound: false, showLocalPopup: false }
       );
       playBeepSound('saved');
+      saveToStorage('mvl_recent_quote_authorization_modal', newQ);
+      window.dispatchEvent(
+        new CustomEvent('mvl:quote-sent-for-authorization', {
+          detail: { quote: newQ }
+        })
+      );
     }
 
     if (isDraftOrPendingInventory) {

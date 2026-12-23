@@ -4,6 +4,7 @@
  */
 
 import React, { useState, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { WorkOrder, Staff, Client, Equipment, InventoryItem, Quote, UserAccount } from '../types';
 import { loadFromStorage, getDeletedRecordIds } from '../mockData';
 import { getCurrentUser } from '../lib/authService';
@@ -12,7 +13,7 @@ import {
   MapPin, UserCheck, AlertCircle, FileEdit, Eye, Check,
   BookOpen, HelpCircle, Lightbulb, PlayCircle, ChevronRight, Wrench, ShieldCheck,
   Package, Layers, LayoutGrid, Bell, CheckCheck, FileText, Star, Sparkles, Zap, Building2, Award,
-  Download, MessageSquare, Lock, RefreshCw, Phone, Search
+  Download, MessageSquare, Lock, RefreshCw, Phone, Search, X
 } from 'lucide-react';
 import SalesQuoteModule from './SalesQuoteModule';
 import SalesQuoteIIModule from './SalesQuoteIIModule';
@@ -158,6 +159,16 @@ export default function CoordinatorDashboard({
   const [downloadingAuthQuoteId, setDownloadingAuthQuoteId] = useState<string | null>(null);
   const [inspectingAuthQuote, setInspectingAuthQuote] = useState<Quote | null>(null);
   const [authActionToast, setAuthActionToast] = useState<{ type: 'success' | 'info' | 'warning'; text: string } | null>(null);
+  const [sentForAuthModalQuote, setSentForAuthModalQuote] = useState<Quote | null>(() => {
+    const cached = loadFromStorage<Quote | null>('mvl_recent_quote_authorization_modal', null);
+    if (cached) {
+      try {
+        localStorage.removeItem('mvl_recent_quote_authorization_modal');
+      } catch {}
+      return cached;
+    }
+    return null;
+  });
   const [, setNotifTick] = useState(0);
 
   const showAuthToast = useCallback((type: 'success' | 'info' | 'warning', text: string) => {
@@ -222,6 +233,21 @@ export default function CoordinatorDashboard({
       }
     };
 
+    const handleQuoteSentForAuth = (e: Event) => {
+      const custom = e as CustomEvent<{ quote?: Quote }>;
+      if (custom?.detail?.quote) {
+        const q = custom.detail.quote;
+        setSentForAuthModalQuote(q);
+        setStatusFilter('quote_authorizations');
+        setAuthSubFilter('all');
+        setAuthQuotes(prev => {
+          const filtered = prev.filter(item => item.id !== q.id);
+          return [q, ...filtered];
+        });
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    };
+
     const handleNotificationsUpdated = () => {
       setNotifTick(t => t + 1);
     };
@@ -238,6 +264,7 @@ export default function CoordinatorDashboard({
       .then(() => setNotifTick(t => t + 1))
       .catch(() => {});
     window.addEventListener('mvl:quotes-updated', handleQuotesUpdated);
+    window.addEventListener('mvl:quote-sent-for-authorization', handleQuoteSentForAuth);
     window.addEventListener('mvl_notifications_updated', handleNotificationsUpdated);
     window.addEventListener('focus', handleFocus);
 
@@ -254,12 +281,13 @@ export default function CoordinatorDashboard({
 
     return () => {
       window.removeEventListener('mvl:quotes-updated', handleQuotesUpdated);
+      window.removeEventListener('mvl:quote-sent-for-authorization', handleQuoteSentForAuth);
       window.removeEventListener('mvl_notifications_updated', handleNotificationsUpdated);
       window.removeEventListener('focus', handleFocus);
       unsubscribeQuoteSync();
       window.clearInterval(pollInterval);
     };
-  }, [syncAuthQuotesFromCloud]);
+  }, [syncAuthQuotesFromCloud, setStatusFilter]);
 
   const handleDownloadAuthorizedPdf = async (q: Quote) => {
     if (!isQuoteAuthorizedStatus(q.status)) {
@@ -406,6 +434,96 @@ export default function CoordinatorDashboard({
       }));
       if (updatedEq) persistEquipmentToSupabase(updatedEq);
     }
+  };
+
+  // Render Pop-Up modal indicating that the quotation has been sent for authorization
+  const renderSentForAuthModal = () => {
+    if (!sentForAuthModalQuote || typeof document === 'undefined') return null;
+    return createPortal(
+      <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs animate-in fade-in duration-200">
+        <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-200 text-left">
+          <div className="p-5 bg-gradient-to-r from-[#0196C1] to-[#017fa4] text-white flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center shrink-0 shadow-xs">
+                <CheckCircle2 className="w-6 h-6 text-white" />
+              </div>
+              <div>
+                <h3 className="font-black text-base leading-tight">¡Cotización Enviada para su Autorización!</h3>
+                <p className="text-xs text-cyan-100 mt-0.5 font-medium">
+                  Folio: <span className="font-black text-white">{sentForAuthModalQuote.folNum}</span>
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSentForAuthModalQuote(null)}
+              className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white cursor-pointer transition-colors"
+              title="Cerrar"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="p-5 space-y-4">
+            <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl space-y-2">
+              <div className="flex items-center gap-2 text-amber-900 font-black text-xs">
+                <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>Pendiente de Autorización por Dirección</span>
+              </div>
+              <p className="text-xs text-amber-900 leading-relaxed font-medium">
+                Tu cotización ha sido registrada con éxito y enviada a Dirección para su revisión y autorización oficial.
+              </p>
+              <div className="p-2.5 bg-amber-100/80 border border-amber-300 rounded-lg text-[11px] text-amber-950 font-bold flex items-start gap-2">
+                <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <span>Los botones de WhatsApp y Descargar PDF se habilitarán automáticamente en cuanto el Administrador autorice la cotización.</span>
+              </div>
+              <p className="text-[11px] text-emerald-800 font-semibold flex items-center gap-1.5 pt-1">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                Recibirás una notificación y alerta sonora en tiempo real en cuanto sea autorizada.
+              </p>
+              <div className="pt-1">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-900 text-[11px] font-bold">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" /> Registrada correctamente en la nube (Supabase)
+                </span>
+              </div>
+            </div>
+
+            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-1.5">
+              <div className="flex justify-between">
+                <span className="text-slate-500 font-semibold">Cliente:</span>
+                <span className="font-bold text-slate-800">{sentForAuthModalQuote.clientName}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500 font-semibold">Concepto:</span>
+                <span className="font-bold text-slate-800 truncate max-w-[220px]" title={sentForAuthModalQuote.concept}>
+                  {sentForAuthModalQuote.concept}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500 font-semibold">Partidas:</span>
+                <span className="font-bold text-slate-800">{sentForAuthModalQuote.itemsTable?.length || (sentForAuthModalQuote as any).items?.length || 0}</span>
+              </div>
+              <div className="flex justify-between pt-1 border-t border-slate-200">
+                <span className="text-slate-700 font-bold">Total Cotizado (con IVA):</span>
+                <span className="font-black text-[#0196C1]">
+                  ${sentForAuthModalQuote.total.toLocaleString('es-MX', { minimumFractionDigits: 2 })} {sentForAuthModalQuote.currency || 'MXN'}
+                </span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setSentForAuthModalQuote(null)}
+              className="w-full py-3 px-4 bg-[#0196C1] hover:bg-[#017fa4] active:scale-[0.99] text-white text-xs font-black uppercase tracking-wider rounded-xl cursor-pointer shadow-md shadow-[#0196C1]/20 transition-all flex items-center justify-center gap-2"
+            >
+              <Award className="w-4 h-4 text-amber-300" />
+              <span>Entendido / Ver en Estatus de Cotizaciones</span>
+            </button>
+          </div>
+        </div>
+      </div>,
+      document.body
+    );
   };
 
   // Navigation header for Coordinator
@@ -1239,6 +1357,8 @@ export default function CoordinatorDashboard({
           onDownloadPdf={handleDownloadAuthorizedPdf}
           onShareWhatsApp={handleShareAuthorizedWhatsApp}
         />
+
+        {renderSentForAuthModal()}
       </div>
     );
   }
@@ -1729,6 +1849,7 @@ export default function CoordinatorDashboard({
         </div>
       )}
 
+      {renderSentForAuthModal()}
     </div>
   );
 }

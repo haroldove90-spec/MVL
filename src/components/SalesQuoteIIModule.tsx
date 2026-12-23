@@ -1897,10 +1897,23 @@ export default function SalesQuoteIIModule({
       baseMapQ1.set(quotePayload.id, quotePayload);
       saveToStorage('mvl_quotes', sortQuotesNewestFirst(Array.from(baseMapQ1.values())));
 
-      // Show immediate Pop-Up with Sound to Sales user confirming saved & awaiting Admin authorization
+      // Cache for immediate popup modal and trigger redirection to Estatus de cotizaciones
+      saveToStorage('mvl_recent_quote_authorization_modal', quotePayload);
       playBeepSound('saved');
-      setSavedPendingCloudStatus('saving');
-      setSavedPendingModalQuote(quotePayload);
+
+      // Dispatch event to activate authorization popup in Estatus de cotizaciones
+      window.dispatchEvent(
+        new CustomEvent('mvl:quote-sent-for-authorization', {
+          detail: { quote: quotePayload }
+        })
+      );
+
+      if (onGoToHistory) {
+        onGoToHistory();
+      } else {
+        setSavedPendingCloudStatus('saving');
+        setSavedPendingModalQuote(quotePayload);
+      }
 
       // Reset form cleanly for next quote
       resetNewQuoteForm(nextStoredII);
