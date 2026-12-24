@@ -1898,29 +1898,7 @@ export default function SalesQuoteIIModule({
       baseMapQ1.set(quotePayload.id, quotePayload);
       saveToStorage('mvl_quotes', sortQuotesNewestFirst(Array.from(baseMapQ1.values())));
 
-      // Cache for immediate popup modal and trigger redirection to Estatus de cotizaciones
-      saveToStorage('mvl_recent_quote_authorization_modal', quotePayload);
-      playBeepSound('saved');
-
-      // Dispatch event to activate authorization popup in Estatus de cotizaciones
-      window.dispatchEvent(
-        new CustomEvent('mvl:quote-sent-for-authorization', {
-          detail: { quote: quotePayload }
-        })
-      );
-
-      if (onGoToHistory) {
-        onGoToHistory();
-      } else {
-        setSavedPendingCloudStatus('saving');
-        setSavedPendingModalQuote(quotePayload);
-      }
-
-      // Reset form cleanly for next quote
-      resetNewQuoteForm(nextStoredII);
-      setSearchQuery('');
-      setStatusFilter('all');
-
+      // 2. Persist directly to Supabase and send notifications BEFORE navigating
       const persistWithRetry = async (): Promise<boolean> => {
         let saved = await persistQuoteIIToSupabase(quotePayload);
         if (!saved) {
@@ -1930,7 +1908,7 @@ export default function SalesQuoteIIModule({
         return saved;
       };
 
-      const cloudTimeout = new Promise<boolean>(resolve => setTimeout(() => resolve(false), 7000));
+      const cloudTimeout = new Promise<boolean>(resolve => setTimeout(() => resolve(false), 5000));
       const [cloudSaved, adminNotifRes] = await Promise.all([
         Promise.race([persistWithRetry(), cloudTimeout]).catch(() => false),
         addNotificationAsync(
@@ -1971,8 +1949,30 @@ export default function SalesQuoteIIModule({
       broadcastQuoteSyncEvent({ quote: quotePayload, action: wasEditing ? 'updated' : 'created' }).catch(() => {});
       window.dispatchEvent(new CustomEvent('mvl:quotes-updated', { detail: { updatedQuote: quotePayload } }));
 
+      // 3. Cache for popup modal and trigger redirection to Estatus de cotizaciones
+      saveToStorage('mvl_recent_quote_authorization_modal', quotePayload);
+      playBeepSound('saved');
+
+      // Dispatch event to activate authorization popup in Estatus de cotizaciones
+      window.dispatchEvent(
+        new CustomEvent('mvl:quote-sent-for-authorization', {
+          detail: { quote: quotePayload }
+        })
+      );
+
+      // Reset form cleanly for next quote
+      resetNewQuoteForm(nextStoredII);
+      setSearchQuery('');
+      setStatusFilter('all');
+
       setSavedPendingCloudStatus(cloudSaved ? 'saved' : 'local_only');
       checkCloudQuotesCount();
+
+      if (onGoToHistory) {
+        onGoToHistory();
+      } else {
+        setSavedPendingModalQuote(quotePayload);
+      }
 
       if (cloudSaved) {
         setSuccessNotice(
