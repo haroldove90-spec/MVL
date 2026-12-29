@@ -936,28 +936,41 @@ export default function CoordinatorDashboard({
                 : 'Monitorea tus cotizaciones autorizadas y pendientes por Dirección, descarga PDFs oficiales, envía por WhatsApp y consulta tu historial.'}
             </p>
           </div>
-          <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
-            {activeTab === 'notifications' && (
+          <div className="flex flex-col items-start sm:items-end gap-2 self-start sm:self-auto shrink-0">
+            <div className="flex items-center gap-2">
+              {activeTab === 'notifications' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    markAllNotificationsAsRead('coordinator');
+                    setNotifTick(t => t + 1);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition-all cursor-pointer shadow-xs"
+                >
+                  <CheckCheck className="w-3.5 h-3.5 text-cyan-300" />
+                  <span>Marcar todas leídas</span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => {
-                  markAllNotificationsAsRead('coordinator');
-                  setNotifTick(t => t + 1);
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition-all cursor-pointer shadow-xs"
+                onClick={() => syncAuthQuotesFromCloud(true)}
+                disabled={isSyncingAuthQuotes}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-2xs"
               >
-                <CheckCheck className="w-3.5 h-3.5 text-cyan-300" />
-                <span>Marcar todas leídas</span>
+                <RefreshCw className={`w-3.5 h-3.5 ${isSyncingAuthQuotes ? 'animate-spin text-[#0196C1]' : ''}`} />
+                <span>{isSyncingAuthQuotes ? 'Sincronizando...' : 'Actualizar'}</span>
               </button>
-            )}
+            </div>
+
+            {/* Atajo directo para generar una nueva cotización abajo de Actualizar */}
             <button
               type="button"
-              onClick={() => syncAuthQuotesFromCloud(true)}
-              disabled={isSyncingAuthQuotes}
-              className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+              onClick={() => setStatusFilter('quotes_ii')}
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#0196C1] hover:bg-[#017fa4] active:scale-[0.98] text-white rounded-xl text-xs font-black shadow-sm transition-all cursor-pointer tracking-wide"
+              title="Generar nueva cotización industrial"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingAuthQuotes ? 'animate-spin text-[#0196C1]' : ''}`} />
-              <span>{isSyncingAuthQuotes ? 'Sincronizando...' : 'Actualizar'}</span>
+              <Plus className="w-4 h-4 text-white" />
+              <span>+ Nueva Cotización</span>
             </button>
           </div>
         </div>
