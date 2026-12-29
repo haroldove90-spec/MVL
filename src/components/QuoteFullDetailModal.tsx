@@ -8,7 +8,7 @@ import { Quote, QuoteItem } from '../types';
 import { FACEBOOK_LOGO_URL, FACEBOOK_LOGO_FALLBACK_URL } from '../lib/supabase';
 import {
   FileText, X, Download, Share2, Mail, Lock, CheckCircle2, Clock,
-  XCircle, Edit2, Camera, FileDown, FileCheck, ShieldCheck
+  XCircle, Edit2, Camera, FileDown, FileCheck, ShieldCheck, Trash2
 } from 'lucide-react';
 
 export interface QuoteFullDetailModalProps {
@@ -21,6 +21,7 @@ export interface QuoteFullDetailModalProps {
   onOpenEmail?: (quote: Quote) => void;
   onAdminEdit?: (quote: Quote) => void;
   onAdminAuthorize?: (quote: Quote) => void;
+  onDeleteQuote?: (quote: Quote) => void;
   onInspectAttachment?: (info: {
     type: 'plate' | 'manual';
     equipmentName?: string;
@@ -74,6 +75,7 @@ export const QuoteFullDetailModal: React.FC<QuoteFullDetailModalProps> = ({
   onOpenEmail,
   onAdminEdit,
   onAdminAuthorize,
+  onDeleteQuote,
   onInspectAttachment
 }) => {
   const [fbFailed, setFbFailed] = useState(false);
@@ -268,6 +270,18 @@ export const QuoteFullDetailModal: React.FC<QuoteFullDetailModalProps> = ({
                   Descargar PDF
                 </button>
               </div>
+            )}
+
+            {onDeleteQuote && (
+              <button
+                type="button"
+                onClick={() => onDeleteQuote(quote)}
+                className="px-3 py-1.5 bg-rose-600/20 hover:bg-rose-600/35 text-rose-300 hover:text-white border border-rose-500/30 text-xs font-bold rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors"
+                title="Eliminar esta cotización"
+              >
+                <Trash2 className="w-3.5 h-3.5 text-rose-400" />
+                Eliminar
+              </button>
             )}
 
             <button

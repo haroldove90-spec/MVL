@@ -6,14 +6,14 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { WorkOrder, Staff, Client, Equipment, InventoryItem, Quote, UserAccount } from '../types';
-import { loadFromStorage, getDeletedRecordIds } from '../mockData';
+import { loadFromStorage, saveToStorage, getDeletedRecordIds, markRecordAsDeleted } from '../mockData';
 import { getCurrentUser, normalizeUserRole } from '../lib/authService';
 import { 
   Calendar, Plus, Clock, FileCheck, CheckCircle2, 
   MapPin, UserCheck, AlertCircle, FileEdit, Eye, Check,
   BookOpen, HelpCircle, Lightbulb, PlayCircle, ChevronRight, Wrench, ShieldCheck,
   Package, Layers, LayoutGrid, Bell, CheckCheck, FileText, Star, Sparkles, Zap, Building2, Award,
-  Download, MessageSquare, Lock, RefreshCw, Phone, Search, X
+  Download, MessageSquare, Lock, RefreshCw, Phone, Search, X, Trash2
 } from 'lucide-react';
 import SalesQuoteModule from './SalesQuoteModule';
 import SalesQuoteIIModule from './SalesQuoteIIModule';
@@ -31,7 +31,8 @@ import {
   fetchQuotesIIFromSupabase,
   persistWorkOrderToSupabase,
   persistInventoryItemToSupabase,
-  persistEquipmentToSupabase
+  persistEquipmentToSupabase,
+  deleteQuotesFromSupabase
 } from '../lib/dataSyncService';
 import { downloadQuoteAsPdf } from '../lib/quotePdfGenerator';
 import { buildQuoteWhatsAppUrl, resolveClientWhatsApp } from '../lib/whatsappShare';
