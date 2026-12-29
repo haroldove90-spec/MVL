@@ -586,6 +586,54 @@ export default function SalesQuoteIIModule({
   );
   const selectedPartner = issuerPartners.find(p => p.id === selectedPartnerId) || issuerPartners[0] || INITIAL_ISSUER_PARTNERS[0];
 
+  // Modals for Partner fiscal management (Emisores)
+  const [showManagePartnersModal, setShowManagePartnersModal] = useState(false);
+  const [editingPartner, setEditingPartner] = useState<IssuerPartner | null>(null);
+  const [partnerFormData, setPartnerFormData] = useState<Partial<IssuerPartner>>({});
+
+  const handleSaveIssuerPartner = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!partnerFormData.name || !partnerFormData.rfc) return;
+
+    if (editingPartner) {
+      const updated = issuerPartners.map(p =>
+        p.id === editingPartner.id ? { ...p, ...partnerFormData } as IssuerPartner : p
+      );
+      setIssuerPartners(updated);
+    } else {
+      const newPartner: IssuerPartner = {
+        id: 'partner_' + Date.now(),
+        name: partnerFormData.name.trim(),
+        businessName: partnerFormData.businessName?.trim() || partnerFormData.name.trim().toUpperCase(),
+        rfc: partnerFormData.rfc.trim().toUpperCase(),
+        taxRegime: partnerFormData.taxRegime?.trim() || '612 - Personas Físicas con Actividades Empresariales y Profesionales',
+        address: partnerFormData.address?.trim() || 'José Pérez Marañón #118 B, San José del Consuelo II, León, Gto.',
+        phone: partnerFormData.phone?.trim() || '477-710-9900',
+        email: partnerFormData.email?.trim() || 'administracion@mvlmaquinaria.com',
+        roleDescription: partnerFormData.roleDescription?.trim() || 'Socio Emisor MVL',
+        digitalSignatureUrl: partnerFormData.digitalSignatureUrl || `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(partnerFormData.name)}`
+      };
+      setIssuerPartners(prev => [...prev, newPartner]);
+      setSelectedPartnerId(newPartner.id);
+    }
+    setEditingPartner(null);
+    setPartnerFormData({});
+  };
+
+  const handleDeleteIssuerPartner = (id: string) => {
+    if (issuerPartners.length <= 1) {
+      alert('Debe existir al menos un socio emisor registrado en el sistema.');
+      return;
+    }
+    if (confirm('¿Confirmas que deseas eliminar este socio emisor del catálogo?')) {
+      const updated = issuerPartners.filter(p => p.id !== id);
+      setIssuerPartners(updated);
+      if (selectedPartnerId === id) {
+        setSelectedPartnerId(updated[0]?.id || 'partner_mvl');
+      }
+    }
+  };
+
   const usernameKey = activeLoggedUser?.username || activeLoggedUser?.email || 'default_user';
   const [corporateSignature, setCorporateSignature] = useState<CorporateSignatureData>(() =>
     loadLocalUserSignature(usernameKey, activeLoggedUser)
@@ -2228,10 +2276,24 @@ export default function SalesQuoteIIModule({
 
           {/* ¿QUÉ SOCIO EMITIRÁ FACTURA? (EMISOR DE LA COTIZACIÓN) */}
           <div className="bg-sky-50/80 p-4 rounded-2xl border border-sky-200 space-y-2">
-            <label className="text-[11px] font-black text-sky-900 uppercase flex items-center justify-between">
-              <span className="flex items-center gap-1.5"><Shield className="w-4 h-4 text-[#0196C1]" /> ¿Qué Socio Emitirá Factura? (Emisor de la Cotización)</span>
-              <span className="text-[10px] text-slate-500 font-medium">Gestionable en Panel Admin (Expediente Fiscal)</span>
-            </label>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <label className="text-[11px] font-black text-sky-900 uppercase flex items-center gap-1.5">
+                <Shield className="w-4 h-4 text-[#0196C1]" /> ¿Qué Socio Emitirá Factura? (Emisor de la Cotización)
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingPartner(null);
+                  setPartnerFormData({});
+                  setShowManagePartnersModal(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-[#0196C1] hover:bg-[#017fa4] text-white rounded-xl shadow-xs transition-colors cursor-pointer self-start sm:self-auto"
+                title="Registrar nuevo emisor o editar socios fiscales"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>+ Nuevo Emisor / Gestionar Socios ⚙️</span>
+              </button>
+            </div>
             <select
               value={selectedPartnerId}
               onChange={e => setSelectedPartnerId(e.target.value)}
@@ -3799,6 +3861,201 @@ export default function SalesQuoteIIModule({
                 <Award className="w-4 h-4 text-amber-300" />
                 <span>Ir a Estatus de Cotizaciones</span>
               </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* MODAL GESTIÓN DE SOCIOS EMISORES MVL */}
+      {showManagePartnersModal && typeof document !== 'undefined' && createPortal(
+        <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 space-y-4 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
+            <div className="flex justify-between items-center border-b border-slate-100 pb-3">
+              <h3 className="text-sm font-black text-slate-800 flex items-center gap-2">
+                <Award className="w-4 h-4 text-[#0196C1]" />
+                Catálogo de Socios Emisores MVL & Consistencia Fiscal
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowManagePartnersModal(false);
+                  setEditingPartner(null);
+                  setPartnerFormData({});
+                }}
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Formulario de Alta o Edición */}
+            <form onSubmit={handleSaveIssuerPartner} className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
+              <h4 className="text-xs font-black text-slate-800 flex items-center gap-1.5">
+                <Edit3 className="w-3.5 h-3.5 text-[#0196C1]" />
+                {editingPartner ? `Modificar Datos de: ${editingPartner.name}` : 'Registrar Nuevo Socio Emisor'}
+              </h4>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] font-extrabold text-slate-500 uppercase mb-1">Nombre del Socio *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Ej. Ing. Víctor Pedro Ramírez Barrios"
+                    value={partnerFormData.name || ''}
+                    onChange={e => setPartnerFormData(prev => ({ ...prev, name: e.target.value }))}
+                    className="w-full text-xs p-2.5 bg-white border border-slate-200 rounded-lg outline-none font-bold"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-extrabold text-slate-500 uppercase mb-1">Razón Social Fiscal</label>
+                  <input
+                    type="text"
+                    placeholder="Ej. MVL Maquinaria y Servicios Industriales S.A. de C.V."
+                    value={partnerFormData.businessName || ''}
+                    onChange={e => setPartnerFormData(prev => ({ ...prev, businessName: e.target.value }))}
+                    className="w-full text-xs p-2.5 bg-white border border-slate-200 rounded-lg outline-none font-bold"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-extrabold text-slate-500 uppercase mb-1">RFC Fiscal *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Ej. RABV891002TF6 / MVL190823AA1"
+                    value={partnerFormData.rfc || ''}
+                    onChange={e => setPartnerFormData(prev => ({ ...prev, rfc: e.target.value.toUpperCase() }))}
+                    className="w-full text-xs p-2.5 bg-white border border-slate-200 rounded-lg outline-none font-mono font-bold uppercase"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-extrabold text-slate-500 uppercase mb-1">Régimen Fiscal</label>
+                  <input
+                    type="text"
+                    placeholder="612 - Personas Físicas / 601 - General de Ley"
+                    value={partnerFormData.taxRegime || ''}
+                    onChange={e => setPartnerFormData(prev => ({ ...prev, taxRegime: e.target.value }))}
+                    className="w-full text-xs p-2.5 bg-white border border-slate-200 rounded-lg outline-none"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-[10px] font-extrabold text-slate-500 uppercase mb-1">Domicilio Fiscal</label>
+                  <input
+                    type="text"
+                    placeholder="Calle, Número, Colonia, C.P., Ciudad, Estado"
+                    value={partnerFormData.address || ''}
+                    onChange={e => setPartnerFormData(prev => ({ ...prev, address: e.target.value }))}
+                    className="w-full text-xs p-2.5 bg-white border border-slate-200 rounded-lg outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-extrabold text-slate-500 uppercase mb-1">Teléfono</label>
+                  <input
+                    type="text"
+                    placeholder="477-710-9900"
+                    value={partnerFormData.phone || ''}
+                    onChange={e => setPartnerFormData(prev => ({ ...prev, phone: e.target.value }))}
+                    className="w-full text-xs p-2.5 bg-white border border-slate-200 rounded-lg outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-extrabold text-slate-500 uppercase mb-1">Correo Electrónico</label>
+                  <input
+                    type="email"
+                    placeholder="contacto@mvlmaquinaria.com"
+                    value={partnerFormData.email || ''}
+                    onChange={e => setPartnerFormData(prev => ({ ...prev, email: e.target.value }))}
+                    className="w-full text-xs p-2.5 bg-white border border-slate-200 rounded-lg outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                {editingPartner && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingPartner(null);
+                      setPartnerFormData({});
+                    }}
+                    className="px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-200 rounded-lg cursor-pointer"
+                  >
+                    Cancelar Edición
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-[#0196C1] hover:bg-[#017fa4] text-white text-xs font-bold rounded-lg shadow-xs cursor-pointer"
+                >
+                  {editingPartner ? 'Guardar Cambios Fiscales' : 'Agregar Socio Emisor'}
+                </button>
+              </div>
+            </form>
+
+            {/* Listado de Socios Registrados */}
+            <div className="space-y-2">
+              <span className="text-[10px] font-extrabold text-slate-400 uppercase block">
+                Socios Registrados Activos ({issuerPartners.length})
+              </span>
+              <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                {issuerPartners.map(p => (
+                  <div key={p.id} className="p-3 bg-white flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 hover:bg-slate-50">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-black text-slate-900">{p.name}</span>
+                        {selectedPartnerId === p.id && (
+                          <span className="text-[9px] bg-sky-100 text-[#0196C1] font-bold px-2 py-0.5 rounded-full">
+                            Seleccionado en Cotización Actual
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[11px] font-mono text-slate-600 font-bold block">RFC: {p.rfc} | {p.businessName}</span>
+                      <span className="text-[10px] text-slate-400 block">{p.address} • {p.phone}</span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 self-end sm:self-center">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedPartnerId(p.id);
+                          setShowManagePartnersModal(false);
+                        }}
+                        className={`px-2.5 py-1 text-[10px] font-bold rounded-lg cursor-pointer ${
+                          selectedPartnerId === p.id ? 'bg-[#0196C1] text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                        }`}
+                      >
+                        {selectedPartnerId === p.id ? 'Activo' : 'Usar'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingPartner(p);
+                          setPartnerFormData(p);
+                        }}
+                        className="p-1.5 text-slate-500 hover:text-[#0196C1] hover:bg-sky-50 rounded-lg cursor-pointer"
+                        title="Editar datos fiscales"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteIssuerPartner(p.id)}
+                        className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg cursor-pointer"
+                        title="Eliminar socio emisor"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         </div>,
