@@ -418,6 +418,50 @@ CREATE TABLE IF NOT EXISTS public.app_notifications (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- 14D. TABLA DE SOCIOS EMISORES DE COTIZACIONES (issuer_partners)
+CREATE TABLE IF NOT EXISTS public.issuer_partners (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  business_name TEXT NOT NULL,
+  rfc TEXT NOT NULL,
+  tax_regime TEXT DEFAULT '612 - Personas Físicas con Actividades Empresariales y Profesionales',
+  address TEXT DEFAULT 'José Pérez Marañón #118 B, San José del Consuelo II, León, Gto.',
+  phone TEXT DEFAULT '477-710-9900',
+  email TEXT DEFAULT 'administracion@mvlmaquinaria.com',
+  logo_url TEXT,
+  digital_signature_url TEXT,
+  role_description TEXT DEFAULT 'Socio Emisor MVL',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Semilla inicial de socios emisores
+INSERT INTO public.issuer_partners (id, name, business_name, rfc, tax_regime, address, phone, email, role_description)
+VALUES
+  (
+    'partner_mvl',
+    'MVL Maquinaria y Servicios Industriales S.A. de C.V.',
+    'MVL MAQUINARIA Y SERVICIOS INDUSTRIALES S.A. DE C.V.',
+    'MMS190320TK4',
+    '601 - General de Ley Personas Morales',
+    'José Pérez Marañón #118 B, San José del Consuelo II, C.P. 37217, León, Guanajuato',
+    '477-710-9900',
+    'administracion@mvlmaquinaria.com',
+    'Razón Social Corporativa / Dirección General'
+  ),
+  (
+    'partner_victor',
+    'Ing. Víctor Pedro Ramírez Barrios',
+    'VÍCTOR PEDRO RAMÍREZ BARRIOS',
+    'RABV891002TF6',
+    '612 - Personas Físicas con Actividades Empresariales y Profesionales',
+    'José Pérez Marañón #118 B, San José del Consuelo II, C.P. 37217, León, Guanajuato',
+    '477-710-9900',
+    'victor.ramirez@mvlmaquinaria.com',
+    'Socio Fundador / Director de Operaciones'
+  )
+ON CONFLICT (id) DO NOTHING;
+
 -- 15. HABILITAR ROW LEVEL SECURITY (RLS) Y POLÍTICAS LIMPIAS EN TODAS LAS TABLAS
 ALTER TABLE public.user_accounts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.user_signatures ENABLE ROW LEVEL SECURITY;
@@ -428,6 +472,7 @@ ALTER TABLE public.inventory ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.work_orders ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.quotes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.quotes_ii ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.issuer_partners ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.customer_kits ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.expense_control ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.purchase_orders ENABLE ROW LEVEL SECURITY;
@@ -442,7 +487,7 @@ DECLARE
   t TEXT;
   tables TEXT[] := ARRAY[
     'user_accounts', 'user_signatures', 'staff', 'clients', 'equipment',
-    'inventory', 'work_orders', 'quotes', 'quotes_ii', 'customer_kits',
+    'inventory', 'work_orders', 'quotes', 'quotes_ii', 'issuer_partners', 'customer_kits',
     'expense_control', 'purchase_orders', 'catalog_categories', 'catalog_items',
     'custom_catalog_options', 'notifications', 'app_notifications'
   ];
@@ -465,7 +510,7 @@ DROP POLICY IF EXISTS "Lectura publica bucket face" ON storage.objects;
 DO $$
 DECLARE
   t TEXT;
-  rt_tables TEXT[] := ARRAY['clients', 'equipment', 'inventory', 'staff', 'user_accounts', 'user_signatures', 'quotes', 'quotes_ii', 'custom_catalog_options', 'notifications', 'app_notifications'];
+  rt_tables TEXT[] := ARRAY['clients', 'equipment', 'inventory', 'staff', 'user_accounts', 'user_signatures', 'quotes', 'quotes_ii', 'issuer_partners', 'custom_catalog_options', 'notifications', 'app_notifications'];
 BEGIN
   FOREACH t IN ARRAY rt_tables LOOP
     BEGIN

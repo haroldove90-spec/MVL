@@ -26,7 +26,10 @@ import {
   persistUserSignatureToSupabase,
   deleteQuotesFromSupabase,
   syncAllQuotesToSupabase,
-  fetchSupabaseQuotesCount
+  fetchSupabaseQuotesCount,
+  fetchIssuerPartnersFromSupabase,
+  persistIssuerPartnerToSupabase,
+  deleteIssuerPartnerFromSupabase
 } from '../lib/dataSyncService';
 import { getCurrentUser, normalizeUserRole } from '../lib/authService';
 import { addNotificationAsync, broadcastQuoteSyncEvent, subscribeToQuoteSyncEvents } from '../lib/notificationStore';
@@ -581,6 +584,17 @@ export default function SalesQuoteIIModule({
     saveToStorage('mvl_issuer_partners', issuerPartners);
   }, [issuerPartners]);
 
+  // Cloud sync of issuer partners on mount
+  useEffect(() => {
+    fetchIssuerPartnersFromSupabase()
+      .then(cloudPartners => {
+        if (cloudPartners && cloudPartners.length > 0) {
+          setIssuerPartners(cloudPartners);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   const [selectedPartnerId, setSelectedPartnerId] = useState<string>(() =>
     issuerPartners[0]?.id || 'partner_mvl'
   );
@@ -600,6 +614,8 @@ export default function SalesQuoteIIModule({
         p.id === editingPartner.id ? { ...p, ...partnerFormData } as IssuerPartner : p
       );
       setIssuerPartners(updated);
+      const saved = updated.find(p => p.id === editingPartner.id);
+      if (saved) void persistIssuerPartnerToSupabase(saved);
     } else {
       const newPartner: IssuerPartner = {
         id: 'partner_' + Date.now(),
@@ -615,6 +631,7 @@ export default function SalesQuoteIIModule({
       };
       setIssuerPartners(prev => [...prev, newPartner]);
       setSelectedPartnerId(newPartner.id);
+      void persistIssuerPartnerToSupabase(newPartner);
     }
     setEditingPartner(null);
     setPartnerFormData({});
@@ -628,6 +645,7 @@ export default function SalesQuoteIIModule({
     if (confirm('¿Confirmas que deseas eliminar este socio emisor del catálogo?')) {
       const updated = issuerPartners.filter(p => p.id !== id);
       setIssuerPartners(updated);
+      void deleteIssuerPartnerFromSupabase(id);
       if (selectedPartnerId === id) {
         setSelectedPartnerId(updated[0]?.id || 'partner_mvl');
       }
@@ -2291,7 +2309,7 @@ export default function SalesQuoteIIModule({
                 title="Registrar nuevo emisor o editar socios fiscales"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>+ Nuevo Emisor / Gestionar Socios ⚙️</span>
+                <span>Nuevo Emisor / Gestionar Socios ⚙️</span>
               </button>
             </div>
             <select

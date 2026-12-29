@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import { Client, Equipment, Staff, Quote, InventoryItem, CustomerKitItem, WorkOrder, PurchaseOrder, CompanyTaxDoc } from '../types';
+import { Client, Equipment, Staff, Quote, InventoryItem, CustomerKitItem, WorkOrder, PurchaseOrder, CompanyTaxDoc, IssuerPartner } from '../types';
 import { 
   INITIAL_CLIENTS, 
   INITIAL_EQUIPMENT, 
@@ -10,6 +10,7 @@ import {
   INITIAL_WORK_ORDERS,
   INITIAL_PURCHASE_ORDERS,
   INITIAL_COMPANY_TAX_DOCS,
+  INITIAL_ISSUER_PARTNERS,
   saveToStorage,
   loadFromStorage,
   getDeletedRecordIds,
@@ -2260,6 +2261,95 @@ export function subscribeToAllChanges(
   } catch (err) {
     console.warn('[dataSync] Error establishing realtime subscription:', err);
     return () => {};
+  }
+}
+
+// ==========================================
+// 12. SOCIOS EMISORES DE COTIZACIONES (issuer_partners)
+// ==========================================
+export async function fetchIssuerPartnersFromSupabase(): Promise<IssuerPartner[]> {
+  const local = loadFromStorage<IssuerPartner[]>('mvl_issuer_partners', INITIAL_ISSUER_PARTNERS);
+  try {
+    const { data, error } = await supabase
+      .from('issuer_partners')
+      .select('*')
+      .order('created_at', { ascending: true });
+
+    if (error || !data || data.length === 0) {
+      return local;
+    }
+
+    const cloudPartners: IssuerPartner[] = data.map((row: any) => ({
+      id: row.id,
+      name: row.name,
+      businessName: row.business_name || row.businessName || row.name,
+      rfc: row.rfc,
+      taxRegime: row.tax_regime || row.taxRegime || '',
+      address: row.address || '',
+      phone: row.phone || '',
+      email: row.email || '',
+      logoUrl: row.logo_url || row.logoUrl,
+      digitalSignatureUrl: row.digital_signature_url || row.digitalSignatureUrl,
+      roleDescription: row.role_description || row.roleDescription
+    }));
+
+    const map = new Map<string, IssuerPartner>();
+    local.forEach(p => map.set(p.id, p));
+    cloudPartners.forEach(p => map.set(p.id, p));
+    const merged = Array.from(map.values());
+    saveToStorage('mvl_issuer_partners', merged);
+    return merged;
+  } catch (err) {
+    return local;
+  }
+}
+
+export async function persistIssuerPartnerToSupabase(partner: IssuerPartner): Promise<boolean> {
+  try {
+    const payload = {
+      id: partner.id,
+      name: partner.name,
+      business_name: partner.businessName,
+      rfc: partner.rfc,
+      tax_regime: partner.taxRegime,
+      address: partner.address,
+      phone: partner.phone,
+      email: partner.email,
+      logo_url: partner.logoUrl || null,
+      digital_signature_url: partner.digitalSignatureUrl || null,
+      role_description: partner.roleDescription || null,
+      updated_at: new Date().toISOString()
+    };
+
+    const { error } = await supabase
+      .from('issuer_partners')
+      .upsert(payload, { onConflict: 'id' });
+
+    if (error) {
+      console.warn('[dataSync] Error saving issuer partner to Supabase (using local):', error.message);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn('[dataSync] Exception saving issuer partner:', err);
+    return false;
+  }
+}
+
+export async function deleteIssuerPartnerFromSupabase(id: string): Promise<boolean> {
+  try {
+    const { error } = await supabase
+      .from('issuer_partners')
+      .delete()
+      .eq('id', id);
+
+    if (error) {
+      console.warn('[dataSync] Error deleting issuer partner from Supabase:', error.message);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    return false;
   }
 }
 

@@ -23,7 +23,10 @@ import {
   saveLocalUserSignature,
   fetchUserSignatureFromSupabase,
   persistUserSignatureToSupabase,
-  deleteQuotesFromSupabase
+  deleteQuotesFromSupabase,
+  fetchIssuerPartnersFromSupabase,
+  persistIssuerPartnerToSupabase,
+  deleteIssuerPartnerFromSupabase
 } from '../lib/dataSyncService';
 import { FACEBOOK_LOGO_URL, FACEBOOK_LOGO_FALLBACK_URL } from '../lib/supabase';
 import { getCurrentUser, normalizeUserRole } from './../lib/authService';
@@ -495,6 +498,16 @@ export default function SalesQuoteModule({
   useEffect(() => {
     saveToStorage('mvl_issuer_partners', issuerPartners);
   }, [issuerPartners]);
+
+  useEffect(() => {
+    fetchIssuerPartnersFromSupabase()
+      .then(cloudPartners => {
+        if (cloudPartners && cloudPartners.length > 0) {
+          setIssuerPartners(cloudPartners);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const [selectedPartnerId, setSelectedPartnerId] = useState<string>(() =>
     issuerPartners[0]?.id || 'partner_mvl'
@@ -3225,6 +3238,8 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
         p.id === editingPartner.id ? { ...p, ...partnerFormData } as IssuerPartner : p
       );
       setIssuerPartners(updated);
+      const saved = updated.find(p => p.id === editingPartner.id);
+      if (saved) void persistIssuerPartnerToSupabase(saved);
     } else {
       const newPartner: IssuerPartner = {
         id: 'partner_' + Date.now(),
@@ -3240,6 +3255,7 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
       };
       setIssuerPartners(prev => [...prev, newPartner]);
       setSelectedPartnerId(newPartner.id);
+      void persistIssuerPartnerToSupabase(newPartner);
     }
     setEditingPartner(null);
     setPartnerFormData({});
@@ -3253,6 +3269,7 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
     if (confirm('¿Confirmas que deseas eliminar este socio emisor del catálogo?')) {
       const updated = issuerPartners.filter(p => p.id !== id);
       setIssuerPartners(updated);
+      void deleteIssuerPartnerFromSupabase(id);
       if (selectedPartnerId === id) {
         setSelectedPartnerId(updated[0]?.id || 'partner_mvl');
       }
