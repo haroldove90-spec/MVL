@@ -92,6 +92,8 @@ export function NotificationBellModal({
   const isNotificationForMe = useCallback(
     (n: AppNotification): boolean => {
       if (role === 'all') return true;
+      if (role === 'admin') return true;
+
       if (n.targetRole && n.targetRole !== 'all' && n.targetRole !== role) {
         return false;
       }
@@ -99,22 +101,60 @@ export function NotificationBellModal({
       if (role === 'coordinator' && n.type === 'quote_pending') {
         return false;
       }
-      if (role !== 'admin' && role !== 'coordinator') {
-        if (n.type === 'quote_pending' || n.type === 'quote_authorized') {
+      if (role !== 'coordinator') {
+        if (n.type === 'quote_pending' || n.type === 'quote_authorized' || n.type === 'quote_saved') {
           return false;
         }
       }
-      if (role === 'coordinator' && n.targetUsername) {
-        const target = normalizeStr(n.targetUsername);
-        if (currentUsername && target && target !== currentUsername && currentName && target !== currentName) {
-          if (n.createdByName && normalizeStr(n.createdByName) === currentName) {
-            return true;
+
+      if (role === 'coordinator') {
+        // 1. Direct target username check
+        if (n.targetUsername) {
+          const target = normalizeStr(n.targetUsername);
+          if (currentUsername && target === currentUsername) return true;
+          if (currentName && target === currentName) return true;
+          return false;
+        }
+
+        // 2. Direct creator username check
+        if (n.createdByUsername) {
+          const creator = normalizeStr(n.createdByUsername);
+          if (currentUsername && creator === currentUsername) return true;
+          if (currentName && creator === currentName) return true;
+          return false;
+        }
+
+        // 3. Matched Quote Ownership check from in-memory quotes
+        const quoteSig = n.quoteId || n.quoteFolNum;
+        if (quoteSig) {
+          let matchedQuote: Quote | undefined;
+          if (n.quoteId) matchedQuote = knownQuotesRef.current.get(n.quoteId);
+          if (!matchedQuote && n.quoteFolNum) {
+            for (const q of knownQuotesRef.current.values()) {
+              if (q.folNum === n.quoteFolNum) {
+                matchedQuote = q;
+                break;
+              }
+            }
           }
-          return false;
+          if (matchedQuote) {
+            const qCreatorUser = normalizeStr(matchedQuote.createdByUsername);
+            const qCreatorName = normalizeStr(matchedQuote.agentName);
+            if (currentUsername && qCreatorUser && qCreatorUser === currentUsername) return true;
+            if (currentName && qCreatorName && (qCreatorName.includes(currentName) || currentName.includes(qCreatorName))) return true;
+            if (currentUsername && qCreatorName && (qCreatorName.includes(currentUsername) || currentUsername.includes(qCreatorName))) return true;
+            return false;
+          }
         }
-      }
-      if (role === 'coordinator' && (n.type === 'quote_authorized' || n.type === 'quote_saved')) {
-        if (n.createdByUsername && currentUsername && normalizeStr(n.createdByUsername) !== currentUsername) {
+
+        // 4. Quote notifications with author name
+        if (n.type === 'quote_authorized' || n.type === 'quote_saved') {
+          if (n.createdByName) {
+            const cName = normalizeStr(n.createdByName);
+            if (currentName && (cName.includes(currentName) || currentName.includes(cName))) return true;
+            if (currentUsername && (cName.includes(currentUsername) || currentUsername.includes(cName))) return true;
+            return false;
+          }
           return false;
         }
       }
@@ -280,6 +320,18 @@ export function NotificationBellModal({
 
           // 2. SALES / COORDINATOR: pop up + sound immediately when Admin authorizes a quote!
           if (role === 'coordinator' && currStatus === 'autorizada') {
+            // Strictly gate: only pop up if this quote was created by THIS coordinator
+            const qCreatorUser = normalizeStr(q.createdByUsername);
+            const qCreatorName = normalizeStr(q.agentName);
+            const isMyQuote =
+              (currentUsername && qCreatorUser && qCreatorUser === currentUsername) ||
+              (currentName && qCreatorName && (qCreatorName.includes(currentName) || currentName.includes(qCreatorName))) ||
+              (currentUsername && qCreatorName && (qCreatorName.includes(currentUsername) || currentUsername.includes(qCreatorName)));
+
+            if (!isMyQuote) {
+              return;
+            }
+
             const transitionedToAuthorized = prevStatus !== undefined && prevStatus !== 'autorizada';
             const recentlyAuthorized = Boolean(
               q.authorizedAt &&
@@ -302,6 +354,8 @@ export function NotificationBellModal({
                 clientName: q.clientName,
                 total: q.total,
                 currency: q.currency || 'MXN',
+                targetUsername: q.createdByUsername || undefined,
+                createdByUsername: q.createdByUsername || undefined,
                 createdByName: q.agentName,
                 targetRole: 'coordinator'
               };

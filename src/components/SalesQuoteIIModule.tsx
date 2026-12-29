@@ -2006,6 +2006,7 @@ export default function SalesQuoteIIModule({
             total: finalTotal,
             currency: quoteCurrency,
             createdByUsername: activeLoggedUser?.username,
+            targetUsername: activeLoggedUser?.username,
             createdByName: loggedUserName || agentName,
             targetRole: 'coordinator'
           },

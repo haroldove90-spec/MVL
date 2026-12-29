@@ -267,6 +267,8 @@ export default function AdminDashboard({
         clientName: q.clientName,
         total: q.total,
         currency: q.currency || 'MXN',
+        targetUsername: q.createdByUsername || undefined,
+        createdByUsername: q.createdByUsername || undefined,
         createdByName: q.agentName,
         targetRole: 'coordinator'
       },
@@ -310,6 +312,8 @@ export default function AdminDashboard({
           clientName: finalQuote.clientName,
           total: finalQuote.total,
           currency: finalQuote.currency || 'MXN',
+          targetUsername: finalQuote.createdByUsername || undefined,
+          createdByUsername: finalQuote.createdByUsername || undefined,
           createdByName: finalQuote.agentName,
           targetRole: 'coordinator'
         },
@@ -347,6 +351,8 @@ export default function AdminDashboard({
         clientName: q.clientName,
         total: q.total,
         currency: q.currency || 'MXN',
+        targetUsername: q.createdByUsername || undefined,
+        createdByUsername: q.createdByUsername || undefined,
         createdByName: q.agentName,
         targetRole: 'coordinator'
       },

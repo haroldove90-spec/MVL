@@ -395,10 +395,17 @@ CREATE TABLE IF NOT EXISTS public.notifications (
   message TEXT NOT NULL,
   type TEXT NOT NULL DEFAULT 'general',
   target_role TEXT DEFAULT 'all',
+  target_username TEXT,
+  created_by_username TEXT,
+  created_by_name TEXT,
   quote_fol_num TEXT,
   read BOOLEAN NOT NULL DEFAULT false,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE public.notifications ADD COLUMN IF NOT EXISTS target_username TEXT;
+ALTER TABLE public.notifications ADD COLUMN IF NOT EXISTS created_by_username TEXT;
+ALTER TABLE public.notifications ADD COLUMN IF NOT EXISTS created_by_name TEXT;
 
 CREATE TABLE IF NOT EXISTS public.app_notifications (
   id TEXT PRIMARY KEY,

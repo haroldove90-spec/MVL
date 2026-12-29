@@ -854,13 +854,35 @@ export default function CoordinatorDashboard({
       if (!isTargetCoordinator) return false;
       if (isMasterAdmin) return true; // Admins see all
 
-      // If notification has creator username/name, check if it matches current user
-      if (n.createdByUsername && myUsername && n.createdByUsername.toLowerCase().trim() === myUsername) return true;
-      if (n.createdByName && myName && (n.createdByName.toLowerCase().includes(myName) || myName.includes(n.createdByName.toLowerCase()))) return true;
+      // 1. Target username match
+      if (n.targetUsername) {
+        const tUser = n.targetUsername.toLowerCase().trim();
+        if (myUsername && tUser === myUsername) return true;
+        if (myName && tUser === myName) return true;
+        return false;
+      }
 
-      // Check if associated quote belongs to coordinator
+      // 2. Creator username match
+      if (n.createdByUsername) {
+        const cUser = n.createdByUsername.toLowerCase().trim();
+        if (myUsername && cUser === myUsername) return true;
+        if (myName && cUser === myName) return true;
+        return false;
+      }
+
+      // 3. Matched quote ownership check
       const matchedQ = authQuotes.find(q => (n.quoteId && q.id === n.quoteId) || (n.quoteFolNum && q.folNum === n.quoteFolNum));
       if (matchedQ) return doesQuoteBelongToCoordinator(matchedQ);
+
+      // 4. Quote notifications with author name check
+      if (n.type === 'quote_authorized' || n.type === 'quote_saved') {
+        if (n.createdByName && myName && (n.createdByName.toLowerCase().includes(myName) || myName.includes(n.createdByName.toLowerCase()))) return true;
+        if (n.createdByName && myUsername && (n.createdByName.toLowerCase().includes(myUsername) || myUsername.includes(n.createdByName.toLowerCase()))) return true;
+        return false;
+      }
+
+      // Discard quote notifications without author confirmation
+      if (n.quoteFolNum || n.quoteId) return false;
 
       return true;
     });

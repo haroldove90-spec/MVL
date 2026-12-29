@@ -109,12 +109,15 @@ function mapSupabaseNotificationRow(row: any, existing?: AppNotification): AppNo
 }
 
 async function persistNotificationToSupabase(notif: AppNotification): Promise<boolean> {
-  const payload = {
+  const payload: Record<string, any> = {
     id: notif.id,
     title: notif.title,
     message: notif.message,
     type: notif.type || 'general',
     target_role: notif.targetRole || 'all',
+    target_username: notif.targetUsername || null,
+    created_by_username: notif.createdByUsername || null,
+    created_by_name: notif.createdByName || null,
     quote_fol_num: notif.quoteFolNum || null,
     read: Boolean(notif.read),
     created_at: notif.createdAtIso || new Date().toISOString()
@@ -126,6 +129,13 @@ async function persistNotificationToSupabase(notif: AppNotification): Promise<bo
         .from('notifications')
         .upsert(payload, { onConflict: 'id' });
       if (!error) return true;
+      if (error.message && (error.message.includes('target_username') || error.message.includes('created_by_username') || error.message.includes('created_by_name'))) {
+        delete payload.target_username;
+        delete payload.created_by_username;
+        delete payload.created_by_name;
+        const retryRes = await supabase.from('notifications').upsert(payload, { onConflict: 'id' });
+        if (!retryRes.error) return true;
+      }
       console.warn(`[notifications] Supabase upsert attempt ${attempt + 1} failed:`, error.code, error.message);
     } catch (err) {
       console.warn(`[notifications] Supabase upsert attempt ${attempt + 1} exception:`, err);
