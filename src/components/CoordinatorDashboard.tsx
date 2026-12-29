@@ -7,7 +7,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { WorkOrder, Staff, Client, Equipment, InventoryItem, Quote, UserAccount } from '../types';
 import { loadFromStorage, getDeletedRecordIds } from '../mockData';
-import { getCurrentUser } from '../lib/authService';
+import { getCurrentUser, normalizeUserRole } from '../lib/authService';
 import { 
   Calendar, Plus, Clock, FileCheck, CheckCircle2, 
   MapPin, UserCheck, AlertCircle, FileEdit, Eye, Check,
@@ -178,6 +178,29 @@ export default function CoordinatorDashboard({
       setAuthActionToast(prev => (prev?.text === text ? null : prev));
     }, 4500);
   }, []);
+
+  const doesQuoteBelongToCoordinator = useCallback((q: Quote): boolean => {
+    const activeUser = currentUser || getCurrentUser();
+    // Administrators see all quotes created by all coordinators
+    if (activeUser && normalizeUserRole(activeUser.role) === 'admin') return true;
+    if (!activeUser) return true;
+
+    const myUsername = (activeUser.username || '').toLowerCase().trim();
+    const myName = (activeUser.name || '').toLowerCase().trim();
+    const myId = (activeUser.id || '').toLowerCase().trim();
+
+    if (q.createdById && myId && q.createdById.toLowerCase().trim() === myId) return true;
+    if (q.createdByUsername && myUsername && q.createdByUsername.toLowerCase().trim() === myUsername) return true;
+
+    const qAgent = (q.agentName || '').toLowerCase().trim();
+    if (qAgent && myName && (qAgent.includes(myName) || myName.includes(qAgent))) return true;
+    if (qAgent && myUsername && qAgent.includes(myUsername)) return true;
+
+    const sigName = (q.corporateSignature?.name || '').toLowerCase().trim();
+    if (sigName && myName && (sigName.includes(myName) || myName.includes(sigName))) return true;
+
+    return false;
+  }, [currentUser]);
 
   const syncAuthQuotesFromCloud = useCallback(async (showSpinner = false) => {
     if (showSpinner) setIsSyncingAuthQuotes(true);
@@ -646,7 +669,7 @@ export default function CoordinatorDashboard({
   );
 
   if (statusFilter === 'commercial_panel') {
-    const quotes = authQuotes;
+    const quotes = authQuotes.filter(doesQuoteBelongToCoordinator);
     const openQuotes = quotes.filter(q => q.status === 'sent' || q.status === 'draft' || q.status === 'pendiente_revision');
     const closedSalesTotal = quotes.filter(q => q.status === 'approved' || q.status === 'autorizada').reduce((acc, q) => acc + q.total, 0);
 
@@ -817,18 +840,38 @@ export default function CoordinatorDashboard({
     const isExplicitNotifTab = statusFilter === 'notifications';
     const activeTab = isExplicitNotifTab ? 'notifications' : authViewTab;
 
-    const allCoordinatorNotifs = getStoredNotifications().filter(
-      n =>
-        n.type !== 'quote_pending' &&
-        (n.targetRole === 'coordinator' || n.targetRole === 'all' || !n.targetRole)
-    );
+    // Scoped quotes: Admin sees all coordinators' quotes, coordinator sees strictly their own
+    const scopedAuthQuotes = authQuotes.filter(doesQuoteBelongToCoordinator);
+
+    const activeUser = currentUser || getCurrentUser();
+    const isMasterAdmin = activeUser && normalizeUserRole(activeUser.role) === 'admin';
+    const myUsername = (activeUser?.username || '').toLowerCase().trim();
+    const myName = (activeUser?.name || '').toLowerCase().trim();
+
+    const allCoordinatorNotifs = getStoredNotifications().filter(n => {
+      if (n.type === 'quote_pending') return false;
+      const isTargetCoordinator = n.targetRole === 'coordinator' || n.targetRole === 'all' || !n.targetRole;
+      if (!isTargetCoordinator) return false;
+      if (isMasterAdmin) return true; // Admins see all
+
+      // If notification has creator username/name, check if it matches current user
+      if (n.createdByUsername && myUsername && n.createdByUsername.toLowerCase().trim() === myUsername) return true;
+      if (n.createdByName && myName && (n.createdByName.toLowerCase().includes(myName) || myName.includes(n.createdByName.toLowerCase()))) return true;
+
+      // Check if associated quote belongs to coordinator
+      const matchedQ = authQuotes.find(q => (n.quoteId && q.id === n.quoteId) || (n.quoteFolNum && q.folNum === n.quoteFolNum));
+      if (matchedQ) return doesQuoteBelongToCoordinator(matchedQ);
+
+      return true;
+    });
+
     const unreadNotifsCount = allCoordinatorNotifs.filter(n => !n.read).length;
     const authorizedNotifsCount = allCoordinatorNotifs.filter(n => n.type === 'quote_authorized').length;
 
-    const pendingCount = authQuotes.filter(q => !isQuoteAuthorizedStatus(q.status) && q.status !== 'rejected').length;
-    const authorizedCount = authQuotes.filter(q => isQuoteAuthorizedStatus(q.status)).length;
+    const pendingCount = scopedAuthQuotes.filter(q => !isQuoteAuthorizedStatus(q.status) && q.status !== 'rejected').length;
+    const authorizedCount = scopedAuthQuotes.filter(q => isQuoteAuthorizedStatus(q.status)).length;
 
-    const visibleQuotes = authQuotes.filter(q => {
+    const visibleQuotes = scopedAuthQuotes.filter(q => {
       if (authSubFilter === 'pending') {
         if (isQuoteAuthorizedStatus(q.status) || q.status === 'rejected') return false;
       }
@@ -862,7 +905,7 @@ export default function CoordinatorDashboard({
 
     const findQuoteForNotification = (n: any): Quote | undefined => {
       if (!n) return undefined;
-      return authQuotes.find(q => (n.quoteId && q.id === n.quoteId) || (n.quoteFolNum && q.folNum === n.quoteFolNum));
+      return scopedAuthQuotes.find(q => (n.quoteId && q.id === n.quoteId) || (n.quoteFolNum && q.folNum === n.quoteFolNum));
     };
 
     return (
@@ -876,10 +919,21 @@ export default function CoordinatorDashboard({
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                 En tiempo real
               </span>
+              {isMasterAdmin ? (
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#0196C1] bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-full">
+                  🛡️ Vista Director / Admin (Todas las cotizaciones)
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-700 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full">
+                  👤 Mostrando únicamente tus cotizaciones
+                </span>
+              )}
             </div>
             <h2 className="text-lg sm:text-xl font-black text-slate-800 mt-0.5">Estatus de Cotizaciones y Notificaciones</h2>
             <p className="text-xs text-slate-500">
-              Monitorea tus cotizaciones autorizadas y pendientes por Dirección, descarga PDFs oficiales, envía por WhatsApp y consulta directamente el historial de notificaciones.
+              {isMasterAdmin 
+                ? 'Monitorea todas las cotizaciones autorizadas y pendientes de todos los coordinadores, descarga PDFs oficiales y autoriza expedientes.'
+                : 'Monitorea tus cotizaciones autorizadas y pendientes por Dirección, descarga PDFs oficiales, envía por WhatsApp y consulta tu historial.'}
             </p>
           </div>
           <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">

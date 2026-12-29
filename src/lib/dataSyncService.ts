@@ -714,6 +714,8 @@ function unpackCorporateSignatureAndMeta(rawSig: any): {
     whatsapp?: string;
     authorizedAt?: string;
     authorizedBy?: string;
+    createdByUsername?: string;
+    createdById?: string;
   };
 } {
   if (!rawSig || typeof rawSig !== 'object') return {};
@@ -735,6 +737,8 @@ function packCorporateSignatureWithMeta(q: Quote): any {
   if (q.whatsapp || q.clientWhatsapp) meta.whatsapp = q.whatsapp || q.clientWhatsapp;
   if (q.authorizedAt) meta.authorizedAt = q.authorizedAt;
   if (q.authorizedBy) meta.authorizedBy = q.authorizedBy;
+  if (q.createdByUsername) meta.createdByUsername = q.createdByUsername;
+  if (q.createdById) meta.createdById = q.createdById;
 
   const hasMeta = Object.keys(meta).length > 0;
   if (!q.corporateSignature && !hasMeta) return null;
@@ -793,6 +797,8 @@ export async function fetchQuotesFromSupabase(): Promise<Quote[]> {
           itemsTable: parsedItems,
           items: parsedItems,
           agentName: row.agent_name || '',
+          createdByUsername: meta?.createdByUsername || undefined,
+          createdById: meta?.createdById || undefined,
           plantName: row.plant_name || '',
           plantAddress: resolvedAddress,
           contactName: row.contact_name || '',
@@ -880,6 +886,8 @@ export async function fetchQuotesIIFromSupabase(): Promise<Quote[]> {
           itemsTable: parsedItems,
           items: parsedItems,
           agentName: row.agent_name || '',
+          createdByUsername: meta?.createdByUsername || undefined,
+          createdById: meta?.createdById || undefined,
           plantName: row.plant_name || '',
           contactName: row.contact_name || '',
           contactEmail: row.contact_email || '',

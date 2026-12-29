@@ -138,6 +138,8 @@ export interface Quote {
   poApprovalDate?: string;
   poApprovalStatus?: 'approved' | 'rejected' | 'pending';
   agentName?: string;
+  createdByUsername?: string;
+  createdById?: string;
   plantName?: string;
   plantAddress?: string;
   clientAddress?: string;

@@ -110,7 +110,12 @@ export function NotificationBellModal({
           if (n.createdByName && normalizeStr(n.createdByName) === currentName) {
             return true;
           }
-          return true;
+          return false;
+        }
+      }
+      if (role === 'coordinator' && (n.type === 'quote_authorized' || n.type === 'quote_saved')) {
+        if (n.createdByUsername && currentUsername && normalizeStr(n.createdByUsername) !== currentUsername) {
+          return false;
         }
       }
       return true;

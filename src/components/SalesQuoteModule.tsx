@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { Client, Equipment, InventoryItem, Quote, QuoteItem, Staff, WorkOrder, IssuerPartner, CustomerKitItem, UserAccount } from '../types';
 import { INITIAL_ISSUER_PARTNERS, INITIAL_CUSTOMER_KITS, loadFromStorage, saveToStorage, getDeletedRecordIds } from '../mockData';
 import {
@@ -2681,6 +2681,8 @@ export default function SalesQuoteModule({
             commercialConditions: commercialConditions.trim() || undefined,
             deliveryLeadTime: resolvedDeliveryTime || undefined,
             agentName: agentName || loggedUserName || 'Asesor MVL',
+            createdByUsername: existing.createdByUsername || activeLoggedUser?.username || undefined,
+            createdById: existing.createdById || activeLoggedUser?.id || undefined,
             clientAddress: selectedPlantAddress.trim() || selectedClient?.address || '',
             clientRfc: clientRfcInput.trim() || selectedClient?.rfc || '',
             plantName: selectedPlantName.trim() || undefined,
@@ -2819,6 +2821,8 @@ export default function SalesQuoteModule({
       commercialConditions: commercialConditions.trim() || undefined,
       deliveryLeadTime: resolvedDeliveryTime || undefined,
       agentName: loggedUserName || agentName || 'Asesor MVL',
+      createdByUsername: activeLoggedUser?.username || undefined,
+      createdById: activeLoggedUser?.id || undefined,
       clientAddress: selectedPlantAddress.trim() || selectedClient?.address || '',
       clientRfc: clientRfcInput.trim() || selectedClient?.rfc || '',
       plantName: selectedPlantName.trim() || undefined,
@@ -3255,9 +3259,31 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
     }
   };
 
+  const doesQuoteBelongToUser = useCallback((q: Quote): boolean => {
+    if (isAdminUser) return true; // Administrators see all quotes
+    if (!activeLoggedUser) return true;
+
+    const myUsername = (activeLoggedUser.username || '').toLowerCase().trim();
+    const myName = (activeLoggedUser.name || '').toLowerCase().trim();
+    const myId = (activeLoggedUser.id || '').toLowerCase().trim();
+
+    if (q.createdById && myId && q.createdById.toLowerCase().trim() === myId) return true;
+    if (q.createdByUsername && myUsername && q.createdByUsername.toLowerCase().trim() === myUsername) return true;
+
+    const qAgent = (q.agentName || '').toLowerCase().trim();
+    if (qAgent && myName && (qAgent.includes(myName) || myName.includes(qAgent))) return true;
+    if (qAgent && myUsername && qAgent.includes(myUsername)) return true;
+
+    const sigName = (q.corporateSignature?.name || '').toLowerCase().trim();
+    if (sigName && myName && (sigName.includes(myName) || myName.includes(sigName))) return true;
+
+    return false;
+  }, [isAdminUser, activeLoggedUser]);
+
   // Filtered quotes list
   const filteredQuotes = useMemo(() => {
     return quotes.filter(q => {
+      if (!doesQuoteBelongToUser(q)) return false;
       const matchSearch = q.folNum.toLowerCase().includes(searchQuery.toLowerCase()) ||
                           q.clientName.toLowerCase().includes(searchQuery.toLowerCase()) ||
                           q.concept.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -3266,7 +3292,7 @@ Tel. 477-710-9900 / WhatsApp: 477-390-8812`;
       const matchClient = clientFilter === 'all' || q.clientId === clientFilter;
       return matchSearch && matchStatus && matchClient;
     });
-  }, [quotes, searchQuery, statusFilter, clientFilter]);
+  }, [quotes, searchQuery, statusFilter, clientFilter, doesQuoteBelongToUser]);
 
   return (
     <div className="space-y-6 text-left">

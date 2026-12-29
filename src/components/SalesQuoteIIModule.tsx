@@ -1801,6 +1801,8 @@ export default function SalesQuoteIIModule({
         status: 'pendiente_revision', // Every quote created/updated in Ventas MUST be authorized by Admin
         quoteCategory: 'personalizado',
         agentName: agentName || activePartner?.name || loggedUserName,
+        createdByUsername: activeLoggedUser?.username || undefined,
+        createdById: activeLoggedUser?.id || undefined,
         plantName: plantName.trim() || undefined,
         plantAddress: clientAddressInput.trim() || undefined,
         clientAddress: clientAddressInput.trim() || selectedClient?.address || undefined,
@@ -2032,7 +2034,30 @@ export default function SalesQuoteIIModule({
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pendiente_revision' | 'autorizada' | 'approved'>('all');
 
-  const filteredQuotes = quotes.filter(q => {
+  const doesQuoteBelongToUser = (q: Quote): boolean => {
+    if (isAdminUser) return true; // Administrators see all quotes
+    if (!activeLoggedUser) return true;
+
+    const myUsername = (activeLoggedUser.username || '').toLowerCase().trim();
+    const myName = (activeLoggedUser.name || '').toLowerCase().trim();
+    const myId = (activeLoggedUser.id || '').toLowerCase().trim();
+
+    if (q.createdById && myId && q.createdById.toLowerCase().trim() === myId) return true;
+    if (q.createdByUsername && myUsername && q.createdByUsername.toLowerCase().trim() === myUsername) return true;
+
+    const qAgent = (q.agentName || '').toLowerCase().trim();
+    if (qAgent && myName && (qAgent.includes(myName) || myName.includes(qAgent))) return true;
+    if (qAgent && myUsername && qAgent.includes(myUsername)) return true;
+
+    const sigName = (q.corporateSignature?.name || '').toLowerCase().trim();
+    if (sigName && myName && (sigName.includes(myName) || myName.includes(sigName))) return true;
+
+    return false;
+  };
+
+  const userScopedQuotes = quotes.filter(doesQuoteBelongToUser);
+
+  const filteredQuotes = userScopedQuotes.filter(q => {
     const query = (searchQuery || '').trim().toLowerCase();
     const matchSearch =
       !query ||
