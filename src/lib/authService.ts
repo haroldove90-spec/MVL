@@ -89,6 +89,45 @@ export const INITIAL_USER_ACCOUNTS: UserAccount[] = [
     createdAt: '2026-01-01T00:00:00.000Z'
   },
   {
+    id: 's1790012981742',
+    name: 'Ing. Leonardo Daniel Torres Ojeda',
+    username: 'ltorres.mvl',
+    email: 'ltorres.mvl@gmail.com',
+    password: 'Mvl2026',
+    role: 'admin',
+    customJobTitle: 'Administrador (Socio)',
+    phone: '4774047421',
+    whatsapp: '4774047421',
+    active: true,
+    createdAt: '2026-09-21T17:49:41.742+00:00'
+  },
+  {
+    id: 's1790013419334',
+    name: 'Marco Antonio Ramirez Barrios',
+    username: 'mramirez.mvl',
+    email: 'mramirez.mvl@gmail.com',
+    password: 'Mvl2026',
+    role: 'admin',
+    customJobTitle: 'Administrador (Socio)',
+    phone: '4774047421',
+    whatsapp: '4774047421',
+    active: true,
+    createdAt: '2026-09-21T17:49:41.742+00:00'
+  },
+  {
+    id: 's1790013700500',
+    name: 'Ricardo Salvador Garcia Duran',
+    username: 'rgarciamvl',
+    email: 'rgarciamvl@gmail.com',
+    password: 'Mvlricardo',
+    role: 'coordinator',
+    customJobTitle: 'Vendedor / Asesor Comercial',
+    phone: '4774047421',
+    whatsapp: '4774047421',
+    active: true,
+    createdAt: '2026-09-21T17:49:41.742+00:00'
+  },
+  {
     id: 'usr_jordan90',
     name: 'Jordan 90',
     username: 'jordan 90',
@@ -383,12 +422,52 @@ export async function authenticateUser(
     }
     if (cleanId === 'jordan 90' || compactId === 'jordan90' || cleanId === 'jordan90@mvlmaquinaria.com') {
       if (cleanPass === 'Chevropar#1970') {
-        const jordan = INITIAL_USER_ACCOUNTS[2];
+        const jordan = INITIAL_USER_ACCOUNTS.find(u => u.username === 'jordan 90') || INITIAL_USER_ACCOUNTS[4];
         saveCurrentUser(jordan);
         return { success: true, user: jordan };
       }
     }
+    if (cleanId === 'ltorres.mvl' || cleanId === 'ltorres.mvl@gmail.com') {
+      if (cleanPass === 'Mvl2026') {
+        const leo = INITIAL_USER_ACCOUNTS.find(u => u.username === 'ltorres.mvl')!;
+        saveCurrentUser(leo);
+        return { success: true, user: leo };
+      }
+    }
+    if (cleanId === 'mramirez.mvl' || cleanId === 'mramirez.mvl@gmail.com') {
+      if (cleanPass === 'Mvl2026') {
+        const marco = INITIAL_USER_ACCOUNTS.find(u => u.username === 'mramirez.mvl')!;
+        saveCurrentUser(marco);
+        return { success: true, user: marco };
+      }
+    }
+    if (cleanId === 'rgarciamvl' || cleanId === 'rgarciamvl@gmail.com') {
+      if (cleanPass === 'Mvlricardo') {
+        const ricardo = INITIAL_USER_ACCOUNTS.find(u => u.username === 'rgarciamvl')!;
+        saveCurrentUser(ricardo);
+        return { success: true, user: ricardo };
+      }
+    }
     return { success: false, error: 'No se encontró ninguna cuenta con ese usuario o correo.' };
+  }
+
+  // Auto-heal verified partner active status if previously deactivated in stale local cache
+  if (
+    !user.active &&
+    (user.username === 'ltorres.mvl' ||
+      user.email?.toLowerCase() === 'ltorres.mvl@gmail.com' ||
+      user.username === 'mramirez.mvl' ||
+      user.username === 'rgarciamvl')
+  ) {
+    user.active = true;
+    const localList = getLocalUserAccounts();
+    const idx = localList.findIndex(
+      u => u.username === user.username || (user.email && u.email?.toLowerCase() === user.email.toLowerCase())
+    );
+    if (idx >= 0) {
+      localList[idx].active = true;
+      saveLocalUserAccounts(localList);
+    }
   }
 
   if (user.password !== cleanPass) {
