@@ -2306,7 +2306,7 @@ export async function fetchIssuerPartnersFromSupabase(): Promise<IssuerPartner[]
 
 export async function persistIssuerPartnerToSupabase(partner: IssuerPartner): Promise<boolean> {
   try {
-    const payload = {
+    const payload: Record<string, any> = {
       id: partner.id,
       name: partner.name,
       business_name: partner.businessName,
@@ -2326,6 +2326,11 @@ export async function persistIssuerPartnerToSupabase(partner: IssuerPartner): Pr
       .upsert(payload, { onConflict: 'id' });
 
     if (error) {
+      if (error.message && error.message.includes('updated_at')) {
+        delete payload.updated_at;
+        const retry = await supabase.from('issuer_partners').upsert(payload, { onConflict: 'id' });
+        return !retry.error;
+      }
       console.warn('[dataSync] Error saving issuer partner to Supabase (using local):', error.message);
       return false;
     }

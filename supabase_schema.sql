@@ -435,6 +435,20 @@ CREATE TABLE IF NOT EXISTS public.issuer_partners (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Asegurar que existan todas las columnas si la tabla ya existía previamente
+ALTER TABLE public.issuer_partners ADD COLUMN IF NOT EXISTS name TEXT;
+ALTER TABLE public.issuer_partners ADD COLUMN IF NOT EXISTS business_name TEXT;
+ALTER TABLE public.issuer_partners ADD COLUMN IF NOT EXISTS rfc TEXT;
+ALTER TABLE public.issuer_partners ADD COLUMN IF NOT EXISTS tax_regime TEXT DEFAULT '612 - Personas Físicas con Actividades Empresariales y Profesionales';
+ALTER TABLE public.issuer_partners ADD COLUMN IF NOT EXISTS address TEXT DEFAULT 'José Pérez Marañón #118 B, San José del Consuelo II, León, Gto.';
+ALTER TABLE public.issuer_partners ADD COLUMN IF NOT EXISTS phone TEXT DEFAULT '477-710-9900';
+ALTER TABLE public.issuer_partners ADD COLUMN IF NOT EXISTS email TEXT DEFAULT 'administracion@mvlmaquinaria.com';
+ALTER TABLE public.issuer_partners ADD COLUMN IF NOT EXISTS logo_url TEXT;
+ALTER TABLE public.issuer_partners ADD COLUMN IF NOT EXISTS digital_signature_url TEXT;
+ALTER TABLE public.issuer_partners ADD COLUMN IF NOT EXISTS role_description TEXT DEFAULT 'Socio Emisor MVL';
+ALTER TABLE public.issuer_partners ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW();
+ALTER TABLE public.issuer_partners ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
+
 -- Semilla inicial de socios emisores
 INSERT INTO public.issuer_partners (id, name, business_name, rfc, tax_regime, address, phone, email, role_description)
 VALUES
