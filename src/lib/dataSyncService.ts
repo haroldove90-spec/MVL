@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import { Client, Equipment, Staff, Quote, InventoryItem, CustomerKitItem, WorkOrder, PurchaseOrder, CompanyTaxDoc, IssuerPartner } from '../types';
+import { Client, Equipment, Staff, Quote, QuoteItem, InventoryItem, CustomerKitItem, WorkOrder, PurchaseOrder, CompanyTaxDoc, IssuerPartner } from '../types';
 import { 
   INITIAL_CLIENTS, 
   INITIAL_EQUIPMENT, 
@@ -749,6 +749,45 @@ function packCorporateSignatureWithMeta(q: Quote): any {
   };
 }
 
+export function extractSafeQuoteItems(rawTable: any, rawItemsFallback?: any): QuoteItem[] {
+  let itemsList: any = rawTable;
+  if (typeof itemsList === 'string') {
+    try {
+      itemsList = JSON.parse(itemsList);
+    } catch {
+      itemsList = null;
+    }
+  }
+  if (!Array.isArray(itemsList) || itemsList.length === 0) {
+    if (typeof rawItemsFallback === 'string') {
+      try {
+        itemsList = JSON.parse(rawItemsFallback);
+      } catch {
+        itemsList = null;
+      }
+    } else if (Array.isArray(rawItemsFallback)) {
+      itemsList = rawItemsFallback;
+    }
+  }
+  if (!Array.isArray(itemsList)) return [];
+  return itemsList.map((it, idx) => {
+    const qty = Number(it?.quantity) > 0 ? Number(it.quantity) : 1;
+    const price = Number(it?.catalogPrice) || 0;
+    const total = Number(it?.total) || Number((qty * price).toFixed(2));
+    return {
+      partida: Number(it?.partida) || idx + 1,
+      description: (it?.description || '').trim() || (it?.partNumber || '').trim() || `Partida ${idx + 1}`,
+      brand: (it?.brand || '').trim(),
+      quantity: qty,
+      unit: (it?.unit || '').trim() || 'pza',
+      partNumber: (it?.partNumber || '').trim(),
+      catalogPrice: price,
+      total,
+      deliveryTime: (it?.deliveryTime || '').trim() || 'Inmediata'
+    };
+  });
+}
+
 export async function fetchQuotesFromSupabase(): Promise<Quote[]> {
   try {
     const deletedIds = getDeletedRecordIds();
@@ -769,9 +808,7 @@ export async function fetchQuotesFromSupabase(): Promise<Quote[]> {
         row => !deletedIds.has(row.id) && (!row.fol_num || (!deletedIds.has(row.fol_num) && !deletedIds.has('fol_' + row.fol_num)))
       );
       const mapped: Quote[] = activeRows.map(row => {
-        const parsedItems = Array.isArray(row.items_table) && row.items_table.length > 0
-          ? row.items_table
-          : (Array.isArray(row.items) ? row.items : []);
+        const parsedItems = extractSafeQuoteItems(row.items_table, row.items);
         const { signature, meta } = unpackCorporateSignatureAndMeta(row.corporate_signature);
         const resolvedAddress = row.plant_address || meta?.clientAddress || '';
         const resolvedWhatsapp = row.whatsapp || meta?.whatsapp || '';
@@ -859,7 +896,7 @@ export async function fetchQuotesIIFromSupabase(): Promise<Quote[]> {
         row => !deletedIds.has(row.id) && (!row.fol_num || (!deletedIds.has(row.fol_num) && !deletedIds.has('fol_' + row.fol_num)))
       );
       return activeRows.map(row => {
-        const parsedItems = Array.isArray(row.items_table) ? row.items_table : [];
+        const parsedItems = extractSafeQuoteItems(row.items_table, (row as any).items);
         const { signature, meta } = unpackCorporateSignatureAndMeta(row.corporate_signature);
         const resolvedAddress = row.plant_address || meta?.clientAddress || '';
         const resolvedWhatsapp = row.whatsapp || meta?.whatsapp || '';
@@ -1219,7 +1256,7 @@ function makeUniqueFolioFallback(folNum: string): string {
 
 export async function persistQuoteToSupabase(q: Quote): Promise<boolean> {
   try {
-    const itemsList = q.itemsTable || (q as any).items || [];
+    const itemsList = extractSafeQuoteItems(q.itemsTable, (q as any).items);
     const safeDate = formatSafeIsoDate(q.date, 0);
     const safeValidUntil = formatSafeIsoDate(q.validUntil, 30, safeDate);
     const safeClientId = await resolveSafeQuoteClientId(q.clientId);
@@ -1355,9 +1392,7 @@ export async function persistQuoteIIToSupabase(q: Quote): Promise<boolean> {
       const n = Number(v);
       return Number.isFinite(n) ? Number(n.toFixed(2)) : 0;
     };
-    const itemsList = Array.isArray(q.itemsTable) && q.itemsTable.length > 0
-      ? q.itemsTable
-      : (Array.isArray(q.items) ? q.items : []);
+    const itemsList = extractSafeQuoteItems(q.itemsTable, q.items);
 
     const safeClientId = await resolveSafeQuoteClientId(q.clientId);
     let currentClientId: string | null = safeClientId;

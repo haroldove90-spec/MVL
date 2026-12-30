@@ -144,7 +144,38 @@ export default function AdminDashboard({
       const local2 = loadFromStorage<Quote[]>('mvl_quotes_ii', []).filter(isClean);
       const combined = new Map<string, Quote>();
       [...local1, ...local2, ...c1, ...c2].filter(isClean).forEach(q => {
-        if (q && q.id) combined.set(q.id, q);
+        if (!q || !q.id) return;
+        const existing = combined.get(q.id);
+        if (!existing) {
+          const safeItems = (q.itemsTable && q.itemsTable.length > 0)
+            ? q.itemsTable
+            : (q.items && q.items.length > 0)
+            ? q.items
+            : [];
+          combined.set(q.id, { ...q, itemsTable: safeItems, items: safeItems });
+          return;
+        }
+        const existingItems = (existing.itemsTable && existing.itemsTable.length > 0)
+          ? existing.itemsTable
+          : (existing.items && existing.items.length > 0)
+          ? existing.items
+          : [];
+        const newItems = (q.itemsTable && q.itemsTable.length > 0)
+          ? q.itemsTable
+          : (q.items && q.items.length > 0)
+          ? q.items
+          : [];
+        const bestItems = newItems.length >= existingItems.length && newItems.length > 0
+          ? newItems
+          : existingItems.length > 0
+          ? existingItems
+          : newItems;
+        combined.set(q.id, {
+          ...existing,
+          ...q,
+          itemsTable: bestItems,
+          items: bestItems
+        });
       });
       setCloudAuthQuotes(Array.from(combined.values()));
     } catch (err) {

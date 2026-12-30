@@ -109,7 +109,45 @@ export default function CoordinatorDashboard({
     [...secondary, ...primary].filter(isClean).forEach(q => {
       if (!q || !q.id) return;
       const existing = map.get(q.id);
-      map.set(q.id, existing ? { ...existing, ...q } : q);
+      if (!existing) {
+        const safeItems = (q.itemsTable && q.itemsTable.length > 0)
+          ? q.itemsTable
+          : (q.items && q.items.length > 0)
+          ? q.items
+          : [];
+        map.set(q.id, {
+          ...q,
+          itemsTable: safeItems,
+          items: safeItems
+        });
+        return;
+      }
+
+      // Safeguard: NEVER wipe or shrink itemsTable when merging with a secondary or un-hydrated quote
+      const existingItems = (existing.itemsTable && existing.itemsTable.length > 0)
+        ? existing.itemsTable
+        : (existing.items && existing.items.length > 0)
+        ? existing.items
+        : [];
+      const newItems = (q.itemsTable && q.itemsTable.length > 0)
+        ? q.itemsTable
+        : (q.items && q.items.length > 0)
+        ? q.items
+        : [];
+      const bestItems = newItems.length >= existingItems.length && newItems.length > 0
+        ? newItems
+        : existingItems.length > 0
+        ? existingItems
+        : newItems;
+
+      map.set(q.id, {
+        ...existing,
+        ...q,
+        itemsTable: bestItems,
+        items: bestItems,
+        equipmentDetails: q.equipmentDetails || existing.equipmentDetails,
+        corporateSignature: q.corporateSignature || existing.corporateSignature
+      });
     });
     return Array.from(map.values()).sort((a, b) => {
       const mA = String(a.id || '').match(/(\d{10,})/);
@@ -128,6 +166,8 @@ export default function CoordinatorDashboard({
     for (let i = 0; i < a.length; i++) {
       const qa = a[i];
       const qb = b[i];
+      const itemsA = qa.itemsTable?.length ?? qa.items?.length ?? 0;
+      const itemsB = qb.itemsTable?.length ?? qb.items?.length ?? 0;
       if (
         qa.id !== qb.id ||
         qa.status !== qb.status ||
@@ -138,7 +178,8 @@ export default function CoordinatorDashboard({
         qa.clientName !== qb.clientName ||
         qa.concept !== qb.concept ||
         qa.whatsapp !== qb.whatsapp ||
-        qa.date !== qb.date
+        qa.date !== qb.date ||
+        itemsA !== itemsB
       ) {
         return false;
       }
@@ -172,6 +213,8 @@ export default function CoordinatorDashboard({
     return null;
   });
   const [, setNotifTick] = useState(0);
+  const [quoteToDelete, setQuoteToDelete] = useState<Quote | null>(null);
+  const [isDeletingQuote, setIsDeletingQuote] = useState(false);
 
   const showAuthToast = useCallback((type: 'success' | 'info' | 'warning', text: string) => {
     setAuthActionToast({ type, text });
@@ -179,6 +222,29 @@ export default function CoordinatorDashboard({
       setAuthActionToast(prev => (prev?.text === text ? null : prev));
     }, 4500);
   }, []);
+
+  const handleExecuteDeleteQuote = async (target: Quote) => {
+    if (!target) return;
+    setIsDeletingQuote(true);
+    try {
+      const res = await deleteQuotesFromSupabase([{ id: target.id, folNum: target.folNum }]);
+      if (res.success) {
+        setAuthQuotes(prev => prev.filter(q => q.id !== target.id && (!target.folNum || q.folNum !== target.folNum)));
+        if (inspectingAuthQuote && (inspectingAuthQuote.id === target.id || inspectingAuthQuote.folNum === target.folNum)) {
+          setInspectingAuthQuote(null);
+        }
+        showAuthToast('success', `🗑️ Cotización ${target.folNum || target.id} eliminada permanentemente.`);
+        setQuoteToDelete(null);
+      } else {
+        showAuthToast('warning', `⚠️ No se pudo eliminar la cotización: ${res.error || 'Error desconocido'}`);
+      }
+    } catch (err: any) {
+      console.error('[CoordinatorDashboard] Error eliminando cotización:', err);
+      showAuthToast('warning', `⚠️ Ocurrió un error al eliminar: ${err?.message || 'Intente nuevamente'}`);
+    } finally {
+      setIsDeletingQuote(false);
+    }
+  };
 
   const doesQuoteBelongToCoordinator = useCallback((q: Quote): boolean => {
     const activeUser = currentUser || getCurrentUser();
@@ -212,15 +278,22 @@ export default function CoordinatorDashboard({
         fetchQuotesFromSupabase().catch(() => [] as Quote[]),
         fetchQuotesIIFromSupabase().catch(() => [] as Quote[]),
       ]);
-      const allCloud = [...(cloudQ2 || []), ...(cloudQ1 || [])];
-      const allLocal = [...localQ2, ...localQ1];
+      const allCloud = [...(cloudQ1 || []), ...(cloudQ2 || [])];
+      const allLocal = [...localQ1, ...localQ2];
       const combined = mergeQuoteSources(allCloud, allLocal);
       setAuthQuotes(prev => (areQuotesEqual(prev, combined) ? prev : combined));
       setInspectingAuthQuote(prev => {
         if (!prev) return null;
         const matched = combined.find(item => item.id === prev.id);
         if (!matched) return prev;
-        return matched.status !== prev.status || matched.authorizedAt !== prev.authorizedAt ? matched : prev;
+        const prevItemsCount = prev.itemsTable?.length ?? prev.items?.length ?? 0;
+        const matchedItemsCount = matched.itemsTable?.length ?? matched.items?.length ?? 0;
+        return matched.status !== prev.status ||
+          matched.authorizedAt !== prev.authorizedAt ||
+          matched.total !== prev.total ||
+          matchedItemsCount !== prevItemsCount
+          ? matched
+          : prev;
       });
     } finally {
       if (showSpinner) setIsSyncingAuthQuotes(false);
@@ -243,7 +316,9 @@ export default function CoordinatorDashboard({
           const idx = prev.findIndex(item => item.id === uq.id);
           if (idx !== -1) {
             const cur = prev[idx];
-            if (cur.status === uq.status && cur.authorizedAt === uq.authorizedAt && cur.total === uq.total) {
+            const curItems = cur.itemsTable?.length ?? cur.items?.length ?? 0;
+            const uqItems = uq.itemsTable?.length ?? uq.items?.length ?? 0;
+            if (cur.status === uq.status && cur.authorizedAt === uq.authorizedAt && cur.total === uq.total && curItems === uqItems) {
               return prev;
             }
             const next = [...prev];
@@ -552,6 +627,91 @@ export default function CoordinatorDashboard({
               <Award className="w-4 h-4 text-amber-300" />
               <span>Entendido / Ver en Estatus de Cotizaciones</span>
             </button>
+          </div>
+        </div>
+      </div>,
+      document.body
+    );
+  };
+
+  // Render Confirmation Modal for Deleting Quotation
+  const renderDeleteQuoteModal = () => {
+    if (!quoteToDelete || typeof document === 'undefined') return null;
+    return createPortal(
+      <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs animate-in fade-in duration-200">
+        <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-200 text-left">
+          <div className="p-5 bg-gradient-to-r from-rose-600 to-rose-700 text-white flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center shrink-0 shadow-xs">
+                <Trash2 className="w-6 h-6 text-white" />
+              </div>
+              <div>
+                <h3 className="font-black text-base leading-tight">¿Eliminar Cotización?</h3>
+                <p className="text-xs text-rose-100 mt-0.5 font-medium">
+                  Folio: <span className="font-black text-white">{quoteToDelete.folNum || quoteToDelete.id}</span>
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (!isDeletingQuote) setQuoteToDelete(null);
+              }}
+              disabled={isDeletingQuote}
+              className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white cursor-pointer transition-colors disabled:opacity-50"
+              title="Cerrar"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="p-5 space-y-4">
+            <div className="p-3.5 bg-rose-50/70 border border-rose-200 rounded-xl space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold text-slate-500 uppercase">Cliente:</span>
+                <span className="text-xs font-bold text-slate-800 text-right truncate max-w-[240px]">
+                  {quoteToDelete.clientName || 'Cliente General'}
+                </span>
+              </div>
+              {quoteToDelete.concept && (
+                <div className="flex items-start justify-between gap-2 pt-1.5 border-t border-rose-100">
+                  <span className="text-[10px] font-bold text-slate-500 uppercase shrink-0">Concepto:</span>
+                  <span className="text-[11px] text-slate-700 font-medium text-right line-clamp-2">
+                    {quoteToDelete.concept}
+                  </span>
+                </div>
+              )}
+              <div className="flex items-center justify-between pt-1.5 border-t border-rose-100">
+                <span className="text-[10px] font-bold text-slate-500 uppercase">Total Cotizado:</span>
+                <span className="text-sm font-black text-slate-900">
+                  ${(quoteToDelete.total || 0).toLocaleString('es-MX', { minimumFractionDigits: 2 })} {quoteToDelete.currency || 'MXN'}
+                </span>
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-600 leading-relaxed font-normal">
+              Esta acción eliminará de forma permanente la cotización tanto de tu panel como de la base de datos central en la nube (Supabase). No se podrá recuperar.
+            </p>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setQuoteToDelete(null)}
+                disabled={isDeletingQuote}
+                className="px-4 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExecuteDeleteQuote(quoteToDelete)}
+                disabled={isDeletingQuote}
+                className="inline-flex items-center gap-2 px-5 py-2.5 bg-rose-600 hover:bg-rose-700 active:scale-[0.99] text-white text-xs font-black uppercase tracking-wider rounded-xl cursor-pointer shadow-md shadow-rose-600/20 transition-all disabled:opacity-50"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>{isDeletingQuote ? 'Eliminando...' : 'Sí, Eliminar Permanentemente'}</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>,
@@ -1275,6 +1435,16 @@ export default function CoordinatorDashboard({
                             </button>
                           </>
                         )}
+
+                        <button
+                          type="button"
+                          onClick={() => setQuoteToDelete(q)}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-rose-50 text-rose-600 hover:text-rose-700 border border-rose-200 hover:border-rose-300 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                          title={`Eliminar cotización ${q.folNum || ''}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5 text-rose-500" />
+                          Eliminar
+                        </button>
                       </div>
                     </div>
                   );
@@ -1444,6 +1614,15 @@ export default function CoordinatorDashboard({
                                   </button>
                                 </>
                               )}
+
+                              <button
+                                type="button"
+                                onClick={() => setQuoteToDelete(matchedQ)}
+                                className="text-[11px] font-bold text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 px-2.5 py-1 rounded-lg flex items-center gap-1 cursor-pointer"
+                                title={`Eliminar cotización ${matchedQ.folNum || ''}`}
+                              >
+                                <Trash2 className="w-3 h-3 text-rose-500" /> Eliminar
+                              </button>
                             </>
                           )}
                         </div>
@@ -1464,9 +1643,11 @@ export default function CoordinatorDashboard({
           isDownloadingPdf={Boolean(inspectingAuthQuote && downloadingAuthQuoteId === inspectingAuthQuote.id)}
           onDownloadPdf={handleDownloadAuthorizedPdf}
           onShareWhatsApp={handleShareAuthorizedWhatsApp}
+          onDeleteQuote={(q) => setQuoteToDelete(q)}
         />
 
         {renderSentForAuthModal()}
+        {renderDeleteQuoteModal()}
       </div>
     );
   }
@@ -1958,6 +2139,7 @@ export default function CoordinatorDashboard({
       )}
 
       {renderSentForAuthModal()}
+      {renderDeleteQuoteModal()}
     </div>
   );
 }

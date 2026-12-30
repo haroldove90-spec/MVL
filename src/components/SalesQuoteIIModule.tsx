@@ -383,7 +383,8 @@ export default function SalesQuoteIIModule({
           map.set(cq.id, existing ? {
             ...existing,
             ...cq,
-            itemsTable: cq.itemsTable && cq.itemsTable.length > 0 ? cq.itemsTable : existing.itemsTable,
+            itemsTable: (cq.itemsTable && cq.itemsTable.length > 0) ? cq.itemsTable : (existing.itemsTable && existing.itemsTable.length > 0) ? existing.itemsTable : (cq.items || existing.items || []),
+            items: (cq.itemsTable && cq.itemsTable.length > 0) ? cq.itemsTable : (existing.itemsTable && existing.itemsTable.length > 0) ? existing.itemsTable : (cq.items || existing.items || []),
             equipmentDetails: cq.equipmentDetails || existing.equipmentDetails,
             corporateSignature: cq.corporateSignature || existing.corporateSignature
           } : cq);
@@ -1932,7 +1933,8 @@ export default function SalesQuoteIIModule({
           }
           return undefined;
         })(),
-        itemsTable: effectiveItems
+        itemsTable: effectiveItems,
+        items: effectiveItems
       };
 
       const wasEditing = Boolean(editingQuoteId);
@@ -2187,14 +2189,20 @@ export default function SalesQuoteIIModule({
           </button>
           <button
             type="button"
+            disabled={activeView === 'form'}
             onClick={() => {
               resetNewQuoteForm();
               setActiveView('form');
             }}
-            className={`flex-1 sm:flex-none px-4 py-2.5 rounded-xl text-xs font-bold cursor-pointer transition-all flex items-center justify-center gap-1.5 ${
-              activeView === 'form' 
-                ? 'bg-[#0196C1] text-white shadow-sm' 
-                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            title={
+              activeView === 'form'
+                ? 'Ya estás capturando una cotización. Guarda los cambios o consulta el historial para crear otra.'
+                : 'Crear una nueva cotización industrial'
+            }
+            className={`flex-1 sm:flex-none px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+              activeView === 'form'
+                ? 'bg-slate-100 text-slate-400 border border-slate-200/80 cursor-not-allowed opacity-65'
+                : 'bg-[#0196C1] hover:bg-[#017fa4] active:scale-[0.98] text-white shadow-xs cursor-pointer'
             }`}
           >
             <Plus className="w-4 h-4" /> Nueva Cotización II
@@ -2204,7 +2212,7 @@ export default function SalesQuoteIIModule({
             onClick={() => setActiveView('list')}
             className={`flex-1 sm:flex-none px-4 py-2.5 rounded-xl text-xs font-bold cursor-pointer transition-all flex items-center justify-center gap-1.5 ${
               activeView === 'list' 
-                ? 'bg-[#0196C1] text-white shadow-sm' 
+                ? 'bg-slate-900 text-white shadow-sm' 
                 : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
             }`}
           >
